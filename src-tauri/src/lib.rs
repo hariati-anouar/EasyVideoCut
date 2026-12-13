@@ -8,6 +8,14 @@ fn get_runtime_platform() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
 }
 
+
+#[tauri::command]
+async fn get_media_tools_status() -> Result<media::MediaToolsStatus, String> {
+    tauri::async_runtime::spawn_blocking(media::media_tools_status)
+        .await
+        .map_err(|error| format!("Media tools check failed: {error}"))?
+}
+
 #[tauri::command]
 async fn get_ffmpeg_version() -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(media::ffmpeg_version)
@@ -48,6 +56,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_runtime_platform,
             get_ffmpeg_version,
+            get_media_tools_status,
             export_crop_resize,
             save_project_file,
             load_project_file

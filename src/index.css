@@ -24,3 +24,5 @@
 @media(max-width:900px){.project-name input{width:96px}.project-name .save-state{display:none}.topbar{gap:12px;padding:0 12px}}
 
 .clip-block{cursor:grab;user-select:none}.clip-block:active{cursor:grabbing}.clip-block.dragging{opacity:.45;filter:saturate(.6)}
+
+.tool-status{color:#d8a96a}.tool-status.ready{color:#83c9a4}

@@ -102,6 +102,38 @@ fn validate_project_extension(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaToolsStatus {
+    pub ffmpeg_version: String,
+    pub ffprobe_version: String,
+}
+
+fn executable_version(name: &str) -> Result<String, String> {
+    let output = Command::new(name)
+        .arg("-version")
+        .output()
+        .map_err(|error| format!("{name} was not found. Install FFmpeg and FFprobe and ensure both are available on PATH. Details: {error}"))?;
+
+    if !output.status.success() {
+        return Err(format!("{name} was found but could not report its version."));
+    }
+
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .next()
+        .unwrap_or("Version information is unavailable.")
+        .to_string())
+}
+
+pub fn media_tools_status() -> Result<MediaToolsStatus, String> {
+    Ok(MediaToolsStatus {
+        ffmpeg_version: executable_version("ffmpeg")?,
+        ffprobe_version: executable_version("ffprobe")?,
+    })
+}
+
 pub fn ffmpeg_version() -> Result<String, String> {
     let output = Command::new("ffmpeg")
         .arg("-version")

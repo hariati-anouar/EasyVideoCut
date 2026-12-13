@@ -19,6 +19,7 @@ import { DEFAULT_CROP_TRANSFORM, getCropCssTransform, getCropObjectPosition, nor
 
 type MediaItem = { id: string; fileName: string; url: string; duration: number; path: string | null };
 type ExportResponse = { outputPath: string; message: string };
+type MediaToolsStatus = { ffmpegVersion: string; ffprobeVersion: string };
 const outputDimensions: Record<AspectRatio, { width: number; height: number }> = {
   "16:9": { width: 1920, height: 1080 },
   "9:16": { width: 1080, height: 1920 },
@@ -46,6 +47,7 @@ export default function App() {
   const [playhead, setPlayhead] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [message, setMessage] = useState("Import a video to start editing.");
+  const [mediaTools, setMediaTools] = useState({ ready: false, message: "Checking FFmpeg and FFprobe…" });
   const [projectName, setProjectName] = useState("Untitled project");
   const [projectId, setProjectId] = useState<string | null>(null);
   const [projectCreatedAt, setProjectCreatedAt] = useState<string | null>(null);
@@ -304,6 +306,10 @@ export default function App() {
   }
 
   async function exportCurrentClip() {
+    if (!mediaTools.ready) {
+      setMessage("Install FFmpeg and FFprobe and make them available on PATH before exporting.");
+      return;
+    }
     if (!isTauri() || !media?.path || clips.length === 0) {
       setMessage("MP4 export requires the desktop app and an imported source video.");
       return;
@@ -473,6 +479,26 @@ export default function App() {
   }
 
   useEffect(() => {
+    if (!isTauri()) {
+      setMediaTools({ ready: false, message: "Desktop app required for export" });
+      return;
+    }
+
+    let active = true;
+    invoke<MediaToolsStatus>("get_media_tools_status")
+      .then(() => {
+        if (active) setMediaTools({ ready: true, message: "FFmpeg ready" });
+      })
+      .catch(() => {
+        if (active) setMediaTools({ ready: false, message: "Install FFmpeg + FFprobe for export" });
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
@@ -506,7 +532,7 @@ export default function App() {
       <div className="project-name"><input aria-label="Project name" value={projectName} onChange={(event) => setProjectName(event.target.value)} /> <span className="save-state">• Local project</span></div>
       <button className="project-action" onClick={openProject} disabled={!isTauri()}>Open</button>
       <button className="project-action" onClick={saveProject} disabled={!isTauri()}>Save</button>
-      <button className="export-button" onClick={exportCurrentClip} disabled={!media?.path || clips.length === 0} title="Export the edited timeline as MP4 using FFmpeg">Export MP4</button>
+      <button className="export-button" onClick={exportCurrentClip} disabled={!media?.path || clips.length === 0 || !mediaTools.ready} title="Export the edited timeline as MP4 using FFmpeg">Export MP4</button>
     </header>
     <div className="workspace">
       <aside className="sidebar">
@@ -608,6 +634,6 @@ export default function App() {
         </> : <div className="inspector-empty">Select or import a video to see its settings.</div>}
       </aside>
     </div>
-    <footer className="app-footer"><span>EasyVideoCut <b>0.1.0</b></span><span>Built for simple editing <span className="footer-dot">●</span> Local-first</span></footer>
+    <footer className="app-footer"><span>EasyVideoCut <b>0.1.0</b></span><span className={mediaTools.ready ? "tool-status ready" : "tool-status"}><span className="footer-dot">●</span>{mediaTools.message}</span><span>Built for simple editing <span className="footer-dot">●</span> Local-first</span></footer>
   </main>;
 }
