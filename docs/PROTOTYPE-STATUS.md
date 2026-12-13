@@ -13,6 +13,7 @@
 - Fit and Fill/Crop modes, plus per-segment zoom and horizontal/vertical crop positioning.
 - Crop settings are part of each timeline clip and project document.
 - Save and reopen single-source `.evc` project files through native dialogs.
+- Persist user-selected local media asset permissions across app restarts.
 - Project data preserves the project name, canvas ratio, timeline segments, trim points, and per-segment crop settings.
 - Native MP4 export renders all timeline segments in order from the current single source video.
 - Segment source in/out points and per-segment crop settings are applied during export.
@@ -28,6 +29,6 @@
 ## Other important limitations
 - Projects are currently limited to one imported source video, although that source can be split into multiple timeline segments.
 - Automatic captions, model catalogue/download, local transcription, subtitle editing, and caption styles are not implemented.
-- Drag-and-drop reordering, undo/redo, audio tracks, transitions, and effects are future work.
+- Drag-and-drop reordering, audio tracks, transitions, and effects are future work.
 
 The current app remains an early editor prototype. Features are considered complete only when wired end-to-end and covered by suitable tests.
