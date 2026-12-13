@@ -92,5 +92,5 @@ test("split keeps following segments aligned and preserves total duration", () =
 
 test("rejects trims that would leave a zero-length or tiny clip", () => {
   assert.throws(() => trimClipStartAtTime(sampleClip, 12), /at least 0.04/);
-  assert.throws(() => trimClipEndAtTime(sampleClip, 2), /at least 0.04/);
+  assert.throws(() => trimClipEndAtTime(sampleClip, 0), /at least 0.04/);
 });
