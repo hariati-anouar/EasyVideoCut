@@ -412,6 +412,25 @@ mod tests {
     }
 
     #[test]
+    fn accepts_the_native_project_extension_case_insensitively() {
+        assert!(validate_project_extension(Path::new("edit.evc")).is_ok());
+        assert!(validate_project_extension(Path::new("edit.EVC")).is_ok());
+    }
+
+    #[test]
+    fn rejects_non_project_file_extensions() {
+        assert!(validate_project_extension(Path::new("edit.json")).is_err());
+        assert!(validate_project_extension(Path::new("edit.mp4")).is_err());
+    }
+
+    #[test]
+    fn normalizes_project_paths_to_existing_parent_directories() {
+        let path = normalize_project_file_path("my-edit.evc").expect("current directory exists");
+        assert_eq!(path.extension().and_then(|value| value.to_str()), Some("evc"));
+        assert!(path.is_absolute());
+    }
+
+    #[test]
     fn fill_filter_scales_up_and_crops_to_requested_size() {
         let filter = build_video_filter(&segment(), 1080, 1920);
         assert!(filter.contains("force_original_aspect_ratio=increase"));
