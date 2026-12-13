@@ -169,11 +169,27 @@ export default function App() {
       setPlayhead(timelineTime);
       const active = findClipAtTimelineTime(clips, timelineTime);
       if (active) setSelectedClipId(active.id);
-    } else if (playing) {
-      videoRef.current?.pause();
-      setPlaying(false);
-      setMessage("Playback reached the end of the edited timeline.");
+      return;
     }
+
+    if (!playing) return;
+
+    // When a segment is removed, skip its source range and continue with the
+    // next timeline segment instead of stopping at the removed footage.
+    const previous = findClipAtTimelineTime(clips, playhead);
+    const previousIndex = previous ? clips.findIndex((item) => item.id === previous.id) : -1;
+    const next = previousIndex >= 0 ? clips[previousIndex + 1] : undefined;
+
+    if (previous && next && currentSourceTime >= previous.sourceEnd) {
+      if (videoRef.current) videoRef.current.currentTime = next.sourceStart;
+      setPlayhead(next.timelineStart);
+      setSelectedClipId(next.id);
+      return;
+    }
+
+    videoRef.current?.pause();
+    setPlaying(false);
+    setMessage("Playback reached the end of the edited timeline.");
   }
 
   return <main className="app-shell">
