@@ -75,3 +75,22 @@ test("maps playhead time between the timeline and source", () => {
 test("returns null for a playhead in an empty timeline gap", () => {
   assert.equal(timelineTimeToSourceTime([], 1), null);
 });
+
+test("split keeps following segments aligned and preserves total duration", () => {
+  const clips = reflowClips([
+    sampleClip,
+    { ...sampleClip, id: "clip-next", sourceStart: 20, sourceEnd: 23 },
+  ]);
+  const split = splitClip(clips[0], 4);
+
+  assert.ok(split);
+  const next = reflowClips([split[0], split[1], clips[1]]);
+  assert.deepEqual(next.map((clip) => clip.timelineStart), [0, 4, 10]);
+  assert.equal(getTimelineDuration(next), 13);
+  assert.equal(timelineTimeToSourceTime(next, 5), 7);
+});
+
+test("rejects trims that would leave a zero-length or tiny clip", () => {
+  assert.throws(() => trimClipStartAtTime(sampleClip, 12), /at least 0.04/);
+  assert.throws(() => trimClipEndAtTime(sampleClip, 2), /at least 0.04/);
+});
