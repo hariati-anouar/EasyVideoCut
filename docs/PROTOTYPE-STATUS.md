@@ -3,7 +3,8 @@
 ## Available in the current frontend shell
 - Import and preview one local video using a browser object URL.
 - Play, pause, seek, and choose a preview canvas ratio.
-- Preview-only trim-start, trim-end, split, and delete operations.
+- Preview-only trim-start, trim-end, and delete controls.
+- Split logic exists in the platform-independent core and is covered by tests, but the UI is not yet connected to a multi-clip timeline.
 - Project/timeline domain helpers and unit tests.
 
 ## Not implemented yet
