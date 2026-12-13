@@ -77,4 +77,4 @@ src-tauri/             Native Tauri configuration
  docs/                  Product, architecture, roadmap, and status notes
 ```
 
-See [docs/PRODUCT.md](docs/PRODUCT.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ROADMAP.md](docs/ROADMAP.md), and [docs/PROTOTYPE-STATUS.md](docs/PROTOTYPE-STATUS.md).
+See [docs/PRODUCT.md](docs/PRODUCT.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ROADMAP.md](docs/ROADMAP.md), [docs/PROTOTYPE-STATUS.md](docs/PROTOTYPE-STATUS.md), and [CONTRIBUTING.md](CONTRIBUTING.md).
