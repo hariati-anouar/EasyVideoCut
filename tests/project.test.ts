@@ -75,3 +75,33 @@ test("rejects invalid per-clip crop settings", () => {
 
   assert.throws(() => parseProjectDocument(JSON.stringify(invalid)), /missing required or valid fields/);
 });
+
+
+
+test("round-trips the original source path with project media", () => {
+  const project = createEmptyProject("Source path", "source-path-project");
+  project.media = [{
+    id: "media-1",
+    fileName: "source.mp4",
+    durationSeconds: 12,
+    sourcePath: "C:/Videos/source.mp4",
+  }];
+
+  const parsed = parseProjectDocument(serializeProjectDocument(project));
+  assert.equal(parsed.media[0].sourcePath, "C:/Videos/source.mp4");
+});
+
+test("rejects a malformed source path", () => {
+  const project = createEmptyProject("Bad source", "bad-source-project");
+  const invalid = {
+    ...project,
+    media: [{
+      id: "media-1",
+      fileName: "source.mp4",
+      durationSeconds: 12,
+      sourcePath: 42,
+    }],
+  };
+
+  assert.throws(() => parseProjectDocument(JSON.stringify(invalid)), /missing required or valid fields/);
+});
