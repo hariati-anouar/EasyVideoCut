@@ -24,11 +24,11 @@ This roadmap separates the essential first editor from later creative features. 
 ## Milestone 2 — Crop, resize, and transform
 - [x] Add preview canvas ratios: 16:9, 9:16, 1:1, and 4:5.
 - [x] Add Fit and Fill/Crop preview modes.
-- [x] Add preview crop controls for zoom and horizontal/vertical positioning.
+- [x] Add per-segment crop controls for zoom and horizontal/vertical positioning.
 - [ ] Add a draggable crop viewport.
-- [ ] Persist crop settings per clip and project.
-- [x] Add the first native FFmpeg crop/resize MP4 export command (requires FFmpeg on PATH; UI integration and packaging remain).
-- [ ] Add export dimensions: original, 1080p, 720p, and custom dimensions.
+- [ ] Save and restore crop settings with project files.
+- [x] Add native FFmpeg crop/resize MP4 export for one timeline segment.
+- [ ] Add export dimensions and quality presets (original, 1080p, 720p, and custom dimensions).
 - [ ] Add rotate 90°/180°/270° and horizontal/vertical flip.
 
 ## Milestone 3 — Captions and text
@@ -40,8 +40,9 @@ This roadmap separates the essential first editor from later creative features. 
 - [ ] Add simple text overlays.
 
 ## Milestone 4 — Export and finishing
+- [x] Connect the single-segment export command to the native file picker and Export button.
 - [ ] Bundle or provision FFmpeg automatically for supported desktop targets.
-- [ ] Connect the native export command to file pickers and export UI.
+- [ ] Export a multi-segment timeline in sequence.
 - [ ] Show export progress, allow cancellation, and report failures clearly.
 - [ ] Add frame-rate, quality, and audio export settings.
 - [ ] Add basic audio volume, mute, fade-in/fade-out, and music tracks.

@@ -4,7 +4,7 @@
 
 EasyVideoCut is an early-stage, local-first video editor. The goal is to make the most common editing tasks approachable without the complexity of a professional editing workstation.
 
-> **Project status:** early development. The current UI can import and preview one local video. Its non-destructive timeline model supports split, trim, remove, and seek calculations. Project persistence, multiple source files, final rendering/export, and local speech recognition are not connected yet.
+> **Project status:** early development. The current UI can import and preview one local video, split and trim a single source into timeline segments, adjust per-segment crop/resize settings, and export a single selected timeline segment to MP4 through FFmpeg. FFmpeg must be installed and available on PATH. Multi-segment rendering, project save/open, multiple source files, and local speech recognition are not complete yet.
 
 > **Name note:** EasyVideoCut is the current working name, not a cleared trademark. Similar names have been identified in the video-editing space. Recheck brand and domain availability before a public release.
 
