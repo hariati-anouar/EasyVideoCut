@@ -1,4 +1,5 @@
 import type { TimelineClip } from "./timeline.ts";
+import type { CropTransform } from "./crop.ts";
 
 export const PROJECT_FORMAT = "easyvideocut-project";
 export const PROJECT_VERSION = 1 as const;
@@ -120,7 +121,18 @@ function isTimelineClip(value: unknown): value is TimelineClip {
     value.sourceEnd > value.sourceStart &&
     typeof value.timelineStart === "number" &&
     Number.isFinite(value.timelineStart) &&
-    value.timelineStart >= 0
+    value.timelineStart >= 0 &&
+    (value.crop === undefined || isCropTransform(value.crop))
+  );
+}
+
+function isCropTransform(value: unknown): value is CropTransform {
+  return (
+    isRecord(value) &&
+    (value.fitMode === "fit" || value.fitMode === "fill") &&
+    typeof value.zoom === "number" && Number.isFinite(value.zoom) && value.zoom >= 1 && value.zoom <= 3 &&
+    typeof value.positionX === "number" && Number.isFinite(value.positionX) && value.positionX >= 0 && value.positionX <= 100 &&
+    typeof value.positionY === "number" && Number.isFinite(value.positionY) && value.positionY >= 0 && value.positionY <= 100
   );
 }
 

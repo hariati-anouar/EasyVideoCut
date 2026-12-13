@@ -1,9 +1,12 @@
+import type { CropTransform } from "./crop.ts";
+
 export interface TimelineClip {
   id: string;
   mediaId: string;
   sourceStart: number;
   sourceEnd: number;
   timelineStart: number;
+  crop?: CropTransform;
 }
 
 export const MIN_CLIP_DURATION_SECONDS = 0.04;

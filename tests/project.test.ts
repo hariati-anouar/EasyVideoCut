@@ -41,3 +41,37 @@ test("rejects unsupported project versions", () => {
     /Unsupported project version/,
   );
 });
+
+test("preserves per-clip crop settings in a saved project document", () => {
+  const project = createEmptyProject("Crop settings", "crop-project");
+  project.clips = [{
+    id: "clip-1",
+    mediaId: "media-1",
+    sourceStart: 0,
+    sourceEnd: 5,
+    timelineStart: 0,
+    crop: { fitMode: "fill", zoom: 1.7, positionX: 25, positionY: 70 },
+  }];
+
+  const parsed = parseProjectDocument(serializeProjectDocument(project));
+  assert.deepEqual(parsed.clips[0].crop, {
+    fitMode: "fill",
+    zoom: 1.7,
+    positionX: 25,
+    positionY: 70,
+  });
+});
+
+test("rejects invalid per-clip crop settings", () => {
+  const project = createEmptyProject("Invalid crop", "invalid-crop");
+  const invalid = {
+    ...project,
+    clips: [{
+      id: "clip-1", mediaId: "media-1", sourceStart: 0,
+      sourceEnd: 5, timelineStart: 0,
+      crop: { fitMode: "fill", zoom: 8, positionX: 50, positionY: 50 },
+    }],
+  };
+
+  assert.throws(() => parseProjectDocument(JSON.stringify(invalid)), /missing required or valid fields/);
+});

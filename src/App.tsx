@@ -30,13 +30,20 @@ export default function App() {
   const [clips, setClips] = useState<TimelineClip[]>([]);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [ratio, setRatio] = useState<AspectRatio>("16:9");
-  const [crop, setCrop] = useState<CropTransform>(DEFAULT_CROP_TRANSFORM);
-  const fit: PreviewFit = crop.fitMode === "fit" ? "contain" : "cover";
   const [playhead, setPlayhead] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [message, setMessage] = useState("Import a video to start editing.");
   const duration = getTimelineDuration(clips);
   const selectedClip = clips.find((item) => item.id === selectedClipId) ?? null;
+  const crop = selectedClip?.crop ?? DEFAULT_CROP_TRANSFORM;
+  const fit: PreviewFit = crop.fitMode === "fit" ? "contain" : "cover";
+
+  function updateCrop(patch: Partial<CropTransform>) {
+    if (!selectedClip) return;
+    setClips((current) => current.map((item) => item.id === selectedClip.id
+      ? { ...item, crop: normalizeCropTransform({ ...(item.crop ?? DEFAULT_CROP_TRANSFORM), ...patch }) }
+      : item));
+  }
 
   function importVideo(file?: File) {
     if (!file) return;
@@ -62,6 +69,7 @@ export default function App() {
         sourceStart: 0,
         sourceEnd: seconds,
         timelineStart: 0,
+        crop: DEFAULT_CROP_TRANSFORM,
       };
       setMedia(item);
       setClips([firstClip]);
@@ -219,7 +227,7 @@ export default function App() {
           <div><span className="live-dot" /> PREVIEW</div>
           <div className="preview-options">
             <label>Canvas <select value={ratio} onChange={(event) => setRatio(event.target.value as AspectRatio)}>{ratios.map((item) => <option key={item}>{item}</option>)}</select></label>
-            <label>Frame <select value={crop.fitMode} onChange={(event) => setCrop((old) => normalizeCropTransform({ ...old, fitMode: event.target.value as CropTransform["fitMode"] }))}><option value="fit">Fit</option><option value="fill">Fill / Crop</option></select></label>
+            <label>Frame <select value={crop.fitMode} onChange={(event) => updateCrop({ fitMode: event.target.value as CropTransform["fitMode"] })}><option value="fit">Fit</option><option value="fill">Fill / Crop</option></select></label>
           </div>
         </div>
         <div className="preview-stage">
