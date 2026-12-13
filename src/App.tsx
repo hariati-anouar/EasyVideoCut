@@ -1,8 +1,21 @@
 import { useRef, useState } from "react";
-import { getClipDuration, removeClip, trimClipEndAtTime, trimClipStartAtTime, type TimelineClip } from "./core/timeline";
+import {
+  findClipAtTimelineTime,
+  getClipDuration,
+  getTimelineDuration,
+  reflowClips,
+  removeClip,
+  sourceTimeToTimelineTime,
+  splitClip,
+  timelineTimeToSourceTime,
+  trimClipEndAtTime,
+  trimClipStartAtTime,
+  type TimelineClip,
+} from "./core/timeline";
 import type { AspectRatio } from "./core/project";
 
 type MediaItem = { id: string; file: File; url: string; duration: number };
+type PreviewFit = "contain" | "cover";
 const ratios: AspectRatio[] = ["16:9", "9:16", "1:1", "4:5"];
 const formatTime = (seconds: number) => {
   if (!Number.isFinite(seconds)) return "00:00";
@@ -13,116 +26,240 @@ export default function App() {
   const inputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [media, setMedia] = useState<MediaItem | null>(null);
-  const [clip, setClip] = useState<TimelineClip | null>(null);
+  const [clips, setClips] = useState<TimelineClip[]>([]);
+  const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [ratio, setRatio] = useState<AspectRatio>("16:9");
+  const [fit, setFit] = useState<PreviewFit>("contain");
   const [playhead, setPlayhead] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [message, setMessage] = useState("Import a video to start editing.");
-  const duration = clip ? getClipDuration(clip) : 0;
+  const duration = getTimelineDuration(clips);
+  const selectedClip = clips.find((item) => item.id === selectedClipId) ?? null;
 
   function importVideo(file?: File) {
     if (!file) return;
-    if (!file.type.startsWith("video/")) { setMessage("Please choose a video file."); return; }
+    if (!file.type.startsWith("video/")) {
+      setMessage("Please choose a video file.");
+      return;
+    }
     if (media) URL.revokeObjectURL(media.url);
     const url = URL.createObjectURL(file);
     const probe = document.createElement("video");
     probe.preload = "metadata";
     probe.onloadedmetadata = () => {
       const seconds = Number.isFinite(probe.duration) ? probe.duration : 0;
-      if (seconds <= 0) { URL.revokeObjectURL(url); setMessage("This video has no readable duration."); return; }
+      if (seconds <= 0) {
+        URL.revokeObjectURL(url);
+        setMessage("This video has no readable duration.");
+        return;
+      }
       const item = { id: crypto.randomUUID(), file, url, duration: seconds };
+      const firstClip: TimelineClip = {
+        id: crypto.randomUUID(),
+        mediaId: item.id,
+        sourceStart: 0,
+        sourceEnd: seconds,
+        timelineStart: 0,
+      };
       setMedia(item);
-      setClip({ id: crypto.randomUUID(), mediaId: item.id, sourceStart: 0, sourceEnd: seconds, timelineStart: 0 });
-      setPlayhead(0); setMessage(file.name);
+      setClips([firstClip]);
+      setSelectedClipId(firstClip.id);
+      setPlayhead(0);
+      setPlaying(false);
+      setMessage(file.name);
     };
-    probe.onerror = () => { URL.revokeObjectURL(url); setMessage("This video could not be opened by your browser."); };
+    probe.onerror = () => {
+      URL.revokeObjectURL(url);
+      setMessage("This video could not be opened by your browser.");
+    };
     probe.src = url;
   }
+
   function updatePlayhead(value: number) {
     const next = Math.max(0, Math.min(value, duration));
     setPlayhead(next);
-    if (videoRef.current && clip) videoRef.current.currentTime = clip.sourceStart + next;
+    const sourceTime = timelineTimeToSourceTime(clips, next);
+    if (videoRef.current && sourceTime !== null) {
+      videoRef.current.currentTime = sourceTime;
+      const active = findClipAtTimelineTime(clips, next);
+      if (active) setSelectedClipId(active.id);
+    } else if (videoRef.current && next >= duration) {
+      videoRef.current.pause();
+      setPlaying(false);
+    }
   }
+
   function togglePlayback() {
-    if (!videoRef.current || !clip) return;
-    if (playing) { videoRef.current.pause(); setPlaying(false); }
-    else void videoRef.current.play();
+    if (!videoRef.current || clips.length === 0) return;
+    if (playing) {
+      videoRef.current.pause();
+      setPlaying(false);
+    } else {
+      if (playhead >= duration) updatePlayhead(0);
+      void videoRef.current.play().catch(() => {
+        setMessage("The video could not start playing.");
+      });
+    }
   }
+
   function splitAtPlayhead() {
-    if (!clip) return;
-    setMessage("The split operation is covered by the core timeline logic. Multi-clip editing UI is coming next.");
+    const target = findClipAtTimelineTime(clips, playhead);
+    if (!target) {
+      setMessage("Move the playhead inside a clip before splitting.");
+      return;
+    }
+    const split = splitClip(target, playhead);
+    if (!split) {
+      setMessage("Move the playhead further inside the clip before splitting.");
+      return;
+    }
+    const next = reflowClips(
+      clips.flatMap((item) => (item.id === target.id ? split : [item])),
+    );
+    setClips(next);
+    setSelectedClipId(split[1].id);
+    setMessage("Clip split into two timeline segments.");
   }
+
   function trimStart() {
-    if (!clip) return;
-    try { setClip(trimClipStartAtTime(clip, playhead)); setPlayhead(0); setMessage("Start trimmed in the non-destructive preview."); }
-    catch (error) { setMessage(error instanceof Error ? error.message : "Could not trim clip."); }
+    if (!selectedClip) return;
+    try {
+      const updated = trimClipStartAtTime(selectedClip, playhead);
+      const next = reflowClips(clips.map((item) => item.id === updated.id ? updated : item));
+      setClips(next);
+      setPlayhead(updated.timelineStart);
+      setMessage("Selected clip start trimmed.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not trim clip.");
+    }
   }
+
   function trimEnd() {
-    if (!clip) return;
-    try { setClip(trimClipEndAtTime(clip, playhead)); setMessage("End trimmed in the non-destructive preview."); }
-    catch (error) { setMessage(error instanceof Error ? error.message : "Could not trim clip."); }
+    if (!selectedClip) return;
+    try {
+      const updated = trimClipEndAtTime(selectedClip, playhead);
+      const next = reflowClips(clips.map((item) => item.id === updated.id ? updated : item));
+      setClips(next);
+      setPlayhead(Math.min(playhead, getTimelineDuration(next)));
+      setMessage("Selected clip end trimmed.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not trim clip.");
+    }
   }
-  function deleteClip() {
-    if (!clip) return;
-    setClip(removeClip([clip], clip.id)[0] ?? null);
-    setPlaying(false); videoRef.current?.pause(); setMessage("Clip removed from the preview timeline.");
+
+  function deleteSelectedClip() {
+    if (!selectedClip) return;
+    const next = removeClip(clips, selectedClip.id);
+    setClips(next);
+    setSelectedClipId(next[0]?.id ?? null);
+    setPlayhead(Math.min(playhead, getTimelineDuration(next)));
+    setPlaying(false);
+    videoRef.current?.pause();
+    setMessage("Selected clip removed from the timeline.");
   }
+
+  function selectClip(clip: TimelineClip) {
+    setSelectedClipId(clip.id);
+    updatePlayhead(clip.timelineStart);
+  }
+
+  function handleVideoTimeUpdate(currentSourceTime: number) {
+    const timelineTime = sourceTimeToTimelineTime(clips, currentSourceTime);
+    if (timelineTime !== null) {
+      setPlayhead(timelineTime);
+      const active = findClipAtTimelineTime(clips, timelineTime);
+      if (active) setSelectedClipId(active.id);
+    } else if (playing) {
+      videoRef.current?.pause();
+      setPlaying(false);
+      setMessage("Playback reached the end of the edited timeline.");
+    }
+  }
+
   return <main className="app-shell">
     <header className="topbar">
       <a className="brand" href="#"><span className="brand-mark"><span /></span><span>EasyVideoCut</span></a>
       <div className="project-name">Untitled project <span className="save-state">• Local preview</span></div>
-      <button className="export-button" disabled title="MP4 export is planned for a later milestone">Export <span>Coming soon</span></button>
+      <button className="export-button" disabled title="MP4 export will be enabled with the FFmpeg export pipeline">Export <span>Coming soon</span></button>
     </header>
     <div className="workspace">
       <aside className="sidebar">
         <div className="section-heading">WORKSPACE</div>
         <button className="nav-item active"><span>▧</span> Media</button>
         <button className="nav-item" disabled title="Coming in a future milestone"><span>◷</span> Captions <i>Soon</i></button>
-        <button className="nav-item" disabled title="Coming in a future milestone"><span>▣</span> Crop <i>Soon</i></button>
+        <button className="nav-item" disabled title="Coming in a future milestone"><span>▣</span> Crop & Resize <i>Soon</i></button>
         <button className="nav-item" disabled title="Coming in a future milestone"><span>T</span> Text <i>Soon</i></button>
-        <div className="sidebar-divider" /><div className="section-heading">YOUR MEDIA</div>
+        <div className="sidebar-divider" />
+        <div className="section-heading">YOUR MEDIA</div>
         {media ? <button className="media-card"><span className="media-thumb">▶</span><span className="media-name">{media.file.name}</span></button> : <div className="empty-media">Your imported videos will appear here.</div>}
         <button className="import-button" onClick={() => inputRef.current?.click()}>＋ Import video</button>
-        <input ref={inputRef} type="file" accept="video/*" hidden onChange={event => importVideo(event.target.files?.[0])} />
+        <input ref={inputRef} type="file" accept="video/*" hidden onChange={(event) => importVideo(event.target.files?.[0])} />
         <div className="sidebar-foot">LOCAL-FIRST EDITING<br /><span>Your media stays on your device.</span></div>
       </aside>
       <section className="editor">
-        <div className="preview-toolbar"><div><span className="live-dot" /> PREVIEW</div><label>Canvas <select value={ratio} onChange={event => setRatio(event.target.value as AspectRatio)}>{ratios.map(item => <option key={item}>{item}</option>)}</select></label></div>
+        <div className="preview-toolbar">
+          <div><span className="live-dot" /> PREVIEW</div>
+          <div className="preview-options">
+            <label>Canvas <select value={ratio} onChange={(event) => setRatio(event.target.value as AspectRatio)}>{ratios.map((item) => <option key={item}>{item}</option>)}</select></label>
+            <label>Frame <select value={fit} onChange={(event) => setFit(event.target.value as PreviewFit)}><option value="contain">Fit</option><option value="cover">Fill / Crop</option></select></label>
+          </div>
+        </div>
         <div className="preview-stage">
           <div className={`video-frame ratio-${ratio.replace(":", "-")}`}>
-            {media && clip ? <video ref={videoRef} src={media.url} onTimeUpdate={event => {
-              if (!clip) return;
-              const current = event.currentTarget.currentTime - clip.sourceStart;
-              setPlayhead(Math.max(0, Math.min(current, duration)));
-              if (event.currentTarget.currentTime >= clip.sourceEnd) { event.currentTarget.pause(); setPlaying(false); }
-            }} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} /> :
-            <div className="preview-empty"><div className="preview-icon">▶</div><strong>Your video preview</strong><span>Import a video to see it here</span><button onClick={() => inputRef.current?.click()}>Choose video</button></div>}
+            {media && clips.length > 0 ? <video
+              ref={videoRef}
+              src={media.url}
+              style={{ objectFit: fit }}
+              onTimeUpdate={(event) => handleVideoTimeUpdate(event.currentTarget.currentTime)}
+              onPlay={() => setPlaying(true)}
+              onPause={() => setPlaying(false)}
+            /> : <div className="preview-empty"><div className="preview-icon">▶</div><strong>Your video preview</strong><span>Import a video to see it here</span><button onClick={() => inputRef.current?.click()}>Choose video</button></div>}
           </div>
         </div>
         <div className="transport">
-          <div className="transport-left"><button className="icon-button" onClick={() => updatePlayhead(0)} title="Go to start">|◀</button><button className="play-button" onClick={togglePlayback} disabled={!clip}>{playing ? "Ⅱ" : "▶"}</button><button className="icon-button" onClick={() => updatePlayhead(duration)} title="Go to end">▶|</button></div>
-          <div className="time-readout">{formatTime(playhead)} <span>/</span> {formatTime(duration)}</div><div className="transport-right"><span>Canvas</span><strong>{ratio}</strong></div>
+          <div className="transport-left">
+            <button className="icon-button" onClick={() => updatePlayhead(0)} title="Go to start">|◀</button>
+            <button className="play-button" onClick={togglePlayback} disabled={clips.length === 0}>{playing ? "Ⅱ" : "▶"}</button>
+            <button className="icon-button" onClick={() => updatePlayhead(duration)} title="Go to end">▶|</button>
+          </div>
+          <div className="time-readout">{formatTime(playhead)} <span>/</span> {formatTime(duration)}</div>
+          <div className="transport-right"><span>Canvas</span><strong>{ratio}</strong></div>
         </div>
         <section className="timeline-panel">
-          <div className="timeline-header"><div><strong>Timeline</strong><span className="timeline-subtitle">Simple, precise editing</span></div>
-            <div className="timeline-actions"><button onClick={trimStart} disabled={!clip}>Trim start</button><button onClick={splitAtPlayhead} disabled={!clip}>Split</button><button onClick={trimEnd} disabled={!clip}>Trim end</button><button className="delete-action" onClick={deleteClip} disabled={!clip}>Delete</button></div>
+          <div className="timeline-header">
+            <div><strong>Timeline</strong><span className="timeline-subtitle">{clips.length} segment{clips.length === 1 ? "" : "s"}</span></div>
+            <div className="timeline-actions">
+              <button onClick={trimStart} disabled={!selectedClip}>Trim start</button>
+              <button onClick={splitAtPlayhead} disabled={!clips.length}>Split</button>
+              <button onClick={trimEnd} disabled={!selectedClip}>Trim end</button>
+              <button className="delete-action" onClick={deleteSelectedClip} disabled={!selectedClip}>Delete</button>
+            </div>
           </div>
           <div className="timeline-ruler"><span>00:00</span><span>{formatTime(duration / 2)}</span><span>{formatTime(duration)}</span></div>
-          <div className="track-area"><div className="track-label">VIDEO</div><div className="track-content">
-            {clip && media ? <button className="clip-block" style={{ width: "100%" }} onClick={() => updatePlayhead(0)}><span className="clip-film">▥</span><span>{media.file.name}</span><small>{formatTime(duration)}</small></button> : <div className="track-placeholder">Import a video to add it to the timeline</div>}
-            <div className="playhead" style={{ left: `${duration > 0 ? playhead / duration * 100 : 0}%` }} />
-          </div></div>
-          <div className="timeline-scrubber"><input aria-label="Timeline position" type="range" min="0" max={Math.max(duration, 0.01)} step="0.01" value={Math.min(playhead, duration)} disabled={!clip} onChange={event => updatePlayhead(Number(event.target.value))} /></div>
+          <div className="track-area">
+            <div className="track-label">VIDEO</div>
+            <div className="track-content">
+              {clips.length > 0 && media ? clips.map((item) => <button
+                key={item.id}
+                className={`clip-block ${selectedClipId === item.id ? "selected" : ""}`}
+                style={{ width: `${duration > 0 ? getClipDuration(item) / duration * 100 : 0}%` }}
+                onClick={() => selectClip(item)}
+                title={`Select segment · ${formatTime(getClipDuration(item))}`}
+              ><span className="clip-film">▥</span><span>{media.file.name}</span><small>{formatTime(getClipDuration(item))}</small></button>) : <div className="track-placeholder">Import a video to add it to the timeline</div>}
+              <div className="playhead" style={{ left: `${duration > 0 ? playhead / duration * 100 : 0}%` }} />
+            </div>
+          </div>
+          <div className="timeline-scrubber"><input aria-label="Timeline position" type="range" min="0" max={Math.max(duration, 0.01)} step="0.01" value={Math.min(playhead, duration)} disabled={!clips.length} onChange={(event) => updatePlayhead(Number(event.target.value))} /></div>
           <div className="status-message" role="status">{message}</div>
         </section>
       </section>
       <aside className="inspector">
         <div className="inspector-title">INSPECTOR</div>
-        {clip && media ? <>
-          <div className="inspector-card"><div className="inspector-label">SELECTED CLIP</div><strong>{media.file.name}</strong><span>{formatTime(duration)} duration</span></div>
-          <div className="inspector-section"><div className="inspector-label">CLIP TIMING</div><div className="timing-row"><span>Source start</span><strong>{formatTime(clip.sourceStart)}</strong></div><div className="timing-row"><span>Source end</span><strong>{formatTime(clip.sourceEnd)}</strong></div><div className="timing-row"><span>On timeline</span><strong>{formatTime(clip.timelineStart)}</strong></div></div>
-          <div className="inspector-section"><div className="inspector-label">CANVAS RATIO</div><div className="ratio-grid">{ratios.map(item => <button key={item} className={ratio === item ? "selected" : ""} onClick={() => setRatio(item)}>{item}</button>)}</div></div>
-          <div className="inspector-note">Edits are currently preview-only. Original video files are never modified.</div>
+        {selectedClip && media ? <>
+          <div className="inspector-card"><div className="inspector-label">SELECTED SEGMENT</div><strong>{media.file.name}</strong><span>{formatTime(getClipDuration(selectedClip))} duration</span></div>
+          <div className="inspector-section"><div className="inspector-label">CLIP TIMING</div><div className="timing-row"><span>Source start</span><strong>{formatTime(selectedClip.sourceStart)}</strong></div><div className="timing-row"><span>Source end</span><strong>{formatTime(selectedClip.sourceEnd)}</strong></div><div className="timing-row"><span>On timeline</span><strong>{formatTime(selectedClip.timelineStart)}</strong></div></div>
+          <div className="inspector-section"><div className="inspector-label">CANVAS RATIO</div><div className="ratio-grid">{ratios.map((item) => <button key={item} className={ratio === item ? "selected" : ""} onClick={() => setRatio(item)}>{item}</button>)}</div></div>
+          <div className="inspector-note">Fit / Fill and canvas ratio currently affect the preview only. Exported crop and output resolution are part of the FFmpeg milestone.</div>
         </> : <div className="inspector-empty">Select or import a video to see its settings.</div>}
       </aside>
     </div>
