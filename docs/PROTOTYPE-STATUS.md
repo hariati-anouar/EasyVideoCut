@@ -1,7 +1,7 @@
 # Prototype status
 
 ## Implemented in the current frontend prototype
-- Import and preview one local video.
+- Import and preview one local video through the browser prototype or native file picker.
 - Play, pause, and seek through the edited timeline.
 - Split a clip into two timeline segments and select each segment.
 - Non-destructive trim-start and trim-end controls for the selected segment.

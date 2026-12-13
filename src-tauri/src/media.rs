@@ -7,6 +7,8 @@ use std::process::Command;
 pub struct CropResizeRequest {
     pub input_path: String,
     pub output_path: String,
+    pub source_start: f64,
+    pub source_end: f64,
     pub width: u32,
     pub height: u32,
     pub fit_mode: CropFitMode,
@@ -71,7 +73,11 @@ pub fn export_crop_resize(request: CropResizeRequest) -> Result<ExportResult, St
     let result = Command::new("ffmpeg")
         .args(["-hide_banner", "-nostdin", "-n", "-i"])
         .arg(&input)
-        .args(["-map", "0:v:0", "-map", "0:a?", "-vf", &filter])
+        .arg("-ss")
+        .arg(format!("{:.6}", request.source_start))
+        .arg("-t")
+        .arg(format!("{:.6}", request.source_end - request.source_start))
+        .args(["-map", "0:v:0", "-map", "0:a?", "-vf", filter.as_str()])
         .args([
             "-c:v",
             "libx264",
@@ -117,6 +123,13 @@ fn validate_request(request: &CropResizeRequest) -> Result<(), String> {
     }
     if request.width % 2 != 0 || request.height % 2 != 0 {
         return Err("Export width and height must be even numbers for MP4 compatibility.".to_string());
+    }
+    if !request.source_start.is_finite()
+        || !request.source_end.is_finite()
+        || request.source_start < 0.0
+        || request.source_end <= request.source_start
+    {
+        return Err("The selected clip must have a valid source time range.".to_string());
     }
     if !request.zoom.is_finite() || !(1.0..=3.0).contains(&request.zoom) {
         return Err("Crop zoom must be between 1.0 and 3.0.".to_string());
@@ -211,6 +224,8 @@ mod tests {
         CropResizeRequest {
             input_path: "input.mp4".to_string(),
             output_path: "output.mp4".to_string(),
+            source_start: 0.0,
+            source_end: 5.0,
             width: 1080,
             height: 1920,
             fit_mode: CropFitMode::Fill,

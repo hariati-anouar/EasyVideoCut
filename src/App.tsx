@@ -1,3 +1,5 @@
+import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { useRef, useState } from "react";
 import {
   findClipAtTimelineTime,
@@ -15,7 +17,14 @@ import {
 import type { AspectRatio } from "./core/project";
 import { DEFAULT_CROP_TRANSFORM, getCropCssTransform, getCropObjectPosition, normalizeCropTransform, type CropTransform } from "./core/crop";
 
-type MediaItem = { id: string; file: File; url: string; duration: number };
+type MediaItem = { id: string; fileName: string; url: string; duration: number; path: string | null };
+type ExportResponse = { outputPath: string; message: string };
+const outputDimensions: Record<AspectRatio, { width: number; height: number }> = {
+  "16:9": { width: 1920, height: 1080 },
+  "9:16": { width: 1080, height: 1920 },
+  "1:1": { width: 1080, height: 1080 },
+  "4:5": { width: 1080, height: 1350 },
+};
 type PreviewFit = "contain" | "cover";
 const ratios: AspectRatio[] = ["16:9", "9:16", "1:1", "4:5"];
 const formatTime = (seconds: number) => {
@@ -45,24 +54,18 @@ export default function App() {
       : item));
   }
 
-  function importVideo(file?: File) {
-    if (!file) return;
-    if (!file.type.startsWith("video/")) {
-      setMessage("Please choose a video file.");
-      return;
-    }
-    if (media) URL.revokeObjectURL(media.url);
-    const url = URL.createObjectURL(file);
+  function loadVideoSource(fileName: string, url: string, path: string | null) {
+    if (media?.url.startsWith("blob:")) URL.revokeObjectURL(media.url);
     const probe = document.createElement("video");
     probe.preload = "metadata";
     probe.onloadedmetadata = () => {
       const seconds = Number.isFinite(probe.duration) ? probe.duration : 0;
       if (seconds <= 0) {
-        URL.revokeObjectURL(url);
+        if (url.startsWith("blob:")) URL.revokeObjectURL(url);
         setMessage("This video has no readable duration.");
         return;
       }
-      const item = { id: crypto.randomUUID(), file, url, duration: seconds };
+      const item = { id: crypto.randomUUID(), fileName, url, duration: seconds, path };
       const firstClip: TimelineClip = {
         id: crypto.randomUUID(),
         mediaId: item.id,
@@ -76,13 +79,80 @@ export default function App() {
       setSelectedClipId(firstClip.id);
       setPlayhead(0);
       setPlaying(false);
-      setMessage(file.name);
+      setMessage(fileName);
     };
     probe.onerror = () => {
-      URL.revokeObjectURL(url);
-      setMessage("This video could not be opened by your browser.");
+      if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+      setMessage("This video could not be opened by your device.");
     };
     probe.src = url;
+  }
+
+  function importVideo(file?: File) {
+    if (!file) return;
+    if (!file.type.startsWith("video/")) {
+      setMessage("Please choose a video file.");
+      return;
+    }
+    loadVideoSource(file.name, URL.createObjectURL(file), null);
+  }
+
+  async function chooseVideo() {
+    if (!isTauri()) {
+      inputRef.current?.click();
+      return;
+    }
+    try {
+      const selected = await open({
+        multiple: false,
+        directory: false,
+        filters: [{
+          name: "Video files",
+          extensions: ["mp4", "mov", "m4v", "mkv", "webm", "avi"],
+        }],
+      });
+      if (typeof selected !== "string") return;
+      const fileName = selected.split(/[\\/]/).pop() || selected;
+      loadVideoSource(fileName, convertFileSrc(selected), selected);
+    } catch (error) {
+      setMessage("Could not open the video picker: " + String(error));
+    }
+  }
+
+  async function exportCurrentClip() {
+    if (!isTauri() || !media?.path || !selectedClip || clips.length !== 1) {
+      setMessage("MP4 export currently requires the desktop app and a single timeline segment.");
+      return;
+    }
+    try {
+      const selectedPath = await save({
+        defaultPath: media.fileName.replace(/\.[^.]+$/, "") + "_edited.mp4",
+        filters: [{ name: "MP4 video", extensions: ["mp4"] }],
+      });
+      if (!selectedPath) return;
+      const outputPath = selectedPath.toLowerCase().endsWith(".mp4")
+        ? selectedPath
+        : selectedPath + ".mp4";
+      const size = outputDimensions[ratio];
+      setMessage("Exporting MP4 with FFmpeg...");
+      const result = await invoke<ExportResponse>("export_crop_resize", {
+        request: {
+          inputPath: media.path,
+          outputPath,
+          sourceStart: selectedClip.sourceStart,
+          sourceEnd: selectedClip.sourceEnd,
+          width: size.width,
+          height: size.height,
+          fitMode: crop.fitMode,
+          zoom: crop.zoom,
+          positionX: crop.positionX,
+          positionY: crop.positionY,
+        },
+      });
+      setMessage("Export complete: " + result.outputPath);
+    } catch (error) {
+      setMessage("Export failed: " + String(error));
+    }
   }
 
   function updatePlayhead(value: number) {
@@ -206,7 +276,7 @@ export default function App() {
     <header className="topbar">
       <a className="brand" href="#"><span className="brand-mark"><span /></span><span>EasyVideoCut</span></a>
       <div className="project-name">Untitled project <span className="save-state">• Local preview</span></div>
-      <button className="export-button" disabled title="MP4 export will be enabled with the FFmpeg export pipeline">Export <span>Coming soon</span></button>
+      <button className="export-button" onClick={exportCurrentClip} disabled={!media?.path || clips.length !== 1 || !selectedClip} title="Export the selected single clip as MP4 using FFmpeg">Export MP4</button>
     </header>
     <div className="workspace">
       <aside className="sidebar">
@@ -217,8 +287,8 @@ export default function App() {
         <button className="nav-item" disabled title="Coming in a future milestone"><span>T</span> Text <i>Soon</i></button>
         <div className="sidebar-divider" />
         <div className="section-heading">YOUR MEDIA</div>
-        {media ? <button className="media-card"><span className="media-thumb">▶</span><span className="media-name">{media.file.name}</span></button> : <div className="empty-media">Your imported videos will appear here.</div>}
-        <button className="import-button" onClick={() => inputRef.current?.click()}>＋ Import video</button>
+        {media ? <button className="media-card"><span className="media-thumb">▶</span><span className="media-name">{media.fileName}</span></button> : <div className="empty-media">Your imported videos will appear here.</div>}
+        <button className="import-button" onClick={chooseVideo}>＋ Import video</button>
         <input ref={inputRef} type="file" accept="video/*" hidden onChange={(event) => importVideo(event.target.files?.[0])} />
         <div className="sidebar-foot">LOCAL-FIRST EDITING<br /><span>Your media stays on your device.</span></div>
       </aside>
@@ -239,7 +309,7 @@ export default function App() {
               onTimeUpdate={(event) => handleVideoTimeUpdate(event.currentTarget.currentTime)}
               onPlay={() => setPlaying(true)}
               onPause={() => setPlaying(false)}
-            /> : <div className="preview-empty"><div className="preview-icon">▶</div><strong>Your video preview</strong><span>Import a video to see it here</span><button onClick={() => inputRef.current?.click()}>Choose video</button></div>}
+            /> : <div className="preview-empty"><div className="preview-icon">▶</div><strong>Your video preview</strong><span>Import a video to see it here</span><button onClick={chooseVideo}>Choose video</button></div>}
           </div>
         </div>
         <div className="transport">
@@ -271,7 +341,7 @@ export default function App() {
                 style={{ width: `${duration > 0 ? getClipDuration(item) / duration * 100 : 0}%` }}
                 onClick={() => selectClip(item)}
                 title={`Select segment · ${formatTime(getClipDuration(item))}`}
-              ><span className="clip-film">▥</span><span>{media.file.name}</span><small>{formatTime(getClipDuration(item))}</small></button>) : <div className="track-placeholder">Import a video to add it to the timeline</div>}
+              ><span className="clip-film">▥</span><span>{media.fileName}</span><small>{formatTime(getClipDuration(item))}</small></button>) : <div className="track-placeholder">Import a video to add it to the timeline</div>}
               <div className="playhead" style={{ left: `${duration > 0 ? playhead / duration * 100 : 0}%` }} />
             </div>
           </div>
@@ -282,10 +352,10 @@ export default function App() {
       <aside className="inspector">
         <div className="inspector-title">INSPECTOR</div>
         {selectedClip && media ? <>
-          <div className="inspector-card"><div className="inspector-label">SELECTED SEGMENT</div><strong>{media.file.name}</strong><span>{formatTime(getClipDuration(selectedClip))} duration</span></div>
+          <div className="inspector-card"><div className="inspector-label">SELECTED SEGMENT</div><strong>{media.fileName}</strong><span>{formatTime(getClipDuration(selectedClip))} duration</span></div>
           <div className="inspector-section"><div className="inspector-label">CLIP TIMING</div><div className="timing-row"><span>Source start</span><strong>{formatTime(selectedClip.sourceStart)}</strong></div><div className="timing-row"><span>Source end</span><strong>{formatTime(selectedClip.sourceEnd)}</strong></div><div className="timing-row"><span>On timeline</span><strong>{formatTime(selectedClip.timelineStart)}</strong></div></div>
           <div className="inspector-section"><div className="inspector-label">CANVAS RATIO</div><div className="ratio-grid">{ratios.map((item) => <button key={item} className={ratio === item ? "selected" : ""} onClick={() => setRatio(item)}>{item}</button>)}</div></div>
-          <div className="inspector-note">Fit / Fill and canvas ratio currently affect the preview only. Exported crop and output resolution are part of the FFmpeg milestone.</div>
+          <div className="inspector-note">Crop, zoom, and canvas ratio are applied to preview and MP4 export. Export is currently limited to one timeline segment.</div>
         </> : <div className="inspector-empty">Select or import a video to see its settings.</div>}
       </aside>
     </div>
