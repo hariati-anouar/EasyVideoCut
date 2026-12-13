@@ -1,4 +1,4 @@
-import type { TimelineClip } from "./timeline";
+import type { TimelineClip } from "./timeline.ts";
 
 export const PROJECT_FORMAT = "easyvideocut-project";
 export const PROJECT_VERSION = 1 as const;
