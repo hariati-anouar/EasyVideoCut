@@ -504,4 +504,34 @@ mod tests {
         value.width = 1081;
         assert!(validate_request(&value).is_err());
     }
+    #[test]
+    fn saves_and_loads_a_project_file() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock should be after the Unix epoch")
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "easyvideocut-project-test-{}-{unique}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&directory).expect("test directory should be created");
+        let path = directory.join("round-trip.evc");
+        let path_string = path.to_string_lossy().to_string();
+        let contents = r#"{"format":"easyvideocut-project","version":1}"#;
+
+        save_project_file(&path_string, contents).expect("project should be saved");
+        let loaded = load_project_file(&path_string).expect("project should be loaded");
+
+        assert_eq!(loaded, contents);
+        fs::remove_dir_all(&directory).expect("test directory should be cleaned up");
+    }
+
+    #[test]
+    fn refuses_to_save_project_files_over_the_size_limit() {
+        let contents = "x".repeat(MAX_PROJECT_FILE_BYTES + 1);
+        let result = save_project_file("too-large.evc", &contents);
+
+        assert!(result.unwrap_err().contains("maximum 5 MB"));
+    }
+
 }
