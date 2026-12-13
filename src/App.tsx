@@ -113,7 +113,7 @@ export default function App() {
     syncHistoryState();
   }
 
-  function loadVideoSource(fileName: string, url: string, path: string | null, restored?: { id: string; name: string; clips: TimelineClip[]; aspectRatio: AspectRatio }) {
+  function loadVideoSource(fileName: string, url: string, path: string | null, restored?: { id: string; name: string; createdAt: string; projectPath: string; clips: TimelineClip[]; aspectRatio: AspectRatio }) {
     if (media?.url.startsWith("blob:")) URL.revokeObjectURL(media.url);
     const probe = document.createElement("video");
     probe.preload = "metadata";
@@ -121,14 +121,7 @@ export default function App() {
       const seconds = Number.isFinite(probe.duration) ? probe.duration : 0;
       if (seconds <= 0) {
         if (url.startsWith("blob:")) URL.revokeObjectURL(url);
-        if (restored) {
-          setMedia(null);
-          resetClips([]);
-          setSelectedClipId(null);
-          setPlayhead(0);
-          setPlaying(false);
-        }
-        setMessage("This video has no readable duration.");
+        setMessage("This video has no readable duration. The current project was left unchanged.");
         return;
       }
       const item = { id: restored?.id ?? crypto.randomUUID(), fileName, url, duration: seconds, path };
@@ -143,12 +136,7 @@ export default function App() {
       const restoredClips = restored?.clips ?? [firstClip];
       if (restoredClips.some((clip) => clip.mediaId !== item.id || clip.sourceEnd > seconds + 0.05)) {
         if (url.startsWith("blob:")) URL.revokeObjectURL(url);
-        setMedia(null);
-        resetClips([]);
-        setSelectedClipId(null);
-        setPlayhead(0);
-        setPlaying(false);
-        setMessage("The project timeline does not match the selected source video.");
+        setMessage("The project timeline does not match the selected source video. The current project was left unchanged.");
         return;
       }
       setMedia(item);
@@ -158,6 +146,9 @@ export default function App() {
       setPlaying(false);
       if (restored) {
         setProjectName(restored.name);
+        setProjectId(restored.id);
+        setProjectCreatedAt(restored.createdAt);
+        setProjectPath(restored.projectPath);
         setRatio(restored.aspectRatio);
       } else {
         setProjectName("Untitled project");
@@ -170,14 +161,7 @@ export default function App() {
     };
     probe.onerror = () => {
       if (url.startsWith("blob:")) URL.revokeObjectURL(url);
-      if (restored) {
-        setMedia(null);
-        resetClips([]);
-        setSelectedClipId(null);
-        setPlayhead(0);
-        setPlaying(false);
-      }
-      setMessage("This video could not be opened by your device.");
+      setMessage("This video could not be opened by your device. The current project was left unchanged.");
     };
     probe.src = url;
   }
@@ -281,12 +265,12 @@ export default function App() {
         setMessage("This project uses multiple source files, which are not supported yet.");
         return;
       }
-      setProjectName(project.name);
-      setProjectId(project.id);
-      setProjectCreatedAt(project.createdAt);
-      setProjectPath(selectedPath);
-      setRatio(project.settings.aspectRatio);
       if (project.media.length === 0) {
+        setProjectName(project.name);
+        setProjectId(project.id);
+        setProjectCreatedAt(project.createdAt);
+        setProjectPath(selectedPath);
+        setRatio(project.settings.aspectRatio);
         setMedia(null);
         resetClips([]);
         setSelectedClipId(null);
@@ -297,12 +281,7 @@ export default function App() {
       }
       const source = project.media[0];
       if (!source.sourcePath) {
-        setMedia(null);
-        resetClips([]);
-        setSelectedClipId(null);
-        setPlayhead(0);
-        setPlaying(false);
-        setMessage("This project has no saved source path. Media relinking is not available yet.");
+        setMessage("This project has no saved source path. The current project was left unchanged.");
         return;
       }
       loadVideoSource(
@@ -312,6 +291,8 @@ export default function App() {
         {
           id: source.id,
           name: project.name,
+          createdAt: project.createdAt,
+          projectPath: selectedPath,
           clips: project.clips,
           aspectRatio: project.settings.aspectRatio,
         },
