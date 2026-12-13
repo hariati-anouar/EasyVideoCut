@@ -44,6 +44,7 @@ test("rejects unsupported project versions", () => {
 
 test("preserves per-clip crop settings in a saved project document", () => {
   const project = createEmptyProject("Crop settings", "crop-project");
+  project.media = [{ id: "media-1", fileName: "source.mp4", durationSeconds: 10 }];
   project.clips = [{
     id: "clip-1",
     mediaId: "media-1",
