@@ -13,6 +13,7 @@ import {
   type TimelineClip,
 } from "./core/timeline";
 import type { AspectRatio } from "./core/project";
+import { DEFAULT_CROP_TRANSFORM, getCropCssTransform, getCropObjectPosition, normalizeCropTransform, type CropTransform } from "./core/crop";
 
 type MediaItem = { id: string; file: File; url: string; duration: number };
 type PreviewFit = "contain" | "cover";
@@ -29,7 +30,8 @@ export default function App() {
   const [clips, setClips] = useState<TimelineClip[]>([]);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [ratio, setRatio] = useState<AspectRatio>("16:9");
-  const [fit, setFit] = useState<PreviewFit>("contain");
+  const [crop, setCrop] = useState<CropTransform>(DEFAULT_CROP_TRANSFORM);
+  const fit: PreviewFit = crop.fitMode === "fit" ? "contain" : "cover";
   const [playhead, setPlayhead] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [message, setMessage] = useState("Import a video to start editing.");
@@ -203,7 +205,7 @@ export default function App() {
         <div className="section-heading">WORKSPACE</div>
         <button className="nav-item active"><span>▧</span> Media</button>
         <button className="nav-item" disabled title="Coming in a future milestone"><span>◷</span> Captions <i>Soon</i></button>
-        <button className="nav-item" disabled title="Coming in a future milestone"><span>▣</span> Crop & Resize <i>Soon</i></button>
+        <button className="nav-item" onClick={() => setMessage("Crop & Resize controls are available in the Inspector.")}><span>▣</span> Crop & Resize</button>
         <button className="nav-item" disabled title="Coming in a future milestone"><span>T</span> Text <i>Soon</i></button>
         <div className="sidebar-divider" />
         <div className="section-heading">YOUR MEDIA</div>
@@ -217,7 +219,7 @@ export default function App() {
           <div><span className="live-dot" /> PREVIEW</div>
           <div className="preview-options">
             <label>Canvas <select value={ratio} onChange={(event) => setRatio(event.target.value as AspectRatio)}>{ratios.map((item) => <option key={item}>{item}</option>)}</select></label>
-            <label>Frame <select value={fit} onChange={(event) => setFit(event.target.value as PreviewFit)}><option value="contain">Fit</option><option value="cover">Fill / Crop</option></select></label>
+            <label>Frame <select value={crop.fitMode} onChange={(event) => setCrop((old) => normalizeCropTransform({ ...old, fitMode: event.target.value as CropTransform["fitMode"] }))}><option value="fit">Fit</option><option value="fill">Fill / Crop</option></select></label>
           </div>
         </div>
         <div className="preview-stage">
@@ -225,7 +227,7 @@ export default function App() {
             {media && clips.length > 0 ? <video
               ref={videoRef}
               src={media.url}
-              style={{ objectFit: fit }}
+              style={{ objectFit: fit, objectPosition: getCropObjectPosition(crop), transform: getCropCssTransform(crop) }}
               onTimeUpdate={(event) => handleVideoTimeUpdate(event.currentTarget.currentTime)}
               onPlay={() => setPlaying(true)}
               onPause={() => setPlaying(false)}
