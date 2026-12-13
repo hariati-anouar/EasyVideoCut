@@ -260,6 +260,30 @@ mod tests {
         assert!(filter.contains("scale=w=1620:h=2880"));
     }
 
+
+    #[test]
+    fn rejects_empty_or_reversed_source_ranges() {
+        let mut value = request();
+        value.source_start = 5.0;
+        value.source_end = 5.0;
+        assert!(validate_request(&value).is_err());
+
+        value.source_start = 6.0;
+        value.source_end = 5.0;
+        assert!(validate_request(&value).is_err());
+    }
+
+    #[test]
+    fn rejects_crop_positions_outside_the_frame() {
+        let mut value = request();
+        value.position_x = 101.0;
+        assert!(validate_request(&value).is_err());
+
+        value.position_x = 50.0;
+        value.position_y = -1.0;
+        assert!(validate_request(&value).is_err());
+    }
+
     #[test]
     fn rejects_odd_output_dimensions() {
         let mut value = request();
