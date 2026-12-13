@@ -88,6 +88,12 @@ export function parseProjectDocument(serialized: string): ProjectDocument {
     throw new Error("The project file is missing required or valid fields.");
   }
 
+  const media = value.media as ProjectMedia[];
+  const mediaIds = new Set(media.map((item) => item.id));
+  if (mediaIds.size !== media.length || !(value.clips as TimelineClip[]).every((clip) => mediaIds.has(clip.mediaId))) {
+    throw new Error("The project timeline references missing or duplicate media items.");
+  }
+
   return value as unknown as ProjectDocument;
 }
 
