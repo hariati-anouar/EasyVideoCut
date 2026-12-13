@@ -11,6 +11,7 @@ export interface ProjectMedia {
   fileName: string;
   durationSeconds: number;
   relativePath?: string;
+  sourcePath?: string;
 }
 
 export interface ProjectDocument {
@@ -105,7 +106,9 @@ function isProjectMedia(value: unknown): value is ProjectMedia {
     typeof value.fileName === "string" &&
     typeof value.durationSeconds === "number" &&
     Number.isFinite(value.durationSeconds) &&
-    value.durationSeconds >= 0
+    value.durationSeconds >= 0 &&
+    (value.relativePath === undefined || typeof value.relativePath === "string") &&
+    (value.sourcePath === undefined || typeof value.sourcePath === "string")
   );
 }
 
