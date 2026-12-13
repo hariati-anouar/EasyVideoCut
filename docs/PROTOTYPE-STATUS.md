@@ -7,6 +7,8 @@
 - Split a clip into multiple timeline segments and select each segment.
 - Non-destructive trim-start and trim-end controls for the selected segment.
 - Delete a selected segment and ripple-reflow the remaining segments.
+- Undo/redo the last 50 timeline and crop changes, with Ctrl+Z and Ctrl+Y shortcuts.
+- Save/open project shortcuts: Ctrl+S and Ctrl+O.
 - Preview canvas ratios: 16:9, 9:16, 1:1, and 4:5.
 - Fit and Fill/Crop modes, plus per-segment zoom and horizontal/vertical crop positioning.
 - Crop settings are part of each timeline clip and project document.

@@ -17,10 +17,12 @@ This roadmap separates the essential first editor from later creative features. 
 - [x] Add segment selection and deletion with ripple reflow.
 - [ ] Import and manage multiple source files (video, audio, and images).
 - [ ] Reorder clips by drag and drop.
-- [ ] Add gaps, ripple delete, and basic undo/redo.
+- [x] Add ripple deletion and basic undo/redo for timeline edits.
+- [ ] Add explicit gaps between clips.
 - [x] Save and reopen single-source project files (.evc).
 - [ ] Add media relinking when source files are moved or renamed.
-- [ ] Add keyboard shortcuts and frame-accurate timecode controls.
+- [x] Add project and undo/redo keyboard shortcuts (Ctrl+S, Ctrl+O, Ctrl+Z, Ctrl+Y).
+- [ ] Add frame-accurate timecode controls.
 
 ## Milestone 2 — Crop, resize, and transform
 - [x] Add preview canvas ratios: 16:9, 9:16, 1:1, and 4:5.
