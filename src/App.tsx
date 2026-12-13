@@ -478,7 +478,7 @@ export default function App() {
 
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, [historyState, projectName, projectId, projectCreatedAt, projectPath, media, clips, ratio]);
+  }, [historyState, projectName, projectId, projectCreatedAt, projectPath, media, clips, ratio, selectedClipId, playhead]);
 
   return <main className="app-shell">
     <header className="topbar">
