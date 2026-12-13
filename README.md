@@ -4,7 +4,7 @@
 
 EasyVideoCut is an early-stage, local-first video editor. The goal is to make the most common editing tasks approachable without the complexity of a professional editing workstation.
 
-> **Project status:** the desktop prototype can import one local video, split and trim it into timeline segments, undo/redo edits, adjust per-segment crop/resize settings, save and reopen a single-source `.evc` project, and export the edited segments in sequence to MP4 through FFmpeg (including audio when present). FFmpeg and FFprobe must be installed and available on PATH. Multiple source files, media relinking, export progress/cancellation, and local speech recognition are not complete yet.
+> **Project status:** the desktop prototype can import one local video, split, trim, reorder, and delete timeline segments, undo/redo edits, adjust per-segment crop/resize settings, choose 720p or 1080p output, save and reopen a single-source `.evc` project, and export the edited segments in sequence to MP4 through FFmpeg (including audio when present). FFmpeg and FFprobe must be installed and available on PATH. Multiple source files, media relinking, export progress/cancellation, and local speech recognition are not complete yet.
 
 > **Project portability:** current project files store the absolute path to the original video. Keep the source video in the same location to reopen the project. Moving projects between computers or relocating the source media requires a future media-relinking feature.
 
