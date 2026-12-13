@@ -6,10 +6,14 @@
   "engines": { "node": ">=22.13.0" },
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 1420",
-    "build": "tsc --noEmit && vite build",
+    "check": "tsc --noEmit",
+    "build": "npm run check && vite build",
     "preview": "vite preview",
     "test:core": "node --experimental-strip-types --test tests/project.test.ts tests/timeline.test.ts",
-    "tauri": "tauri"
+    "test": "npm run test:core",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build"
   },
   "dependencies": { "react": "^19.3.1", "react-dom": "^19.3.1" },
   "devDependencies": {
