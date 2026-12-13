@@ -41,6 +41,7 @@ export default function App() {
   const redoStackRef = useRef<TimelineClip[][]>([]);
   const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
+  const [draggedClipId, setDraggedClipId] = useState<string | null>(null);
   const [ratio, setRatio] = useState<AspectRatio>("16:9");
   const [playhead, setPlayhead] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -423,6 +424,20 @@ export default function App() {
     setMessage("Selected clip removed from the timeline.");
   }
 
+  function reorderClipBefore(draggedId: string, targetId: string) {
+    if (draggedId === targetId) return;
+    const from = clips.findIndex((item) => item.id === draggedId);
+    const to = clips.findIndex((item) => item.id === targetId);
+    if (from < 0 || to < 0) return;
+
+    const next = [...clips];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
+    commitClips(reflowClips(next));
+    setSelectedClipId(draggedId);
+    setMessage("Timeline segment order updated.");
+  }
+
   function selectClip(clip: TimelineClip) {
     setSelectedClipId(clip.id);
     updatePlayhead(clip.timelineStart);
@@ -554,10 +569,27 @@ export default function App() {
             <div className="track-content">
               {clips.length > 0 && media ? clips.map((item) => <button
                 key={item.id}
-                className={`clip-block ${selectedClipId === item.id ? "selected" : ""}`}
+                draggable
+                className={`clip-block ${selectedClipId === item.id ? "selected" : ""} ${draggedClipId === item.id ? "dragging" : ""}`}
                 style={{ width: `${duration > 0 ? getClipDuration(item) / duration * 100 : 0}%` }}
                 onClick={() => selectClip(item)}
-                title={`Select segment · ${formatTime(getClipDuration(item))}`}
+                onDragStart={(event) => {
+                  event.dataTransfer.effectAllowed = "move";
+                  event.dataTransfer.setData("text/plain", item.id);
+                  setDraggedClipId(item.id);
+                }}
+                onDragOver={(event) => {
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = "move";
+                }}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  const draggedId = event.dataTransfer.getData("text/plain");
+                  if (draggedId) reorderClipBefore(draggedId, item.id);
+                  setDraggedClipId(null);
+                }}
+                onDragEnd={() => setDraggedClipId(null)}
+                title={`Drag to reorder · Select segment · ${formatTime(getClipDuration(item))}`}
               ><span className="clip-film">▥</span><span>{media.fileName}</span><small>{formatTime(getClipDuration(item))}</small></button>) : <div className="track-placeholder">Import a video to add it to the timeline</div>}
               <div className="playhead" style={{ left: `${duration > 0 ? playhead / duration * 100 : 0}%` }} />
             </div>

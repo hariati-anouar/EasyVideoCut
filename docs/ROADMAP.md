@@ -16,7 +16,7 @@ This roadmap separates the essential first editor from later creative features. 
 - [x] Add non-destructive split logic and connect it to a multi-segment timeline UI.
 - [x] Add segment selection and deletion with ripple reflow.
 - [ ] Import and manage multiple source files (video, audio, and images).
-- [ ] Reorder clips by drag and drop.
+- [x] Reorder timeline segments by drag and drop (single source).
 - [x] Add ripple deletion and basic undo/redo for timeline edits.
 - [ ] Add explicit gaps between clips.
 - [x] Save and reopen single-source project files (.evc).
