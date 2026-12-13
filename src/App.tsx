@@ -64,7 +64,7 @@ export default function App() {
   function commitClips(next: TimelineClip[]) {
     undoStackRef.current = [...undoStackRef.current, clips].slice(-50);
     redoStackRef.current = [];
-    commitClips(next);
+    setClips(next);
     syncHistoryState();
   }
 
@@ -376,7 +376,7 @@ export default function App() {
     const next = reflowClips(
       clips.flatMap((item) => (item.id === target.id ? split : [item])),
     );
-    setClips(next);
+    commitClips(next);
     setSelectedClipId(split[1].id);
     setMessage("Clip split into two timeline segments.");
   }
@@ -386,7 +386,7 @@ export default function App() {
     try {
       const updated = trimClipStartAtTime(selectedClip, playhead);
       const next = reflowClips(clips.map((item) => item.id === updated.id ? updated : item));
-      setClips(next);
+      commitClips(next);
       setPlayhead(updated.timelineStart);
       setMessage("Selected clip start trimmed.");
     } catch (error) {
@@ -410,7 +410,7 @@ export default function App() {
   function deleteSelectedClip() {
     if (!selectedClip) return;
     const next = removeClip(clips, selectedClip.id);
-    setClips(next);
+    commitClips(next);
     setSelectedClipId(next[0]?.id ?? null);
     setPlayhead(Math.min(playhead, getTimelineDuration(next)));
     setPlaying(false);
