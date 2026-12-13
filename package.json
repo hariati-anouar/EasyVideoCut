@@ -9,7 +9,7 @@
     "check": "tsc --noEmit",
     "build": "npm run check && vite build",
     "preview": "vite preview",
-    "test:core": "node --experimental-strip-types --test tests/project.test.ts tests/timeline.test.ts",
+    "test:core": "node --experimental-strip-types --test tests/project.test.ts tests/timeline.test.ts tests/crop.test.ts",
     "test": "npm run test:core",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
