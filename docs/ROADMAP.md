@@ -7,11 +7,11 @@ This roadmap separates the essential first editor from later creative features. 
 - [x] Set up the Tauri 2 / Rust and React / TypeScript structure.
 - [x] Add the project document model and non-destructive timeline helpers.
 - [x] Add initial core tests and Windows/Linux/macOS CI jobs.
-- [x] Verify the frontend build and all core tests.
+- [x] Verify frontend checks and production build.
 - [x] Verify native Tauri Rust checks on Windows, Linux, and macOS.
 
 ## Milestone 1 — Essential editing (Windows first)
-- [x] Import and preview one local video.
+- [x] Import and preview one local video through the native file picker.
 - [x] Add non-destructive trim-start and trim-end logic.
 - [x] Add non-destructive split logic and connect it to a multi-segment timeline UI.
 - [x] Add segment selection and deletion with ripple reflow.
@@ -27,7 +27,7 @@ This roadmap separates the essential first editor from later creative features. 
 - [x] Add per-segment crop controls for zoom and horizontal/vertical positioning.
 - [ ] Add a draggable crop viewport.
 - [ ] Save and restore crop settings with project files.
-- [x] Add native FFmpeg crop/resize MP4 export for one timeline segment.
+- [x] Add native FFmpeg crop/resize export for every segment in a single-source timeline.
 - [ ] Add export dimensions and quality presets (original, 1080p, 720p, and custom dimensions).
 - [ ] Add rotate 90°/180°/270° and horizontal/vertical flip.
 
@@ -40,9 +40,8 @@ This roadmap separates the essential first editor from later creative features. 
 - [ ] Add simple text overlays.
 
 ## Milestone 4 — Export and finishing
-- [x] Connect the single-segment export command to the native file picker and Export button.
-- [ ] Bundle or provision FFmpeg automatically for supported desktop targets.
-- [ ] Export a multi-segment timeline in sequence.
+- [x] Connect timeline MP4 export to native file pickers and the Export button.
+- [ ] Bundle or provision FFmpeg/FFprobe automatically for supported desktop targets.
 - [ ] Show export progress, allow cancellation, and report failures clearly.
 - [ ] Add frame-rate, quality, and audio export settings.
 - [ ] Add basic audio volume, mute, fade-in/fade-out, and music tracks.
