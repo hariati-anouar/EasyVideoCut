@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -41,6 +42,64 @@ struct FilterGraph {
     graph: String,
     video_label: String,
     audio_label: Option<String>,
+}
+
+const MAX_PROJECT_FILE_BYTES: usize = 5 * 1024 * 1024;
+
+pub fn save_project_file(path: &str, contents: &str) -> Result<(), String> {
+    if contents.len() > MAX_PROJECT_FILE_BYTES {
+        return Err("The project file is too large (maximum 5 MB).".to_string());
+    }
+    let output = normalize_project_file_path(path)?;
+    fs::write(&output, contents)
+        .map_err(|error| format!("Could not save the project file: {error}"))
+}
+
+pub fn load_project_file(path: &str) -> Result<String, String> {
+    let input = PathBuf::from(path)
+        .canonicalize()
+        .map_err(|error| format!("Could not open the project file: {error}"))?;
+    validate_project_extension(&input)?;
+
+    let metadata = fs::metadata(&input)
+        .map_err(|error| format!("Could not inspect the project file: {error}"))?;
+    if !metadata.is_file() {
+        return Err("The selected project path is not a file.".to_string());
+    }
+    if metadata.len() > MAX_PROJECT_FILE_BYTES as u64 {
+        return Err("The project file is too large (maximum 5 MB).".to_string());
+    }
+
+    fs::read_to_string(&input)
+        .map_err(|error| format!("Could not read the project file as UTF-8: {error}"))
+}
+
+fn normalize_project_file_path(path: &str) -> Result<PathBuf, String> {
+    let requested = Path::new(path);
+    validate_project_extension(requested)?;
+
+    let file_name = requested
+        .file_name()
+        .ok_or_else(|| "Choose a valid project file name.".to_string())?;
+    let parent = requested
+        .parent()
+        .filter(|value| !value.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+        .canonicalize()
+        .map_err(|error| format!("Could not access the project folder: {error}"))?;
+
+    Ok(parent.join(file_name))
+}
+
+fn validate_project_extension(path: &Path) -> Result<(), String> {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default();
+    if !extension.eq_ignore_ascii_case("evc") {
+        return Err("EasyVideoCut project files must use the .evc extension.".to_string());
+    }
+    Ok(())
 }
 
 pub fn ffmpeg_version() -> Result<String, String> {
