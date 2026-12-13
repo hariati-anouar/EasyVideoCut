@@ -31,7 +31,8 @@ This roadmap separates the essential first editor from later creative features. 
 - [ ] Add a draggable crop viewport.
 - [x] Save and restore crop settings with project files.
 - [x] Add native FFmpeg crop/resize export for every segment in a single-source timeline.
-- [ ] Add export dimensions and quality presets (original, 1080p, 720p, and custom dimensions).
+- [x] Add 720p and 1080p export dimension presets for the selected aspect ratio.
+- [ ] Add original and custom export dimensions, plus quality controls.
 - [ ] Add rotate 90°/180°/270° and horizontal/vertical flip.
 
 ## Milestone 3 — Captions and text

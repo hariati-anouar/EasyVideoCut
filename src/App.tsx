@@ -16,16 +16,11 @@ import {
 } from "./core/timeline";
 import { createEmptyProject, parseProjectDocument, serializeProjectDocument, type AspectRatio, type ProjectDocument } from "./core/project";
 import { DEFAULT_CROP_TRANSFORM, getCropCssTransform, getCropObjectPosition, normalizeCropTransform, type CropTransform } from "./core/crop";
+import { getExportDimensions, type ExportResolution } from "./core/export";
 
 type MediaItem = { id: string; fileName: string; url: string; duration: number; path: string | null };
 type ExportResponse = { outputPath: string; message: string };
 type MediaToolsStatus = { ffmpegVersion: string; ffprobeVersion: string };
-const outputDimensions: Record<AspectRatio, { width: number; height: number }> = {
-  "16:9": { width: 1920, height: 1080 },
-  "9:16": { width: 1080, height: 1920 },
-  "1:1": { width: 1080, height: 1080 },
-  "4:5": { width: 1080, height: 1350 },
-};
 type PreviewFit = "contain" | "cover";
 const ratios: AspectRatio[] = ["16:9", "9:16", "1:1", "4:5"];
 const formatTime = (seconds: number) => {
@@ -44,6 +39,7 @@ export default function App() {
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [draggedClipId, setDraggedClipId] = useState<string | null>(null);
   const [ratio, setRatio] = useState<AspectRatio>("16:9");
+  const [exportResolution, setExportResolution] = useState<ExportResolution>("1080p");
   const [playhead, setPlayhead] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [message, setMessage] = useState("Import a video to start editing.");
@@ -116,7 +112,7 @@ export default function App() {
     syncHistoryState();
   }
 
-  function loadVideoSource(fileName: string, url: string, path: string | null, restored?: { id: string; name: string; createdAt: string; projectPath: string; clips: TimelineClip[]; aspectRatio: AspectRatio }) {
+  function loadVideoSource(fileName: string, url: string, path: string | null, restored?: { id: string; name: string; createdAt: string; projectPath: string; clips: TimelineClip[]; aspectRatio: AspectRatio; exportResolution: ExportResolution }) {
     if (media?.url.startsWith("blob:")) URL.revokeObjectURL(media.url);
     const probe = document.createElement("video");
     probe.preload = "metadata";
@@ -153,9 +149,11 @@ export default function App() {
         setProjectCreatedAt(restored.createdAt);
         setProjectPath(restored.projectPath);
         setRatio(restored.aspectRatio);
+        setExportResolution(restored.exportResolution);
       } else {
         setProjectName("Untitled project");
         setRatio("16:9");
+        setExportResolution("1080p");
         setProjectId(null);
         setProjectCreatedAt(null);
         setProjectPath(null);
@@ -209,6 +207,7 @@ export default function App() {
     );
     project.updatedAt = now;
     project.settings.aspectRatio = ratio;
+    project.settings.exportResolution = exportResolution;
     project.media = media ? [{
       id: media.id,
       fileName: media.fileName,
@@ -274,6 +273,7 @@ export default function App() {
         setProjectCreatedAt(project.createdAt);
         setProjectPath(selectedPath);
         setRatio(project.settings.aspectRatio);
+        setExportResolution(project.settings.exportResolution);
         setMedia(null);
         resetClips([]);
         setSelectedClipId(null);
@@ -298,6 +298,7 @@ export default function App() {
           projectPath: selectedPath,
           clips: project.clips,
           aspectRatio: project.settings.aspectRatio,
+          exportResolution: project.settings.exportResolution,
         },
       );
     } catch (error) {
@@ -323,7 +324,7 @@ export default function App() {
       const outputPath = selectedPath.toLowerCase().endsWith(".mp4")
         ? selectedPath
         : selectedPath + ".mp4";
-      const size = outputDimensions[ratio];
+      const size = getExportDimensions(ratio, exportResolution);
       setMessage("Exporting MP4 with FFmpeg...");
       const result = await invoke<ExportResponse>("export_crop_resize", {
         request: {
@@ -630,6 +631,12 @@ export default function App() {
           <div className="inspector-card"><div className="inspector-label">SELECTED SEGMENT</div><strong>{media.fileName}</strong><span>{formatTime(getClipDuration(selectedClip))} duration</span></div>
           <div className="inspector-section"><div className="inspector-label">CLIP TIMING</div><div className="timing-row"><span>Source start</span><strong>{formatTime(selectedClip.sourceStart)}</strong></div><div className="timing-row"><span>Source end</span><strong>{formatTime(selectedClip.sourceEnd)}</strong></div><div className="timing-row"><span>On timeline</span><strong>{formatTime(selectedClip.timelineStart)}</strong></div></div>
           <div className="inspector-section"><div className="inspector-label">CANVAS RATIO</div><div className="ratio-grid">{ratios.map((item) => <button key={item} className={ratio === item ? "selected" : ""} onClick={() => setRatio(item)}>{item}</button>)}</div></div>
+          <div className="inspector-section">
+            <div className="inspector-label">EXPORT RESOLUTION</div>
+            <div className="ratio-grid">
+              {(["720p", "1080p"] as ExportResolution[]).map((item) => <button key={item} className={exportResolution === item ? "selected" : ""} onClick={() => setExportResolution(item)}>{item}</button>)}
+            </div>
+          </div>
           <div className="inspector-note">Crop, zoom, and canvas ratio are applied per segment during preview and MP4 export.</div>
         </> : <div className="inspector-empty">Select or import a video to see its settings.</div>}
       </aside>

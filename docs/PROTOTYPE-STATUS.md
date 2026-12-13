@@ -15,7 +15,7 @@
 - Crop settings are part of each timeline clip and project document.
 - Save and reopen single-source `.evc` project files through native dialogs.
 - Persist user-selected local media asset permissions across app restarts.
-- Project data preserves the project name, canvas ratio, timeline segments, trim points, and per-segment crop settings.
+- Project data preserves the project name, canvas ratio, export resolution, timeline segments, trim points, and per-segment crop settings.
 - Native MP4 export renders all timeline segments in order from the current single source video.
 - Segment source in/out points and per-segment crop settings are applied during export.
 - Audio is trimmed and concatenated when the source contains an audio stream; video-only sources export without audio.
@@ -24,7 +24,7 @@
 - Project files currently save the absolute path to the source video. The video must remain at that path to reopen the project; media relinking is not implemented yet.
 - Multiple source files and mixed media tracks are not implemented.
 - FFmpeg and FFprobe must be installed and available on the system PATH.
-- Output dimensions currently use a fixed 1080-pixel baseline for the selected aspect ratio.
+- Export supports selectable 720p and 1080p output sizes for the selected aspect ratio. Original/custom sizes and quality controls are not implemented.
 - Export progress, cancellation, quality presets, and automatic FFmpeg/FFprobe packaging are not implemented.
 
 ## Other important limitations

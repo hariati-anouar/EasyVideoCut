@@ -1,5 +1,6 @@
 import type { TimelineClip } from "./timeline.ts";
 import type { CropTransform } from "./crop.ts";
+import type { ExportResolution } from "./export.ts";
 
 export const PROJECT_FORMAT = "easyvideocut-project";
 export const PROJECT_VERSION = 1 as const;
@@ -23,6 +24,7 @@ export interface ProjectDocument {
   updatedAt: string;
   settings: {
     aspectRatio: AspectRatio;
+    exportResolution: ExportResolution;
   };
   media: ProjectMedia[];
   clips: TimelineClip[];
@@ -40,7 +42,7 @@ export function createEmptyProject(
     name,
     createdAt: now,
     updatedAt: now,
-    settings: { aspectRatio: "16:9" },
+    settings: { aspectRatio: "16:9", exportResolution: "1080p" },
     media: [],
     clips: [],
   };
@@ -73,6 +75,10 @@ export function parseProjectDocument(serialized: string): ProjectDocument {
     );
   }
 
+  if (isRecord(value.settings) && value.settings.exportResolution === undefined) {
+    value.settings.exportResolution = "1080p";
+  }
+
   if (
     typeof value.id !== "string" ||
     typeof value.name !== "string" ||
@@ -80,6 +86,7 @@ export function parseProjectDocument(serialized: string): ProjectDocument {
     typeof value.updatedAt !== "string" ||
     !isRecord(value.settings) ||
     !isAspectRatio(value.settings.aspectRatio) ||
+    !isExportResolution(value.settings.exportResolution) ||
     !Array.isArray(value.media) ||
     !Array.isArray(value.clips) ||
     !value.media.every(isProjectMedia) ||
@@ -99,6 +106,10 @@ export function parseProjectDocument(serialized: string): ProjectDocument {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isExportResolution(value: unknown): value is ExportResolution {
+  return value === "1080p" || value === "720p";
 }
 
 function isAspectRatio(value: unknown): value is AspectRatio {

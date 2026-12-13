@@ -19,6 +19,7 @@ test("creates a predictable empty project document", () => {
   assert.deepEqual(project.media, []);
   assert.deepEqual(project.clips, []);
   assert.equal(project.settings.aspectRatio, "16:9");
+  assert.equal(project.settings.exportResolution, "1080p");
 });
 
 test("serializes and parses a project without losing data", () => {
@@ -121,4 +122,33 @@ test("rejects timeline clips that reference missing project media", () => {
   };
 
   assert.throws(() => parseProjectDocument(JSON.stringify(invalid)), /references missing or duplicate media/);
+});
+
+test("keeps older projects compatible by defaulting export size to 1080p", () => {
+  const project = createEmptyProject("Legacy project", "legacy-export-size");
+  const legacy = JSON.parse(serializeProjectDocument(project)) as {
+    settings: { aspectRatio: string; exportResolution?: string };
+  };
+  delete legacy.settings.exportResolution;
+
+  const parsed = parseProjectDocument(JSON.stringify(legacy));
+  assert.equal(parsed.settings.exportResolution, "1080p");
+});
+
+test("round-trips 720p export resolution", () => {
+  const project = createEmptyProject("720p project", "720p-export");
+  project.settings.exportResolution = "720p";
+
+  const parsed = parseProjectDocument(serializeProjectDocument(project));
+  assert.equal(parsed.settings.exportResolution, "720p");
+});
+
+test("rejects unknown export resolution settings", () => {
+  const project = createEmptyProject("Invalid export size", "invalid-export-size");
+  const invalid = {
+    ...project,
+    settings: { ...project.settings, exportResolution: "4K" },
+  };
+
+  assert.throws(() => parseProjectDocument(JSON.stringify(invalid)), /missing required or valid fields/);
 });
