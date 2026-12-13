@@ -78,6 +78,17 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib
 
 See [docs/PRODUCT.md](docs/PRODUCT.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ROADMAP.md](docs/ROADMAP.md), [docs/PROTOTYPE-STATUS.md](docs/PROTOTYPE-STATUS.md), and [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## Build a Windows installer (.exe)
+
+The repository includes a manual GitHub Actions workflow that builds a 64-bit Windows NSIS setup executable only (no MSI):
+
+1. Open the repository's **Actions** tab.
+2. Select **Windows Setup**.
+3. Select **Run workflow** on the `main` branch.
+4. When the run succeeds, open the run page and download the `EasyVideoCut-Windows-Setup` artifact.
+
+This is a development installer, not a signed public release. The current setup does not bundle FFmpeg/FFprobe; MP4 export requires those tools to be installed and available on PATH.
+
 ## License
 
 No open-source license has been selected yet. Public repository visibility does not by itself grant permission to reuse or redistribute the code. See [LICENSE-DECISION.md](LICENSE-DECISION.md).
