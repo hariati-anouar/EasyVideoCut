@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState } from "react";
-import { getClipDuration, getTimelineDuration, removeClip, splitClip, trimClipEndAtTime, trimClipStartAtTime, type TimelineClip } from "./core/timeline";
+import { useRef, useState } from "react";
+import { getClipDuration, removeClip, splitClip, trimClipEndAtTime, trimClipStartAtTime, type TimelineClip } from "./core/timeline";
 import type { AspectRatio } from "./core/project";
 
 type MediaItem = { id: string; file: File; url: string; duration: number };
@@ -19,7 +19,6 @@ export default function App() {
   const [playing, setPlaying] = useState(false);
   const [message, setMessage] = useState("Import a video to start editing.");
   const duration = clip ? getClipDuration(clip) : 0;
-  const timelineDuration = useMemo(() => clip ? getTimelineDuration([clip]) : 0, [clip]);
 
   function importVideo(file?: File) {
     if (!file) return;
