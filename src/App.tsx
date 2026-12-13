@@ -14,7 +14,7 @@ import {
   trimClipStartAtTime,
   type TimelineClip,
 } from "./core/timeline";
-import type { AspectRatio } from "./core/project";
+import { createEmptyProject, parseProjectDocument, serializeProjectDocument, type AspectRatio, type ProjectDocument } from "./core/project";
 import { DEFAULT_CROP_TRANSFORM, getCropCssTransform, getCropObjectPosition, normalizeCropTransform, type CropTransform } from "./core/crop";
 
 type MediaItem = { id: string; fileName: string; url: string; duration: number; path: string | null };
@@ -42,6 +42,10 @@ export default function App() {
   const [playhead, setPlayhead] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [message, setMessage] = useState("Import a video to start editing.");
+  const [projectName, setProjectName] = useState("Untitled project");
+  const [projectId, setProjectId] = useState<string | null>(null);
+  const [projectCreatedAt, setProjectCreatedAt] = useState<string | null>(null);
+  const [projectPath, setProjectPath] = useState<string | null>(null);
   const duration = getTimelineDuration(clips);
   const selectedClip = clips.find((item) => item.id === selectedClipId) ?? null;
   const crop = selectedClip?.crop ?? DEFAULT_CROP_TRANSFORM;
@@ -54,7 +58,7 @@ export default function App() {
       : item));
   }
 
-  function loadVideoSource(fileName: string, url: string, path: string | null) {
+  function loadVideoSource(fileName: string, url: string, path: string | null, restored?: { id: string; name: string; clips: TimelineClip[]; aspectRatio: AspectRatio }) {
     if (media?.url.startsWith("blob:")) URL.revokeObjectURL(media.url);
     const probe = document.createElement("video");
     probe.preload = "metadata";
@@ -65,7 +69,7 @@ export default function App() {
         setMessage("This video has no readable duration.");
         return;
       }
-      const item = { id: crypto.randomUUID(), fileName, url, duration: seconds, path };
+      const item = { id: restored?.id ?? crypto.randomUUID(), fileName, url, duration: seconds, path };
       const firstClip: TimelineClip = {
         id: crypto.randomUUID(),
         mediaId: item.id,
@@ -74,11 +78,27 @@ export default function App() {
         timelineStart: 0,
         crop: DEFAULT_CROP_TRANSFORM,
       };
+      const restoredClips = restored?.clips ?? [firstClip];
+      if (restoredClips.some((clip) => clip.mediaId !== item.id || clip.sourceEnd > seconds + 0.05)) {
+        if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+        setMessage("The project timeline does not match the selected source video.");
+        return;
+      }
       setMedia(item);
-      setClips([firstClip]);
-      setSelectedClipId(firstClip.id);
+      setClips(restoredClips);
+      setSelectedClipId(restoredClips[0]?.id ?? null);
       setPlayhead(0);
       setPlaying(false);
+      if (restored) {
+        setProjectName(restored.name);
+        setRatio(restored.aspectRatio);
+      } else {
+        setProjectName("Untitled project");
+        setRatio("16:9");
+        setProjectId(null);
+        setProjectCreatedAt(null);
+        setProjectPath(null);
+      }
       setMessage(fileName);
     };
     probe.onerror = () => {
@@ -116,6 +136,109 @@ export default function App() {
       loadVideoSource(fileName, convertFileSrc(selected), selected);
     } catch (error) {
       setMessage("Could not open the video picker: " + String(error));
+    }
+  }
+
+  function buildProjectDocument(): ProjectDocument {
+    const now = new Date().toISOString();
+    const project = createEmptyProject(
+      projectName,
+      projectId ?? undefined,
+      projectCreatedAt ?? now,
+    );
+    project.updatedAt = now;
+    project.settings.aspectRatio = ratio;
+    project.media = media ? [{
+      id: media.id,
+      fileName: media.fileName,
+      durationSeconds: media.duration,
+      sourcePath: media.path ?? undefined,
+    }] : [];
+    project.clips = clips;
+    return project;
+  }
+
+  async function saveProject() {
+    if (!isTauri()) {
+      setMessage("Project saving is available in the desktop app.");
+      return;
+    }
+    if (media && !media.path) {
+      setMessage("Re-import this video using the native file picker before saving the project.");
+      return;
+    }
+    try {
+      const defaultName = projectName.replace(/[\\/:*?"<>|]/g, "_") + ".evc";
+      const selectedPath = await save({
+        defaultPath: projectPath ?? defaultName,
+        filters: [{ name: "EasyVideoCut project", extensions: ["evc"] }],
+      });
+      if (!selectedPath) return;
+      const path = selectedPath.toLowerCase().endsWith(".evc") ? selectedPath : selectedPath + ".evc";
+      const project = buildProjectDocument();
+      await invoke("save_project_file", {
+        path,
+        contents: serializeProjectDocument(project),
+      });
+      setProjectId(project.id);
+      setProjectCreatedAt(project.createdAt);
+      setProjectPath(path);
+      setMessage("Project saved: " + path);
+    } catch (error) {
+      setMessage("Could not save project: " + String(error));
+    }
+  }
+
+  async function openProject() {
+    if (!isTauri()) {
+      setMessage("Opening project files is available in the desktop app.");
+      return;
+    }
+    try {
+      const selectedPath = await open({
+        multiple: false,
+        directory: false,
+        filters: [{ name: "EasyVideoCut project", extensions: ["evc"] }],
+      });
+      if (typeof selectedPath !== "string") return;
+      const contents = await invoke<string>("load_project_file", { path: selectedPath });
+      const project = parseProjectDocument(contents);
+      if (project.media.length > 1) {
+        setMessage("This project uses multiple source files, which are not supported yet.");
+        return;
+      }
+      setProjectName(project.name);
+      setProjectId(project.id);
+      setProjectCreatedAt(project.createdAt);
+      setProjectPath(selectedPath);
+      setRatio(project.settings.aspectRatio);
+      if (project.media.length === 0) {
+        setMedia(null);
+        setClips([]);
+        setSelectedClipId(null);
+        setPlayhead(0);
+        setPlaying(false);
+        setMessage("Empty project opened: " + project.name);
+        return;
+      }
+      const source = project.media[0];
+      if (!source.sourcePath) {
+        setMessage("This project has no saved source path. Media relinking is not available yet.");
+        return;
+      }
+      loadVideoSource(
+        source.fileName,
+        convertFileSrc(source.sourcePath),
+        source.sourcePath,
+        {
+          id: source.id,
+          name: project.name,
+          clips: project.clips,
+          aspectRatio: project.settings.aspectRatio,
+        },
+      );
+    } catch (error) {
+      setMessage("Could not open project: " + String(error));
     }
   }
 
@@ -277,7 +400,9 @@ export default function App() {
   return <main className="app-shell">
     <header className="topbar">
       <a className="brand" href="#"><span className="brand-mark"><span /></span><span>EasyVideoCut</span></a>
-      <div className="project-name">Untitled project <span className="save-state">• Local preview</span></div>
+      <div className="project-name"><input aria-label="Project name" value={projectName} onChange={(event) => setProjectName(event.target.value)} /> <span className="save-state">• Local project</span></div>
+      <button className="project-action" onClick={openProject} disabled={!isTauri()}>Open</button>
+      <button className="project-action" onClick={saveProject} disabled={!isTauri()}>Save</button>
       <button className="export-button" onClick={exportCurrentClip} disabled={!media?.path || clips.length === 0} title="Export the edited timeline as MP4 using FFmpeg">Export MP4</button>
     </header>
     <div className="workspace">
