@@ -19,10 +19,7 @@
         "minHeight": 680,
         "resizable": true
       }
-    ],
-    "security": {
-      "csp": "default-src 'self'; img-src 'self' asset: data: blob:; media-src 'self' asset: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'"
-    }
+    ]
   },
   "bundle": {
     "active": false,
