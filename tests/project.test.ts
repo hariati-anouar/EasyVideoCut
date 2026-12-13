@@ -105,3 +105,19 @@ test("rejects a malformed source path", () => {
 
   assert.throws(() => parseProjectDocument(JSON.stringify(invalid)), /missing required or valid fields/);
 });
+
+test("rejects timeline clips that reference missing project media", () => {
+  const project = createEmptyProject("Missing media", "missing-media-project");
+  const invalid = {
+    ...project,
+    clips: [{
+      id: "clip-1",
+      mediaId: "unknown-media",
+      sourceStart: 0,
+      sourceEnd: 5,
+      timelineStart: 0,
+    }],
+  };
+
+  assert.throws(() => parseProjectDocument(JSON.stringify(invalid)), /references missing or duplicate media/);
+});
