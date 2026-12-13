@@ -24,6 +24,21 @@ async fn export_crop_resize(
         .map_err(|error| format!("Video export task failed: {error}"))?
 }
 
+
+#[tauri::command]
+async fn save_project_file(path: String, contents: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || media::save_project_file(&path, &contents))
+        .await
+        .map_err(|error| format!("Project save task failed: {error}"))?
+}
+
+#[tauri::command]
+async fn load_project_file(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || media::load_project_file(&path))
+        .await
+        .map_err(|error| format!("Project load task failed: {error}"))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -31,7 +46,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_runtime_platform,
             get_ffmpeg_version,
-            export_crop_resize
+            export_crop_resize,
+            save_project_file,
+            load_project_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running EasyVideoCut");
