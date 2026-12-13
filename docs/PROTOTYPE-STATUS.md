@@ -9,19 +9,22 @@
 - Delete a selected segment and ripple-reflow the remaining segments.
 - Preview canvas ratios: 16:9, 9:16, 1:1, and 4:5.
 - Fit and Fill/Crop modes, plus per-segment zoom and horizontal/vertical crop positioning.
-- Crop settings are part of each timeline clip and the project document model.
+- Crop settings are part of each timeline clip and project document.
+- Save and reopen single-source `.evc` project files through native dialogs.
+- Project data preserves the project name, canvas ratio, timeline segments, trim points, and per-segment crop settings.
 - Native MP4 export renders all timeline segments in order from the current single source video.
 - Segment source in/out points and per-segment crop settings are applied during export.
 - Audio is trimmed and concatenated when the source contains an audio stream; video-only sources export without audio.
 
-## Native export requirements and limits
+## Native project and export requirements and limits
+- Project files currently save the absolute path to the source video. The video must remain at that path to reopen the project; media relinking is not implemented yet.
+- Multiple source files and mixed media tracks are not implemented.
 - FFmpeg and FFprobe must be installed and available on the system PATH.
 - Output dimensions currently use a fixed 1080-pixel baseline for the selected aspect ratio.
 - Export progress, cancellation, quality presets, and automatic FFmpeg/FFprobe packaging are not implemented.
-- The export pipeline currently supports one imported source video. Multiple source files and mixed media tracks are not implemented.
 
 ## Other important limitations
-- Split, trim, delete, and crop settings remain in memory until project save/open is implemented.
+- Projects are currently limited to one imported source video, although that source can be split into multiple timeline segments.
 - Automatic captions, model catalogue/download, local transcription, subtitle editing, and caption styles are not implemented.
 - Drag-and-drop reordering, undo/redo, audio tracks, transitions, and effects are future work.
 

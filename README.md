@@ -4,7 +4,9 @@
 
 EasyVideoCut is an early-stage, local-first video editor. The goal is to make the most common editing tasks approachable without the complexity of a professional editing workstation.
 
-> **Project status:** early development. The current UI can import and preview one local video, split and trim it into timeline segments, adjust per-segment crop/resize settings, and export the edited segments in sequence to MP4 through FFmpeg (including audio when present). FFmpeg and FFprobe must be installed and available on PATH. Multiple source files, project save/open, export progress/cancellation, and local speech recognition are not complete yet.
+> **Project status:** the desktop prototype can import one local video, split and trim it into timeline segments, adjust per-segment crop/resize settings, save and reopen a single-source `.evc` project, and export the edited segments in sequence to MP4 through FFmpeg (including audio when present). FFmpeg and FFprobe must be installed and available on PATH. Multiple source files, media relinking, export progress/cancellation, and local speech recognition are not complete yet.
+
+> **Project portability:** current project files store the absolute path to the original video. Keep the source video in the same location to reopen the project. Moving projects between computers or relocating the source media requires a future media-relinking feature.
 
 > **Name note:** EasyVideoCut is the current working name, not a cleared trademark. Similar names have been identified in the video-editing space. Recheck brand and domain availability before a public release.
 
@@ -20,8 +22,8 @@ EasyVideoCut is an early-stage, local-first video editor. The goal is to make th
 
 1. Import and preview a video.
 2. Trim, split, remove, and arrange clips on a simple timeline.
-3. Generate and edit captions using selectable downloadable local models.
-4. Crop and resize to 16:9, 9:16, 1:1, and 4:5.
+3. Generate captions locally with selectable downloadable speech models.
+4. Crop and resize for common aspect ratios.
 5. Add basic text and subtitle styling.
 6. Export MP4 with common resolution and quality presets.
 
@@ -32,20 +34,20 @@ EasyVideoCut is an early-stage, local-first video editor. The goal is to make th
 - **Interface:** React, TypeScript, and Vite.
 - **Video processing:** FFmpeg, integrated behind a Rust media-service boundary.
 - **Local transcription:** a provider-neutral speech-engine adapter, initially targeting whisper.cpp-compatible models.
-- **Project data:** versioned JSON project document referencing original media; no cloud account required for the core workflow.
+- **Project data:** versioned JSON `.evc` project document referencing original media. Cloud accounts are not required for the core workflow.
 
-The Tauri application startup is shared through `src-tauri/src/lib.rs`, so future Android and iOS targets do not require a second application entry point. Platform-specific filesystem access, dialogs, packaging, and permissions must stay behind adapters.
+The Tauri application startup is shared through `src-tauri/src/lib.rs`, so future Android and iOS targets do not require a second application entry point. Platform-specific filesystem access, dialogs, packaging, and permissions stay behind adapters.
 
 ## Run the frontend prototype
 
-Requirements: Node.js 22.13 or newer and npm.
+Requirements: Node.js 22.13+ and npm.
 
 ```bash
 npm install
 npm run dev
 ```
 
-Open the local address printed by Vite. You can import one local video, preview it, seek, split the timeline clip, set its start/end at the playhead, and remove timeline segments. These edits currently affect the preview timeline only; they do not create a rendered output file yet.
+Open the local address printed by Vite. You can import one local video, preview it, split/trim/delete timeline segments, adjust per-segment crop preview settings, and save/open projects in the native desktop application.
 
 Run the platform-independent core tests:
 
@@ -58,23 +60,24 @@ npm run test:core
 Install the Tauri 2 prerequisites for your operating system, including Rust and native build tools, then run:
 
 ```bash
-npm run tauri dev
+npm install
+npm run tauri:dev
 ```
 
-For packaging, run the Tauri bundler on the target operating system. Windows, macOS, and Linux packages must be built and verified on their respective CI runners.
+For current MP4 export, install FFmpeg and FFprobe and make both commands available on PATH. Automatic provisioning/bundling is planned.
 
-## Repository layout
+Run checks:
 
-```text
-src/core/              Platform-independent project and timeline rules
-src/services/          Typed platform/backend service contracts
-src/components/        Reusable UI components
-src/                   React application
-src-tauri/src/lib.rs   Shared Tauri entry point and commands
-src-tauri/src/main.rs  Desktop binary entry point
-src-tauri/             Native Tauri configuration
- tests/                Core logic tests
- docs/                  Product, architecture, roadmap, and status notes
+```bash
+npm run check
+npm run test:core
+npm run build
+cargo check --manifest-path src-tauri/Cargo.toml
+cargo test --manifest-path src-tauri/Cargo.toml --lib
 ```
 
 See [docs/PRODUCT.md](docs/PRODUCT.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ROADMAP.md](docs/ROADMAP.md), [docs/PROTOTYPE-STATUS.md](docs/PROTOTYPE-STATUS.md), and [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+No open-source license has been selected yet. Public repository visibility does not by itself grant permission to reuse or redistribute the code. See [LICENSE-DECISION.md](LICENSE-DECISION.md).

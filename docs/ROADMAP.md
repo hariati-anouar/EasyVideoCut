@@ -18,7 +18,8 @@ This roadmap separates the essential first editor from later creative features. 
 - [ ] Import and manage multiple source files (video, audio, and images).
 - [ ] Reorder clips by drag and drop.
 - [ ] Add gaps, ripple delete, and basic undo/redo.
-- [ ] Save and reopen project files, including safe media relinking.
+- [x] Save and reopen single-source project files (.evc).
+- [ ] Add media relinking when source files are moved or renamed.
 - [ ] Add keyboard shortcuts and frame-accurate timecode controls.
 
 ## Milestone 2 — Crop, resize, and transform
@@ -26,7 +27,7 @@ This roadmap separates the essential first editor from later creative features. 
 - [x] Add Fit and Fill/Crop preview modes.
 - [x] Add per-segment crop controls for zoom and horizontal/vertical positioning.
 - [ ] Add a draggable crop viewport.
-- [ ] Save and restore crop settings with project files.
+- [x] Save and restore crop settings with project files.
 - [x] Add native FFmpeg crop/resize export for every segment in a single-source timeline.
 - [ ] Add export dimensions and quality presets (original, 1080p, 720p, and custom dimensions).
 - [ ] Add rotate 90°/180°/270° and horizontal/vertical flip.
