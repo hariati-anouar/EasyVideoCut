@@ -8,14 +8,21 @@
 - Delete a selected segment and ripple-reflow the remaining segments.
 - Preview canvas ratios: 16:9, 9:16, 1:1, and 4:5.
 - Fit and Fill/Crop preview modes.
+- Preview crop zoom and horizontal/vertical position sliders.
 - Project document and timeline domain helpers with unit tests.
+
+## Native export foundation
+- Rust exposes FFmpeg version detection and an MP4 crop/resize export command.
+- The export command validates paths, output dimensions, crop position, and zoom.
+- FFmpeg must currently be installed and available on the system PATH.
+- The command is not yet connected to a native file picker or the frontend Export button.
 
 ## Important limitations
 - Only one source video can currently be imported; multiple files and mixed media tracks are not implemented.
 - Split, trim, and delete update the in-memory timeline only. Project save/open is not implemented.
-- Fit/Fill and canvas ratios change the preview only. Crop position, zoom, and final output resizing are not yet rendered into an exported video.
-- The current video preview is browser-based. FFmpeg rendering, MP4 export, progress, and cancellation are not implemented.
+- Crop, zoom, and canvas ratio affect the preview. The native FFmpeg command can render a crop/resize request, but the UI does not call it yet.
+- Export progress, cancellation, resolution presets, and automatic FFmpeg packaging are not implemented.
 - Automatic captions, model catalogue/download, local transcription, and subtitle editing are not implemented.
 - Drag-and-drop reordering, undo/redo, audio tracks, transitions, and effects are future work.
 
-The current app is an interaction prototype, not yet a finished non-linear video editor. A feature is considered complete only when it works end-to-end and survives project save/reopen and export.
+The current app remains an early editor prototype. Features are only considered complete when wired end-to-end and covered by suitable tests.

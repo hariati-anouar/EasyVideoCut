@@ -1,14 +1,14 @@
 # Roadmap
 
-This roadmap separates the essential first editor from later creative features. The UI must not advertise a feature as available until the end-to-end workflow works, including export.
+This roadmap separates the essential first editor from later creative features. A feature is not considered complete until it works end-to-end, including save/reopen and export where applicable.
 
 ## Milestone 0 — Foundation
 - [x] Establish a beginner-first, local-first, cross-platform product direction.
 - [x] Set up the Tauri 2 / Rust and React / TypeScript structure.
 - [x] Add the project document model and non-destructive timeline helpers.
 - [x] Add initial core tests and Windows/Linux/macOS CI jobs.
-- [ ] Verify the frontend build and all tests on the latest commit.
-- [ ] Verify native Tauri builds on Windows, Linux, and macOS.
+- [x] Verify the frontend build and all core tests.
+- [x] Verify native Tauri Rust checks on Windows, Linux, and macOS.
 
 ## Milestone 1 — Essential editing (Windows first)
 - [x] Import and preview one local video.
@@ -24,9 +24,10 @@ This roadmap separates the essential first editor from later creative features. 
 ## Milestone 2 — Crop, resize, and transform
 - [x] Add preview canvas ratios: 16:9, 9:16, 1:1, and 4:5.
 - [x] Add Fit and Fill/Crop preview modes.
-- [ ] Implement a crop viewport with draggable position and zoom.
+- [x] Add preview crop controls for zoom and horizontal/vertical positioning.
+- [ ] Add a draggable crop viewport.
 - [ ] Persist crop settings per clip and project.
-- [ ] Implement actual rendered crop/resize output (not only preview CSS).
+- [x] Add the first native FFmpeg crop/resize MP4 export command (requires FFmpeg on PATH; UI integration and packaging remain).
 - [ ] Add export dimensions: original, 1080p, 720p, and custom dimensions.
 - [ ] Add rotate 90°/180°/270° and horizontal/vertical flip.
 
@@ -39,9 +40,10 @@ This roadmap separates the essential first editor from later creative features. 
 - [ ] Add simple text overlays.
 
 ## Milestone 4 — Export and finishing
-- [ ] Integrate FFmpeg behind a platform-independent media service.
-- [ ] Export MP4 with resolution, frame rate, quality, and audio settings.
+- [ ] Bundle or provision FFmpeg automatically for supported desktop targets.
+- [ ] Connect the native export command to file pickers and export UI.
 - [ ] Show export progress, allow cancellation, and report failures clearly.
+- [ ] Add frame-rate, quality, and audio export settings.
 - [ ] Add basic audio volume, mute, fade-in/fade-out, and music tracks.
 - [ ] Add a small set of simple transitions and fade effects.
 
