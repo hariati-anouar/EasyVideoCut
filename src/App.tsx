@@ -1,6 +1,6 @@
 import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   findClipAtTimelineTime,
   getClipDuration,
@@ -37,6 +37,9 @@ export default function App() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [media, setMedia] = useState<MediaItem | null>(null);
   const [clips, setClips] = useState<TimelineClip[]>([]);
+  const undoStackRef = useRef<TimelineClip[][]>([]);
+  const redoStackRef = useRef<TimelineClip[][]>([]);
+  const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [ratio, setRatio] = useState<AspectRatio>("16:9");
   const [playhead, setPlayhead] = useState(0);
@@ -51,11 +54,63 @@ export default function App() {
   const crop = selectedClip?.crop ?? DEFAULT_CROP_TRANSFORM;
   const fit: PreviewFit = crop.fitMode === "fit" ? "contain" : "cover";
 
+  function syncHistoryState() {
+    setHistoryState({
+      canUndo: undoStackRef.current.length > 0,
+      canRedo: redoStackRef.current.length > 0,
+    });
+  }
+
+  function commitClips(next: TimelineClip[]) {
+    undoStackRef.current = [...undoStackRef.current, clips].slice(-50);
+    redoStackRef.current = [];
+    commitClips(next);
+    syncHistoryState();
+  }
+
+  function resetClips(next: TimelineClip[]) {
+    undoStackRef.current = [];
+    redoStackRef.current = [];
+    setClips(next);
+    syncHistoryState();
+  }
+
   function updateCrop(patch: Partial<CropTransform>) {
     if (!selectedClip) return;
-    setClips((current) => current.map((item) => item.id === selectedClip.id
+    const next = clips.map((item) => item.id === selectedClip.id
       ? { ...item, crop: normalizeCropTransform({ ...(item.crop ?? DEFAULT_CROP_TRANSFORM), ...patch }) }
-      : item));
+      : item);
+    commitClips(next);
+  }
+
+  function undoTimeline() {
+    const previous = undoStackRef.current.pop();
+    if (!previous) return;
+    redoStackRef.current = [...redoStackRef.current, clips].slice(-50);
+    setClips(previous);
+    if (selectedClipId && !previous.some((item) => item.id === selectedClipId)) {
+      setSelectedClipId(previous[0]?.id ?? null);
+    }
+    setPlayhead((current) => Math.min(current, getTimelineDuration(previous)));
+    setPlaying(false);
+    videoRef.current?.pause();
+    setMessage("Undo complete.");
+    syncHistoryState();
+  }
+
+  function redoTimeline() {
+    const next = redoStackRef.current.pop();
+    if (!next) return;
+    undoStackRef.current = [...undoStackRef.current, clips].slice(-50);
+    setClips(next);
+    if (selectedClipId && !next.some((item) => item.id === selectedClipId)) {
+      setSelectedClipId(next[0]?.id ?? null);
+    }
+    setPlayhead((current) => Math.min(current, getTimelineDuration(next)));
+    setPlaying(false);
+    videoRef.current?.pause();
+    setMessage("Redo complete.");
+    syncHistoryState();
   }
 
   function loadVideoSource(fileName: string, url: string, path: string | null, restored?: { id: string; name: string; clips: TimelineClip[]; aspectRatio: AspectRatio }) {
@@ -85,7 +140,7 @@ export default function App() {
         return;
       }
       setMedia(item);
-      setClips(restoredClips);
+      resetClips(restoredClips);
       setSelectedClipId(restoredClips[0]?.id ?? null);
       setPlayhead(0);
       setPlaying(false);
@@ -214,7 +269,7 @@ export default function App() {
       setRatio(project.settings.aspectRatio);
       if (project.media.length === 0) {
         setMedia(null);
-        setClips([]);
+        resetClips([]);
         setSelectedClipId(null);
         setPlayhead(0);
         setPlaying(false);
@@ -397,6 +452,34 @@ export default function App() {
     setMessage("Playback reached the end of the edited timeline.");
   }
 
+  useEffect(() => {
+    const handleShortcut = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
+      if (!(event.ctrlKey || event.metaKey)) return;
+
+      const key = event.key.toLowerCase();
+      if (key === "z") {
+        event.preventDefault();
+        if (event.shiftKey) redoTimeline();
+        else undoTimeline();
+      } else if (key === "y") {
+        event.preventDefault();
+        redoTimeline();
+      }
+      if (key === "s" && !event.shiftKey) {
+        event.preventDefault();
+        void saveProject();
+      } else if (key === "o") {
+        event.preventDefault();
+        void openProject();
+      }
+    };
+
+    window.addEventListener("keydown", handleShortcut);
+    return () => window.removeEventListener("keydown", handleShortcut);
+  }, [historyState, projectName, projectId, projectCreatedAt, projectPath, media, clips, ratio]);
+
   return <main className="app-shell">
     <header className="topbar">
       <a className="brand" href="#"><span className="brand-mark"><span /></span><span>EasyVideoCut</span></a>
@@ -452,6 +535,8 @@ export default function App() {
           <div className="timeline-header">
             <div><strong>Timeline</strong><span className="timeline-subtitle">{clips.length} segment{clips.length === 1 ? "" : "s"}</span></div>
             <div className="timeline-actions">
+              <button onClick={undoTimeline} disabled={!historyState.canUndo} title="Undo (Ctrl+Z)">Undo</button>
+              <button onClick={redoTimeline} disabled={!historyState.canRedo} title="Redo (Ctrl+Y)">Redo</button>
               <button onClick={trimStart} disabled={!selectedClip}>Trim start</button>
               <button onClick={splitAtPlayhead} disabled={!clips.length}>Split</button>
               <button onClick={trimEnd} disabled={!selectedClip}>Trim end</button>
