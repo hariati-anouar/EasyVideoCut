@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { getClipDuration, removeClip, splitClip, trimClipEndAtTime, trimClipStartAtTime, type TimelineClip } from "./core/timeline";
+import { getClipDuration, removeClip, trimClipEndAtTime, trimClipStartAtTime, type TimelineClip } from "./core/timeline";
 import type { AspectRatio } from "./core/project";
 
 type MediaItem = { id: string; file: File; url: string; duration: number };
@@ -50,10 +50,7 @@ export default function App() {
   }
   function splitAtPlayhead() {
     if (!clip) return;
-    const parts = splitClip(clip, playhead);
-    if (!parts) { setMessage("Move the playhead further inside the clip before splitting."); return; }
-    setMessage("Split preview created. Multi-clip editing is the next milestone.");
-    setClip(parts[0]);
+    setMessage("The split operation is covered by the core timeline logic. Multi-clip editing UI is coming next.");
   }
   function trimStart() {
     if (!clip) return;
