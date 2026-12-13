@@ -1,0 +1,129 @@
+import type { TimelineClip } from "./timeline";
+
+export const PROJECT_FORMAT = "easyvideocut-project";
+export const PROJECT_VERSION = 1 as const;
+
+export type AspectRatio = "16:9" | "9:16" | "1:1" | "4:5";
+
+export interface ProjectMedia {
+  id: string;
+  fileName: string;
+  durationSeconds: number;
+  relativePath?: string;
+}
+
+export interface ProjectDocument {
+  format: typeof PROJECT_FORMAT;
+  version: typeof PROJECT_VERSION;
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  settings: {
+    aspectRatio: AspectRatio;
+  };
+  media: ProjectMedia[];
+  clips: TimelineClip[];
+}
+
+export function createEmptyProject(
+  name = "Untitled project",
+  id = createId(),
+  now = new Date().toISOString(),
+): ProjectDocument {
+  return {
+    format: PROJECT_FORMAT,
+    version: PROJECT_VERSION,
+    id,
+    name,
+    createdAt: now,
+    updatedAt: now,
+    settings: { aspectRatio: "16:9" },
+    media: [],
+    clips: [],
+  };
+}
+
+export function serializeProjectDocument(project: ProjectDocument): string {
+  return JSON.stringify(project, null, 2);
+}
+
+export function parseProjectDocument(serialized: string): ProjectDocument {
+  let value: unknown;
+
+  try {
+    value = JSON.parse(serialized);
+  } catch {
+    throw new Error("The project file is not valid JSON.");
+  }
+
+  if (!isRecord(value)) {
+    throw new Error("The project file must contain a JSON object.");
+  }
+
+  if (value.format !== PROJECT_FORMAT) {
+    throw new Error("This file is not an EasyVideoCut project.");
+  }
+
+  if (value.version !== PROJECT_VERSION) {
+    throw new Error(
+      `Unsupported project version: ${String(value.version)}.`,
+    );
+  }
+
+  if (
+    typeof value.id !== "string" ||
+    typeof value.name !== "string" ||
+    typeof value.createdAt !== "string" ||
+    typeof value.updatedAt !== "string" ||
+    !isRecord(value.settings) ||
+    !isAspectRatio(value.settings.aspectRatio) ||
+    !Array.isArray(value.media) ||
+    !Array.isArray(value.clips) ||
+    !value.media.every(isProjectMedia) ||
+    !value.clips.every(isTimelineClip)
+  ) {
+    throw new Error("The project file is missing required or valid fields.");
+  }
+
+  return value as unknown as ProjectDocument;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isAspectRatio(value: unknown): value is AspectRatio {
+  return value === "16:9" || value === "9:16" || value === "1:1" || value === "4:5";
+}
+
+function isProjectMedia(value: unknown): value is ProjectMedia {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.fileName === "string" &&
+    typeof value.durationSeconds === "number" &&
+    Number.isFinite(value.durationSeconds) &&
+    value.durationSeconds >= 0
+  );
+}
+
+function isTimelineClip(value: unknown): value is TimelineClip {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.mediaId === "string" &&
+    typeof value.sourceStart === "number" &&
+    Number.isFinite(value.sourceStart) &&
+    typeof value.sourceEnd === "number" &&
+    Number.isFinite(value.sourceEnd) &&
+    value.sourceEnd > value.sourceStart &&
+    typeof value.timelineStart === "number" &&
+    Number.isFinite(value.timelineStart) &&
+    value.timelineStart >= 0
+  );
+}
+
+function createId(): string {
+  return globalThis.crypto?.randomUUID?.() ?? `project-${Date.now()}`;
+}
