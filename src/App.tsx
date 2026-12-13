@@ -121,6 +121,13 @@ export default function App() {
       const seconds = Number.isFinite(probe.duration) ? probe.duration : 0;
       if (seconds <= 0) {
         if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+        if (restored) {
+          setMedia(null);
+          resetClips([]);
+          setSelectedClipId(null);
+          setPlayhead(0);
+          setPlaying(false);
+        }
         setMessage("This video has no readable duration.");
         return;
       }
@@ -136,6 +143,11 @@ export default function App() {
       const restoredClips = restored?.clips ?? [firstClip];
       if (restoredClips.some((clip) => clip.mediaId !== item.id || clip.sourceEnd > seconds + 0.05)) {
         if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+        setMedia(null);
+        resetClips([]);
+        setSelectedClipId(null);
+        setPlayhead(0);
+        setPlaying(false);
         setMessage("The project timeline does not match the selected source video.");
         return;
       }
@@ -158,6 +170,13 @@ export default function App() {
     };
     probe.onerror = () => {
       if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+      if (restored) {
+        setMedia(null);
+        resetClips([]);
+        setSelectedClipId(null);
+        setPlayhead(0);
+        setPlaying(false);
+      }
       setMessage("This video could not be opened by your device.");
     };
     probe.src = url;
@@ -278,6 +297,11 @@ export default function App() {
       }
       const source = project.media[0];
       if (!source.sourcePath) {
+        setMedia(null);
+        resetClips([]);
+        setSelectedClipId(null);
+        setPlayhead(0);
+        setPlaying(false);
         setMessage("This project has no saved source path. Media relinking is not available yet.");
         return;
       }
