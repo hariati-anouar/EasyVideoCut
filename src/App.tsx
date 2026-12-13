@@ -399,7 +399,7 @@ export default function App() {
     try {
       const updated = trimClipEndAtTime(selectedClip, playhead);
       const next = reflowClips(clips.map((item) => item.id === updated.id ? updated : item));
-      setClips(next);
+      commitClips(next);
       setPlayhead(Math.min(playhead, getTimelineDuration(next)));
       setMessage("Selected clip end trimmed.");
     } catch (error) {
