@@ -120,8 +120,8 @@ export default function App() {
   }
 
   async function exportCurrentClip() {
-    if (!isTauri() || !media?.path || !selectedClip || clips.length !== 1) {
-      setMessage("MP4 export currently requires the desktop app and a single timeline segment.");
+    if (!isTauri() || !media?.path || clips.length === 0) {
+      setMessage("MP4 export requires the desktop app and an imported source video.");
       return;
     }
     try {
@@ -139,14 +139,16 @@ export default function App() {
         request: {
           inputPath: media.path,
           outputPath,
-          sourceStart: selectedClip.sourceStart,
-          sourceEnd: selectedClip.sourceEnd,
           width: size.width,
           height: size.height,
-          fitMode: crop.fitMode,
-          zoom: crop.zoom,
-          positionX: crop.positionX,
-          positionY: crop.positionY,
+          segments: clips.map((clip) => ({
+            sourceStart: clip.sourceStart,
+            sourceEnd: clip.sourceEnd,
+            fitMode: clip.crop?.fitMode ?? "fit",
+            zoom: clip.crop?.zoom ?? 1,
+            positionX: clip.crop?.positionX ?? 50,
+            positionY: clip.crop?.positionY ?? 50,
+          })),
         },
       });
       setMessage("Export complete: " + result.outputPath);
@@ -276,7 +278,7 @@ export default function App() {
     <header className="topbar">
       <a className="brand" href="#"><span className="brand-mark"><span /></span><span>EasyVideoCut</span></a>
       <div className="project-name">Untitled project <span className="save-state">• Local preview</span></div>
-      <button className="export-button" onClick={exportCurrentClip} disabled={!media?.path || clips.length !== 1 || !selectedClip} title="Export the selected single clip as MP4 using FFmpeg">Export MP4</button>
+      <button className="export-button" onClick={exportCurrentClip} disabled={!media?.path || clips.length === 0} title="Export the edited timeline as MP4 using FFmpeg">Export MP4</button>
     </header>
     <div className="workspace">
       <aside className="sidebar">
@@ -355,7 +357,7 @@ export default function App() {
           <div className="inspector-card"><div className="inspector-label">SELECTED SEGMENT</div><strong>{media.fileName}</strong><span>{formatTime(getClipDuration(selectedClip))} duration</span></div>
           <div className="inspector-section"><div className="inspector-label">CLIP TIMING</div><div className="timing-row"><span>Source start</span><strong>{formatTime(selectedClip.sourceStart)}</strong></div><div className="timing-row"><span>Source end</span><strong>{formatTime(selectedClip.sourceEnd)}</strong></div><div className="timing-row"><span>On timeline</span><strong>{formatTime(selectedClip.timelineStart)}</strong></div></div>
           <div className="inspector-section"><div className="inspector-label">CANVAS RATIO</div><div className="ratio-grid">{ratios.map((item) => <button key={item} className={ratio === item ? "selected" : ""} onClick={() => setRatio(item)}>{item}</button>)}</div></div>
-          <div className="inspector-note">Crop, zoom, and canvas ratio are applied to preview and MP4 export. Export is currently limited to one timeline segment.</div>
+          <div className="inspector-note">Crop, zoom, and canvas ratio are applied per segment during preview and MP4 export.</div>
         </> : <div className="inspector-empty">Select or import a video to see its settings.</div>}
       </aside>
     </div>
