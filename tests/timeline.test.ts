@@ -66,7 +66,7 @@ test("maps playhead time between the timeline and source", () => {
     { ...sampleClip, id: "clip-2", sourceStart: 9, sourceEnd: 12 },
   ]);
 
-  assert.equal(timelineTimeToSourceTime(clips, 4), 3);
+  assert.equal(timelineTimeToSourceTime(clips, 4), 10);
   assert.equal(sourceTimeToTimelineTime(clips, 10), 4);
   assert.equal(findClipAtTimelineTime(clips, 3)?.id, "clip-2");
   assert.equal(timelineTimeToSourceTime(clips, 3), 9);
