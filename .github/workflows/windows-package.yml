@@ -1,6 +1,8 @@
 name: Windows Setup
 
 on:
+  push:
+    branches: [feature/multitrack-export]
   workflow_dispatch:
 
 permissions:

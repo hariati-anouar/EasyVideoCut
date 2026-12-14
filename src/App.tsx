@@ -682,8 +682,8 @@ export default function App() {
   function mediaIcon(kind?: MediaKind) {
     return kind === "image" ? "▧" : kind === "audio" ? "♫" : "▤";
   }
-  function trackLabel(kind: TrackKind) {
-    return kind === "video" ? "VIDEO" : kind === "overlay" ? "OVERLAY" : "AUDIO";
+  function trackLabel(track: ProjectTrack) {
+    return track.name.toUpperCase();
   }
 
   return (
@@ -841,7 +841,7 @@ export default function App() {
             <div className="track-list">
               {orderedTracks.map((track) => (
                 <div className="track-area" key={track.id}>
-                  <div className="track-label">{trackLabel(track.kind)}</div>
+                  <div className="track-label">{trackLabel(track)}</div>
                   <div
                     className={`track-content track-${track.kind}`}
                     onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; }}
