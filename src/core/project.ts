@@ -1,4 +1,4 @@
-import { MAX_IMAGE_OVERLAY_SCALE, MIN_IMAGE_OVERLAY_SCALE } from "./timeline.ts";
+import { MAX_IMAGE_OVERLAY_OFFSET_PERCENT, MAX_IMAGE_OVERLAY_SCALE, MIN_IMAGE_OVERLAY_SCALE } from "./timeline.ts";
 import type { TimelineClip } from "./timeline.ts";
 import { MAX_CROP_ZOOM } from "./crop.ts";
 import type { CropTransform } from "./crop.ts";
@@ -256,7 +256,9 @@ function isImageOverlayTransform(value: unknown): value is { scale: number; posi
     typeof value.scale === "number" && Number.isFinite(value.scale) &&
       value.scale >= MIN_IMAGE_OVERLAY_SCALE && value.scale <= MAX_IMAGE_OVERLAY_SCALE &&
     typeof value.positionX === "number" && Number.isFinite(value.positionX) && value.positionX >= 0 && value.positionX <= 100 &&
-    typeof value.positionY === "number" && Number.isFinite(value.positionY) && value.positionY >= 0 && value.positionY <= 100
+    typeof value.positionY === "number" && Number.isFinite(value.positionY) && value.positionY >= 0 && value.positionY <= 100 &&
+    (value.offsetX === undefined || (typeof value.offsetX === "number" && Number.isFinite(value.offsetX) && Math.abs(value.offsetX) <= MAX_IMAGE_OVERLAY_OFFSET_PERCENT)) &&
+    (value.offsetY === undefined || (typeof value.offsetY === "number" && Number.isFinite(value.offsetY) && Math.abs(value.offsetY) <= MAX_IMAGE_OVERLAY_OFFSET_PERCENT))
   );
 }
 function isCropTransform(value: unknown): value is CropTransform {
