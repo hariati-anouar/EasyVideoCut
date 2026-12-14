@@ -174,3 +174,16 @@ test("dropping onto a cut segment inserts before or after it and shifts followin
     [{ id: "inserted", start: 3 }, { id: "first", start: 0 }, { id: "second", start: 5 }, { id: "third", start: 8 }],
   );
 });
+
+
+test("reflow keeps the visible order of clips after moving a segment into the middle", () => {
+  const moving = { ...sampleClip, id: "moving", sourceStart: 0, sourceEnd: 2, trackId: "video-1", timelineStart: 3 };
+  const first = { ...sampleClip, id: "first", sourceStart: 0, sourceEnd: 3, trackId: "video-1", timelineStart: 0 };
+  const second = { ...sampleClip, id: "second", sourceStart: 3, sourceEnd: 6, trackId: "video-1", timelineStart: 5 };
+  const reflowed = reflowClips([moving, first, second]);
+  assert.deepEqual(reflowed.map((clip) => ({ id: clip.id, start: clip.timelineStart })), [
+    { id: "moving", start: 3 },
+    { id: "first", start: 0 },
+    { id: "second", start: 5 },
+  ]);
+});
