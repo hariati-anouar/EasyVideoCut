@@ -983,6 +983,18 @@ mod rotation_filter_tests {
     }
 
     #[test]
+    fn supports_video_and_image_frame_scales_up_to_1000_percent() {
+        let mut value = segment();
+        value.zoom = 10.0;
+        let video_filter = build_video_filter(&value, 1920, 1080);
+        assert!(video_filter.contains("scale=w=19200:h=10800"));
+
+        value.overlay_scale = 10.0;
+        let image_filter = build_image_overlay_filter(&value, 1920, 1080);
+        assert!(image_filter.contains("scale=w=19200:h=10800"));
+    }
+
+    #[test]
     fn applies_rotation_to_transparent_image_overlays() {
         let mut value = SegmentExport {
             media_id: "source-1".to_string(),
