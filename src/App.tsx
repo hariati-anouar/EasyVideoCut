@@ -1542,6 +1542,24 @@ export default function App() {
                   </div>;
                 })}
               </div>
+              <div
+                className="timeline-playhead"
+                style={{
+                  left: `${TIMELINE_LABEL_WIDTH + timelineTimeToPixels(playhead, timelinePixelsPerSecond)}px`,
+                  height: `${28 + timelineTracks.length * 43 + Math.max(0, timelineTracks.length - 1) * 6}px`,
+                }}
+              >
+                <button
+                  type="button"
+                  className="timeline-playhead-handle"
+                  aria-label="Drag playhead"
+                  title={`${formatTime(playhead)} · Drag to seek`}
+                  onPointerDown={startPlayheadDrag}
+                  onPointerMove={movePlayheadDrag}
+                  onPointerUp={finishPlayheadDrag}
+                  onPointerCancel={finishPlayheadDrag}
+                />
+              </div>
             </div>
             <div className="status-message" role="status">{message}</div>
           </section>
