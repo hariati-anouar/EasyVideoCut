@@ -39,6 +39,65 @@ export function getClipEnd(clip: TimelineClip): number {
   return clip.timelineStart + getClipDuration(clip);
 }
 
+/** Snap threshold is supplied in seconds so the caller can adapt it to timeline zoom. */
+export function snapTimeToPoints(
+  time: number,
+  snapPoints: readonly number[],
+  thresholdSeconds: number,
+): number {
+  if (!Number.isFinite(time) || !Number.isFinite(thresholdSeconds) || thresholdSeconds < 0) return time;
+  let closest = time;
+  let closestDistance = thresholdSeconds + Number.EPSILON;
+  for (const point of snapPoints) {
+    if (!Number.isFinite(point)) continue;
+    const distance = Math.abs(point - time);
+    if (distance <= thresholdSeconds && distance < closestDistance) {
+      closest = point;
+      closestDistance = distance;
+    }
+  }
+  return closest;
+}
+
+/**
+ * Snap a moving clip by either its leading or trailing edge to any other
+ * clip edge or playhead point, regardless of media/track type.
+ */
+export function snapClipStartTime(
+  timelineStart: number,
+  duration: number,
+  clips: readonly TimelineClip[],
+  excludeClipId: string,
+  additionalSnapPoints: readonly number[],
+  thresholdSeconds: number,
+): number {
+  if (!Number.isFinite(timelineStart) || !Number.isFinite(duration) || duration <= 0 ||
+      !Number.isFinite(thresholdSeconds) || thresholdSeconds < 0) return timelineStart;
+
+  const snapPoints = [
+    ...additionalSnapPoints,
+    ...clips
+      .filter((clip) => clip.id !== excludeClipId)
+      .flatMap((clip) => [clip.timelineStart, getClipEnd(clip)]),
+  ];
+
+  let closestStart = timelineStart;
+  let closestDistance = thresholdSeconds + Number.EPSILON;
+  for (const point of snapPoints) {
+    if (!Number.isFinite(point)) continue;
+    // Align the moving clip's start OR end with the candidate point.
+    for (const candidateStart of [point, point - duration]) {
+      const distance = Math.abs(candidateStart - timelineStart);
+      if (distance <= thresholdSeconds && distance < closestDistance) {
+        closestStart = candidateStart;
+        closestDistance = distance;
+      }
+    }
+  }
+  return closestStart;
+}
+
+
 export const TIMELINE_PIXELS_PER_SECOND = 5;
 export const MIN_TIMELINE_PIXELS_PER_SECOND = 2;
 export const MAX_TIMELINE_PIXELS_PER_SECOND = 32;
