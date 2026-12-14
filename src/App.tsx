@@ -749,8 +749,8 @@ export default function App() {
         clipId: clip.id,
         crop: {
           ...drag.initialCrop,
-          positionX: Math.min(100, Math.max(0, drag.initialCrop.positionX + deltaX / drag.frameWidth * 100)),
-          positionY: Math.min(100, Math.max(0, drag.initialCrop.positionY + deltaY / drag.frameHeight * 100)),
+          positionX: Math.min(100, Math.max(0, drag.initialCrop.positionX - deltaX / drag.frameWidth * 100)),
+          positionY: Math.min(100, Math.max(0, drag.initialCrop.positionY - deltaY / drag.frameHeight * 100)),
         },
         overlay: drag.initialOverlay,
       });
@@ -1141,7 +1141,10 @@ export default function App() {
                   onPointerCancel={(event) => finishPreviewTransform(event, selectedPreviewClip)}
                 />
               </div>}
-              {selectedPreviewClip && selectedMedia?.kind === "video" && <div className="preview-selection video-selection">
+              {selectedPreviewClip && selectedMedia?.kind === "video" && <div
+                className="preview-selection video-selection"
+                style={{ transform: getCropCssTransform(selectedPreviewCrop) }}
+              >
                 <button
                   className="preview-resize-handle"
                   type="button"
