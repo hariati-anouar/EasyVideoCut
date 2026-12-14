@@ -13,6 +13,8 @@ import {
   trimClipEndAtTime,
   trimClipStartAtTime,
   DEFAULT_VIDEO_TRACK_ID,
+  DEFAULT_IMAGE_OVERLAY,
+  type ImageOverlayTransform,
   type TimelineClip,
 } from "./core/timeline";
 import {
@@ -268,6 +270,7 @@ export default function App() {
         sourceEnd,
         timelineStart,
         crop: DEFAULT_CROP_TRANSFORM,
+        overlay: kind === "image" ? { ...DEFAULT_IMAGE_OVERLAY } : undefined,
       };
       syncMedia([...mediaRef.current, item]);
       commitClips([...clipsRef.current, clip]);
@@ -328,6 +331,13 @@ export default function App() {
     if (!selectedClip) return;
     commitClips(clipsRef.current.map((item) => item.id === selectedClip.id
       ? { ...item, crop: normalizeCropTransform({ ...(item.crop ?? DEFAULT_CROP_TRANSFORM), ...patch }) }
+      : item));
+  }
+
+  function updateImageOverlay(patch: Partial<ImageOverlayTransform>) {
+    if (!selectedClip || selectedMedia?.kind !== "image") return;
+    commitClips(clipsRef.current.map((item) => item.id === selectedClip.id
+      ? { ...item, overlay: { ...(item.overlay ?? DEFAULT_IMAGE_OVERLAY), ...patch } }
       : item));
   }
 
@@ -661,6 +671,9 @@ export default function App() {
             zoom: clip.crop?.zoom ?? 1,
             positionX: clip.crop?.positionX ?? 50,
             positionY: clip.crop?.positionY ?? 50,
+            overlayScale: clip.overlay?.scale ?? DEFAULT_IMAGE_OVERLAY.scale,
+            overlayPositionX: clip.overlay?.positionX ?? DEFAULT_IMAGE_OVERLAY.positionX,
+            overlayPositionY: clip.overlay?.positionY ?? DEFAULT_IMAGE_OVERLAY.positionY,
           })),
           outputPath,
           width: size.width,
@@ -736,16 +749,21 @@ export default function App() {
                 const clipCrop = clip.crop ?? DEFAULT_CROP_TRANSFORM;
                 const trackOrder = tracks.findIndex((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
                 if (item.kind === "image") {
+                  const overlay = clip.overlay ?? DEFAULT_IMAGE_OVERLAY;
                   return <img
                     key={clip.id}
-                    className="preview-layer"
+                    className="preview-layer image-overlay"
                     src={item.url}
                     alt=""
                     style={{
                       zIndex: trackOrder + 1,
-                      objectFit: clipCrop.fitMode === "fit" ? "contain" : "cover",
-                      objectPosition: getCropObjectPosition(clipCrop),
-                      transform: getCropCssTransform(clipCrop),
+                      left: `${(1 - overlay.scale) * overlay.positionX}%`,
+                      top: `${(1 - overlay.scale) * overlay.positionY}%`,
+                      width: `${overlay.scale * 100}%`,
+                      height: `${overlay.scale * 100}%`,
+                      objectFit: "contain",
+                      objectPosition: "center",
+                      transform: "none",
                     }}
                   />;
                 }
@@ -903,13 +921,19 @@ export default function App() {
               <div className="timing-row"><span>Source end</span><strong>{formatTime(selectedClip.sourceEnd)}</strong></div>
               <div className="timing-row"><span>On timeline</span><strong>{formatTime(selectedClip.timelineStart)}</strong></div>
             </div>
-            <div className="inspector-section">
+            {selectedMedia.kind === "image" && <div className="inspector-section">
+              <div className="inspector-label">IMAGE OVERLAY</div>
+              <label className="range-control"><span>Size <strong>{Math.round((selectedClip.overlay?.scale ?? DEFAULT_IMAGE_OVERLAY.scale) * 100)}%</strong></span><input type="range" min="10" max="100" step="1" value={Math.round((selectedClip.overlay?.scale ?? DEFAULT_IMAGE_OVERLAY.scale) * 100)} onChange={(event) => updateImageOverlay({ scale: Number(event.target.value) / 100 })} /></label>
+              <label className="range-control"><span>Horizontal position <strong>{Math.round(selectedClip.overlay?.positionX ?? 50)}%</strong></span><input type="range" min="0" max="100" value={selectedClip.overlay?.positionX ?? 50} onChange={(event) => updateImageOverlay({ positionX: Number(event.target.value) })} /></label>
+              <label className="range-control"><span>Vertical position <strong>{Math.round(selectedClip.overlay?.positionY ?? 50)}%</strong></span><input type="range" min="0" max="100" value={selectedClip.overlay?.positionY ?? 50} onChange={(event) => updateImageOverlay({ positionY: Number(event.target.value) })} /></label>
+            </div>}
+            {selectedMedia.kind !== "image" && <div className="inspector-section">
               <div className="inspector-label">CROP & RESIZE</div>
               <label className="range-control"><span>Fit mode <select value={crop.fitMode} onChange={(event) => updateCrop({ fitMode: event.target.value as CropTransform["fitMode"] })}><option value="fit">Fit</option><option value="fill">Fill / Crop</option></select></span></label>
               <label className="range-control"><span>Zoom <strong>{crop.zoom.toFixed(1)}×</strong></span><input type="range" min="1" max="3" step="0.1" value={crop.zoom} onChange={(event) => updateCrop({ zoom: Number(event.target.value) })} /></label>
               <label className="range-control"><span>Horizontal <strong>{Math.round(crop.positionX)}%</strong></span><input type="range" min="0" max="100" value={crop.positionX} onChange={(event) => updateCrop({ positionX: Number(event.target.value) })} /></label>
               <label className="range-control"><span>Vertical <strong>{Math.round(crop.positionY)}%</strong></span><input type="range" min="0" max="100" value={crop.positionY} onChange={(event) => updateCrop({ positionY: Number(event.target.value) })} /></label>
-            </div>
+            </div>}
             <div className="inspector-section">
               <div className="inspector-label">CANVAS RATIO</div>
               <div className="ratio-grid">{ratios.map((item) => <button key={item} className={ratio === item ? "selected" : ""} onClick={() => setRatio(item)}>{item}</button>)}</div>

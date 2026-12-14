@@ -213,7 +213,16 @@ function isTimelineClip(value: unknown): value is TimelineClip {
     Number.isFinite(value.timelineStart) &&
     value.timelineStart >= 0 &&
     (value.trackId === undefined || typeof value.trackId === "string") &&
-    (value.crop === undefined || isCropTransform(value.crop))
+    (value.crop === undefined || isCropTransform(value.crop)) &&
+    (value.overlay === undefined || isImageOverlayTransform(value.overlay))
+  );
+}
+function isImageOverlayTransform(value: unknown): value is { scale: number; positionX: number; positionY: number } {
+  return (
+    isRecord(value) &&
+    typeof value.scale === "number" && Number.isFinite(value.scale) && value.scale >= 0.1 && value.scale <= 1 &&
+    typeof value.positionX === "number" && Number.isFinite(value.positionX) && value.positionX >= 0 && value.positionX <= 100 &&
+    typeof value.positionY === "number" && Number.isFinite(value.positionY) && value.positionY >= 0 && value.positionY <= 100
   );
 }
 function isCropTransform(value: unknown): value is CropTransform {

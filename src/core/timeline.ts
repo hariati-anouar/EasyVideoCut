@@ -1,5 +1,17 @@
 import type { CropTransform } from "./crop.ts";
 
+export interface ImageOverlayTransform {
+  scale: number;
+  positionX: number;
+  positionY: number;
+}
+
+export const DEFAULT_IMAGE_OVERLAY: ImageOverlayTransform = {
+  scale: 0.35,
+  positionX: 50,
+  positionY: 50,
+};
+
 export interface TimelineClip {
   id: string;
   mediaId: string;
@@ -8,6 +20,7 @@ export interface TimelineClip {
   timelineStart: number;
   trackId?: string;
   crop?: CropTransform;
+  overlay?: ImageOverlayTransform;
 }
 
 export const MIN_CLIP_DURATION_SECONDS = 0.04;

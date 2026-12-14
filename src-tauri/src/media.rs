@@ -39,6 +39,9 @@ pub struct SegmentExport {
     pub zoom: f64,
     pub position_x: f64,
     pub position_y: f64,
+    pub overlay_scale: f64,
+    pub overlay_position_x: f64,
+    pub overlay_position_y: f64,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -350,6 +353,15 @@ fn validate_request(request: &ExportRequest) -> Result<(), String> {
         {
             return Err("Crop positions must be between 0 and 100.".to_string());
         }
+        if !clip.overlay_scale.is_finite()
+            || !(0.1..=1.0).contains(&clip.overlay_scale)
+            || !clip.overlay_position_x.is_finite()
+            || !clip.overlay_position_y.is_finite()
+            || !(0.0..=100.0).contains(&clip.overlay_position_x)
+            || !(0.0..=100.0).contains(&clip.overlay_position_y)
+        {
+            return Err("Image overlay size must be 10–100%, and positions must be between 0 and 100.".to_string());
+        }
         if request.media.iter().any(|source| source.id == clip.media_id && source.kind != "audio") {
             has_visual = true;
         }
@@ -476,23 +488,31 @@ fn build_filter_graph(
                 .ok_or_else(|| "A timeline clip references missing media.".to_string())?;
             let input_index = *input_indices.get(source.id.as_str()).unwrap();
             let duration = clip.source_end - clip.source_start;
-            let crop = build_video_filter(clip, width, height, source.kind == "image");
+            let next = format!("[composite{index}]");
             if source.kind == "image" {
+                let image_filter = build_image_overlay_filter(clip, width, height);
                 filters.push(format!(
-                    "[{input_index}:v:0]trim=duration={duration:.6},setpts=PTS-STARTPTS+{:.6}/TB,{},format=rgba[v{index}]",
-                    clip.timeline_start, crop
+                    "[{input_index}:v:0]trim=duration={duration:.6},setpts=PTS-STARTPTS+{:.6}/TB,{}[v{index}]",
+                    clip.timeline_start, image_filter
+                ));
+                filters.push(format!(
+                    "{current}[v{index}]overlay=x=(main_w-overlay_w)*{:.4}:y=(main_h-overlay_h)*{:.4}:format=auto:eof_action=pass:shortest=0:enable='between(t,{:.6},{:.6})'{next}",
+                    clip.overlay_position_x / 100.0,
+                    clip.overlay_position_y / 100.0,
+                    clip.timeline_start,
+                    clip.timeline_start + duration
                 ));
             } else {
+                let crop = build_video_filter(clip, width, height);
                 filters.push(format!(
                     "[{input_index}:v:0]trim=start={:.6}:end={:.6},setpts=PTS-STARTPTS+{:.6}/TB,{},format=rgba[v{index}]",
                     clip.source_start, clip.source_end, clip.timeline_start, crop
                 ));
+                filters.push(format!(
+                    "{current}[v{index}]overlay=0:0:format=auto:eof_action=pass:shortest=0:enable='between(t,{:.6},{:.6})'{next}",
+                    clip.timeline_start, clip.timeline_start + duration
+                ));
             }
-            let next = format!("[composite{index}]");
-            filters.push(format!(
-                "{current}[v{index}]overlay=0:0:format=auto:eof_action=pass:shortest=0:enable='between(t,{:.6},{:.6})'{next}",
-                clip.timeline_start, clip.timeline_start + duration
-            ));
             current = next;
         }
         if visual_clips.is_empty() {
@@ -538,7 +558,7 @@ fn build_filter_graph(
     })
 }
 
-fn build_video_filter(segment: &SegmentExport, width: u32, height: u32, transparent_pad: bool) -> String {
+fn build_video_filter(segment: &SegmentExport, width: u32, height: u32) -> String {
     let scaled_width = even_scaled_dimension(width, segment.zoom);
     let scaled_height = even_scaled_dimension(height, segment.zoom);
     let aspect_rule = match segment.fit_mode {
@@ -549,9 +569,8 @@ fn build_video_filter(segment: &SegmentExport, width: u32, height: u32, transpar
         "scale=w={scaled_width}:h={scaled_height}:force_original_aspect_ratio={aspect_rule}"
     )];
     if matches!(segment.fit_mode, CropFitMode::Fit) {
-        let pad_color = if transparent_pad { "black@0" } else { "black" };
         filters.push(format!(
-            "pad={scaled_width}:{scaled_height}:(ow-iw)/2:(oh-ih)/2:color={pad_color}"
+            "pad={scaled_width}:{scaled_height}:(ow-iw)/2:(oh-ih)/2:color=black"
         ));
     }
     filters.push(format!(
@@ -561,6 +580,14 @@ fn build_video_filter(segment: &SegmentExport, width: u32, height: u32, transpar
     ));
     filters.push("setsar=1".to_string());
     filters.join(",")
+}
+
+fn build_image_overlay_filter(segment: &SegmentExport, width: u32, height: u32) -> String {
+    let box_width = even_scaled_dimension(width, segment.overlay_scale);
+    let box_height = even_scaled_dimension(height, segment.overlay_scale);
+    format!(
+        "scale=w={box_width}:h={box_height}:force_original_aspect_ratio=decrease,pad={box_width}:{box_height}:(ow-iw)/2:(oh-ih)/2:color=black@0,format=rgba"
+    )
 }
 
 fn even_scaled_dimension(value: u32, zoom: f64) -> u32 {
@@ -621,6 +648,9 @@ mod tests {
             zoom: 1.0,
             position_x: 50.0,
             position_y: 50.0,
+            overlay_scale: 0.35,
+            overlay_position_x: 50.0,
+            overlay_position_y: 50.0,
         }
     }
 
@@ -645,7 +675,7 @@ mod tests {
 
     #[test]
     fn crop_filter_preserves_aspect_ratio_and_output_dimensions() {
-        let filter = build_video_filter(&segment(), 1920, 1080, false);
+        let filter = build_video_filter(&segment(), 1920, 1080);
         assert!(filter.contains("force_original_aspect_ratio=increase"));
         assert!(filter.contains("crop=1920:1080"));
         assert!(filter.ends_with("setsar=1"));
@@ -655,18 +685,19 @@ mod tests {
     fn fit_filter_adds_padding_without_stretching() {
         let mut value = segment();
         value.fit_mode = CropFitMode::Fit;
-        let filter = build_video_filter(&value, 1080, 1920, false);
+        let filter = build_video_filter(&value, 1080, 1920);
         assert!(filter.contains("force_original_aspect_ratio=decrease"));
         assert!(filter.contains("pad=1080:1920"));
     }
 
     #[test]
-    fn fit_image_overlay_preserves_transparent_padding() {
+    fn image_overlay_preserves_transparency_and_uses_custom_size() {
         let mut value = segment();
-        value.fit_mode = CropFitMode::Fit;
-        let filter = build_video_filter(&value, 1920, 1080, true);
-        assert!(filter.contains("pad=1920:1080"));
+        value.overlay_scale = 0.25;
+        let filter = build_image_overlay_filter(&value, 1920, 1080);
+        assert!(filter.contains("pad=480:270"));
         assert!(filter.contains("color=black@0"));
+        assert!(filter.contains("format=rgba"));
     }
 
     #[test]
@@ -688,6 +719,7 @@ mod tests {
         assert!(graph.graph.contains("[0:v:0]"));
         assert!(graph.graph.contains("[1:v:0]"));
         assert!(graph.graph.contains("overlay=0:0"));
+        assert!(graph.graph.contains("overlay=x=(main_w-overlay_w)*0.5000:y=(main_h-overlay_h)*0.5000"));
         assert!(graph.graph.contains("between(t,1.000000,6.000000)"));
         assert_eq!(graph.video_label.as_deref(), Some("[vout]"));
         assert!(graph.audio_label.is_some());

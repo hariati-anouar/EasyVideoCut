@@ -167,7 +167,7 @@ test("round-trips multiple source types and independent timeline tracks", () => 
   ];
   project.clips = [
     { id: "v1", mediaId: "video", trackId: "video-1", sourceStart: 0, sourceEnd: 12, timelineStart: 0 },
-    { id: "img1", mediaId: "image", trackId: "overlay-1", sourceStart: 0, sourceEnd: 5, timelineStart: 2 },
+    { id: "img1", mediaId: "image", trackId: "overlay-1", sourceStart: 0, sourceEnd: 5, timelineStart: 2, overlay: { scale: 0.25, positionX: 80, positionY: 15 } },
     { id: "aud1", mediaId: "audio", trackId: "audio-1", sourceStart: 0, sourceEnd: 40, timelineStart: 0 },
   ];
   project.settings.exportResolution = "2160p";
@@ -178,6 +178,7 @@ test("round-trips multiple source types and independent timeline tracks", () => 
   assert.deepEqual(parsed.media.map((item) => item.kind), ["video", "image", "audio"]);
   assert.deepEqual(parsed.tracks.map((track) => track.kind), ["video", "overlay", "audio"]);
   assert.equal(parsed.clips[1].timelineStart, 2);
+  assert.deepEqual(parsed.clips[1].overlay, { scale: 0.25, positionX: 80, positionY: 15 });
   assert.equal(parsed.settings.exportResolution, "2160p");
   assert.equal(parsed.settings.customFps, 59.94);
   assert.equal(parsed.settings.exportFormat, "webm");
@@ -190,4 +191,23 @@ test("defaults legacy projects to one video track", () => {
   const parsed = parseProjectDocument(JSON.stringify(legacy));
   assert.equal(parsed.tracks.length, 1);
   assert.equal(parsed.tracks[0].kind, "video");
+});
+
+test("rejects image overlay settings outside the allowed range", () => {
+  const project = createEmptyProject("Invalid image overlay", "invalid-image-overlay");
+  project.media = [{ id: "image", fileName: "logo.png", durationSeconds: 5, kind: "image" }];
+  project.tracks = [{ id: "overlay-1", name: "Overlay 1", kind: "overlay" }];
+  const invalid = {
+    ...project,
+    clips: [{
+      id: "image-clip",
+      mediaId: "image",
+      trackId: "overlay-1",
+      sourceStart: 0,
+      sourceEnd: 5,
+      timelineStart: 0,
+      overlay: { scale: 3, positionX: 50, positionY: 50 },
+    }],
+  };
+  assert.throws(() => parseProjectDocument(JSON.stringify(invalid)), /missing required or valid fields/);
 });
