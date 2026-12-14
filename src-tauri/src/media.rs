@@ -795,9 +795,6 @@ mod tests {
 
     #[test]
     fn image_overlay_offsets_can_place_images_beyond_canvas_edges() {
-        let mut value = segment();
-        value.overlay_offset_x = -20.0;
-        value.overlay_offset_y = 115.0;
         let mut overlay = media("image");
         overlay.id = "overlay-1".to_string();
         let mut clip = segment();
@@ -806,7 +803,7 @@ mod tests {
         clip.track_kind = "overlay".to_string();
         clip.overlay_offset_x = -20.0;
         clip.overlay_offset_y = 115.0;
-        let mut audio_ids = HashSet::new();
+        let audio_ids = HashSet::new();
         let graph = build_filter_graph(
             &[overlay],
             &[clip],
