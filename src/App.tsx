@@ -1590,7 +1590,6 @@ export default function App() {
                 <button onClick={trimStart} disabled={!selectedClip} title="Trim start" aria-label="Trim start">◧</button>
                 <button onClick={splitAtPlayhead} disabled={!selectedClip} title="Split at playhead" aria-label="Split">✂</button>
                 <button onClick={trimEnd} disabled={!selectedClip} title="Trim end" aria-label="Trim end">◨</button>
-                <button className="delete-action" onClick={deleteSelectedClip} disabled={!selectedClip} title="Delete clip (Delete / Backspace)" aria-label="Delete clip">⌫</button>
                 <button
                   type="button"
                   className={snapEnabled ? "snap-toggle active" : "snap-toggle"}
@@ -1605,6 +1604,7 @@ export default function App() {
                     <path d="M4 6h3m10 0h3" />
                   </svg>
                 </button>
+                <button className="delete-action" onClick={deleteSelectedClip} disabled={!selectedClip} title="Delete clip (Delete / Backspace)" aria-label="Delete clip">⌫</button>
                 <span className="toolbar-separator" />
                 <div className="timeline-zoom-controls" aria-label="Timeline zoom controls">
                   <button type="button" onClick={() => setTimelinePixelsPerSecond((value) => Math.max(MIN_TIMELINE_PIXELS_PER_SECOND, Math.round((value / 1.25) * 2) / 2))} disabled={timelinePixelsPerSecond <= MIN_TIMELINE_PIXELS_PER_SECOND} title="Zoom out">−</button>
