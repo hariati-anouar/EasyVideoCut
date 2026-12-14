@@ -218,19 +218,7 @@ pub fn export_timeline(request: ExportRequest) -> Result<ExportResult, String> {
     let mut command = Command::new("ffmpeg");
     command.args(["-hide_banner", "-nostdin", "-y"]);
 
-    if request.mode == "video" {
-        command
-            .args(["-f", "lavfi", "-i"])
-            .arg(format!(
-                "color=c=black:s={}x{}:r={}:d={}",
-                request.width,
-                request.height,
-                format_fps(fps),
-                total_duration
-            ));
-    }
-
-    let input_offset = if request.mode == "video" { 1 } else { 0 };
+    let input_offset = 0;
     let input_indices: HashMap<String, usize> = media
         .iter()
         .enumerate()
@@ -467,7 +455,7 @@ fn build_filter_graph(
     let input_indices: HashMap<&str, usize> = media
         .iter()
         .enumerate()
-        .map(|(index, source)| (source.id.as_str(), index + if include_video { 1 } else { 0 }))
+        .map(|(index, source)| (source.id.as_str(), index))
         .collect();
     let mut video_label = None;
     let mut audio_label = None;
@@ -488,7 +476,7 @@ fn build_filter_graph(
                 .ok_or_else(|| "A timeline clip references missing media.".to_string())?;
             let input_index = *input_indices.get(source.id.as_str()).unwrap();
             let duration = clip.source_end - clip.source_start;
-            let crop = build_video_filter(clip, width, height);
+            let crop = build_video_filter(clip, width, height, source.kind == "image");
             if source.kind == "image" {
                 filters.push(format!(
                     "[{input_index}:v:0]trim=duration={duration:.6},setpts=PTS-STARTPTS+{:.6}/TB,{},format=rgba[v{index}]",
@@ -550,7 +538,7 @@ fn build_filter_graph(
     })
 }
 
-fn build_video_filter(segment: &SegmentExport, width: u32, height: u32) -> String {
+fn build_video_filter(segment: &SegmentExport, width: u32, height: u32, transparent_pad: bool) -> String {
     let scaled_width = even_scaled_dimension(width, segment.zoom);
     let scaled_height = even_scaled_dimension(height, segment.zoom);
     let aspect_rule = match segment.fit_mode {
@@ -561,8 +549,9 @@ fn build_video_filter(segment: &SegmentExport, width: u32, height: u32) -> Strin
         "scale=w={scaled_width}:h={scaled_height}:force_original_aspect_ratio={aspect_rule}"
     )];
     if matches!(segment.fit_mode, CropFitMode::Fit) {
+        let pad_color = if transparent_pad { "black@0" } else { "black" };
         filters.push(format!(
-            "pad={scaled_width}:{scaled_height}:(ow-iw)/2:(oh-ih)/2:color=black"
+            "pad={scaled_width}:{scaled_height}:(ow-iw)/2:(oh-ih)/2:color={pad_color}"
         ));
     }
     filters.push(format!(
@@ -656,7 +645,7 @@ mod tests {
 
     #[test]
     fn crop_filter_preserves_aspect_ratio_and_output_dimensions() {
-        let filter = build_video_filter(&segment(), 1920, 1080);
+        let filter = build_video_filter(&segment(), 1920, 1080, false);
         assert!(filter.contains("force_original_aspect_ratio=increase"));
         assert!(filter.contains("crop=1920:1080"));
         assert!(filter.ends_with("setsar=1"));
@@ -666,9 +655,18 @@ mod tests {
     fn fit_filter_adds_padding_without_stretching() {
         let mut value = segment();
         value.fit_mode = CropFitMode::Fit;
-        let filter = build_video_filter(&value, 1080, 1920);
+        let filter = build_video_filter(&value, 1080, 1920, false);
         assert!(filter.contains("force_original_aspect_ratio=decrease"));
         assert!(filter.contains("pad=1080:1920"));
+    }
+
+    #[test]
+    fn fit_image_overlay_preserves_transparent_padding() {
+        let mut value = segment();
+        value.fit_mode = CropFitMode::Fit;
+        let filter = build_video_filter(&value, 1920, 1080, true);
+        assert!(filter.contains("pad=1920:1080"));
+        assert!(filter.contains("color=black@0"));
     }
 
     #[test]
@@ -687,8 +685,8 @@ mod tests {
             &[segment(), overlay],
             1280, 720, 30.0, 5.0, &audio_ids, true
         ).expect("filter graph");
+        assert!(graph.graph.contains("[0:v:0]"));
         assert!(graph.graph.contains("[1:v:0]"));
-        assert!(graph.graph.contains("[2:v:0]"));
         assert!(graph.graph.contains("overlay=0:0"));
         assert!(graph.graph.contains("between(t,1.000000,6.000000)"));
         assert_eq!(graph.video_label.as_deref(), Some("[vout]"));
@@ -723,11 +721,23 @@ mod tests {
     }
 
     #[test]
-    fn rejects_invalid_fps_and_extensions() {
+    fn rejects_invalid_fps_and_accepts_valid_export_request() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock should be after the Unix epoch")
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "easyvideocut-export-test-{}-{unique}", std::process::id()
+        ));
+        fs::create_dir_all(&directory).expect("test directory should be created");
+        let source_path = directory.join("source.mp4");
+        fs::write(&source_path, b"test media placeholder").expect("test source should be created");
+        let mut source = media("video");
+        source.path = source_path.to_string_lossy().to_string();
         let mut request = ExportRequest {
-            media: vec![media("video")],
+            media: vec![source],
             clips: vec![segment()],
-            output_path: "output.exe".to_string(),
+            output_path: directory.join("output.exe").to_string_lossy().to_string(),
             width: 1920,
             height: 1080,
             fps: Some(500.0),
@@ -737,8 +747,9 @@ mod tests {
         };
         assert!(validate_request(&request).is_err());
         request.fps = Some(60.0);
-        request.output_path = "output.mp4".to_string();
+        request.output_path = directory.join("output.mp4").to_string_lossy().to_string();
         assert!(validate_request(&request).is_ok());
+        fs::remove_dir_all(&directory).expect("test directory should be cleaned up");
     }
 
     #[test]
