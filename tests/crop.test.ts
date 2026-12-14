@@ -15,15 +15,15 @@ test("uses a centered fit transform by default", () => {
   assert.equal(isCropTransformDefault(DEFAULT_CROP_TRANSFORM), true);
 });
 
-test("clamps zoom and crop position to safe ranges", () => {
+test("clamps zoom to 1000% and crop position to safe ranges", () => {
   assert.deepEqual(normalizeCropTransform({
     fitMode: "fill",
-    zoom: 9,
+    zoom: 20,
     positionX: -20,
     positionY: 140,
   }), {
     fitMode: "fill",
-    zoom: 3,
+    zoom: 10,
     positionX: 0,
     positionY: 100,
     rotation: 0,
@@ -64,4 +64,9 @@ test("moves a full-size frame with horizontal and vertical positions", () => {
     "translate(50.00%, -50.00%) scale(1)",
   );
   assert.equal(getCropObjectPosition({ fitMode: "fill", zoom: 1, positionX: 0, positionY: 100 }), "50% 50%");
+});
+
+test("keeps video frame zoom values up to 1000 percent", () => {
+  assert.equal(normalizeCropTransform({ zoom: 9.5 }).zoom, 9.5);
+  assert.equal(normalizeCropTransform({ zoom: 12 }).zoom, 10);
 });
