@@ -6,6 +6,7 @@ import {
   getCropObjectPosition,
   isCropTransformDefault,
   normalizeCropTransform,
+  snapCropPositionToCenter,
 } from "../src/core/crop.ts";
 
 test("uses a centered fit transform by default", () => {
@@ -69,4 +70,10 @@ test("moves a full-size frame with horizontal and vertical positions", () => {
 test("keeps video frame zoom values up to 1000 percent", () => {
   assert.equal(normalizeCropTransform({ zoom: 9.5 }).zoom, 9.5);
   assert.equal(normalizeCropTransform({ zoom: 12 }).zoom, 10);
+});
+
+test("snaps video frame centers to the canvas center within the pixel threshold", () => {
+  assert.equal(snapCropPositionToCenter(50.5, 2, 1080, 8), 50);
+  assert.equal(snapCropPositionToCenter(55, 2, 1000, 8), null);
+  assert.equal(snapCropPositionToCenter(50.1, 10, 1000, 8), null);
 });
