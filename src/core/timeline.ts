@@ -70,17 +70,25 @@ export function getTrackDuration(clips: readonly TimelineClip[], trackId: string
     .reduce((end, clip) => Math.max(end, getClipEnd(clip)), 0);
 }
 
-/** Reflow sequential clips independently inside each track. */
+/** Reflow chronologically inside each track while keeping the array order stable. */
 export function reflowClips(clips: readonly TimelineClip[]): TimelineClip[] {
-  const cursors = new Map<string, number>();
-  return clips.map((clip) => {
+  const normalized = clips.map((clip) => {
     assertValidClip(clip);
+    return { ...clip, trackId: clip.trackId ?? DEFAULT_VIDEO_TRACK_ID };
+  });
+  const ordered = [...normalized].sort((a, b) =>
+    (a.trackId ?? DEFAULT_VIDEO_TRACK_ID).localeCompare(b.trackId ?? DEFAULT_VIDEO_TRACK_ID) ||
+    a.timelineStart - b.timelineStart,
+  );
+  const cursors = new Map<string, number>();
+  const starts = new Map<string, number>();
+  for (const clip of ordered) {
     const trackId = clip.trackId ?? DEFAULT_VIDEO_TRACK_ID;
     const cursor = cursors.get(trackId) ?? 0;
-    const next = { ...clip, trackId, timelineStart: cursor };
-    cursors.set(trackId, cursor + getClipDuration(next));
-    return next;
-  });
+    starts.set(clip.id, cursor);
+    cursors.set(trackId, cursor + getClipDuration(clip));
+  }
+  return normalized.map((clip) => ({ ...clip, timelineStart: starts.get(clip.id) ?? clip.timelineStart }));
 }
 
 export function findClipAtTimelineTime(
