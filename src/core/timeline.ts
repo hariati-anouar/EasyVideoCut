@@ -203,6 +203,55 @@ export function setImageClipDuration(clip: TimelineClip, duration: number): Time
   return { ...clip, sourceEnd: clip.sourceStart + duration };
 }
 
+/**
+ * Resize a clip's left edge while keeping its right edge fixed.
+ * Still images have no finite source range, so their sourceStart remains fixed
+ * and their synthetic duration is adjusted instead.
+ */
+export function resizeClipStartAtTime(
+  clip: TimelineClip,
+  timelineStart: number,
+  isStillImage = false,
+): TimelineClip {
+  assertValidClip(clip);
+  if (!Number.isFinite(timelineStart) || timelineStart < 0) {
+    throw new RangeError("A clip must start at or after 00:00.");
+  }
+  const duration = getClipEnd(clip) - timelineStart;
+  if (duration < MIN_CLIP_DURATION_SECONDS) {
+    throw new RangeError("A clip must retain at least 0.04 seconds.");
+  }
+  if (isStillImage) {
+    return { ...clip, timelineStart, sourceEnd: clip.sourceStart + duration };
+  }
+  const sourceStart = clip.sourceStart + (timelineStart - clip.timelineStart);
+  if (sourceStart < 0 || clip.sourceEnd - sourceStart < MIN_CLIP_DURATION_SECONDS) {
+    throw new RangeError("The clip cannot extend beyond its source media.");
+  }
+  return { ...clip, sourceStart, timelineStart };
+}
+
+/** Resize a clip's right edge, optionally limiting it to the source media duration. */
+export function resizeClipEndAtTime(
+  clip: TimelineClip,
+  timelineEnd: number,
+  maxSourceEnd?: number,
+): TimelineClip {
+  assertValidClip(clip);
+  if (!Number.isFinite(timelineEnd)) {
+    throw new RangeError("A clip must have a valid end time.");
+  }
+  const duration = timelineEnd - clip.timelineStart;
+  if (duration < MIN_CLIP_DURATION_SECONDS) {
+    throw new RangeError("A clip must retain at least 0.04 seconds.");
+  }
+  const sourceEnd = clip.sourceStart + duration;
+  if (maxSourceEnd !== undefined && sourceEnd > maxSourceEnd + 0.000001) {
+    throw new RangeError("The clip cannot extend beyond its source media.");
+  }
+  return { ...clip, sourceEnd };
+}
+
 export function moveClip(
   clips: readonly TimelineClip[],
   clipId: string,
