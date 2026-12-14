@@ -1151,7 +1151,7 @@ export default function App() {
               </div>}
               {selectedPreviewClip && selectedMedia?.kind === "video" && <div
                 className="preview-selection video-selection"
-                style={{ transform: getCropCssTransform(selectedPreviewCrop) }}
+                style={{ zIndex: 1000, transform: getCropCssTransform(selectedPreviewCrop) }}
               >
                 <button
                   className="preview-resize-handle"
