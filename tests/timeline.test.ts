@@ -7,6 +7,8 @@ import {
   timelinePixelsToTime,
   timelineTimeToPixels,
   TIMELINE_PIXELS_PER_SECOND,
+  MIN_TIMELINE_PIXELS_PER_SECOND,
+  MAX_TIMELINE_PIXELS_PER_SECOND,
   moveClip,
   removeClip,
   reflowClips,
@@ -115,4 +117,21 @@ test("timeline pixel mapping uses a stable pixels-per-second scale", () => {
   assert.equal(timelineTimeToPixels(5), 5 * TIMELINE_PIXELS_PER_SECOND);
   assert.equal(timelinePixelsToTime(320), 5);
   assert.equal(timelinePixelsToTime(-20), 0);
+  assert.equal(timelinePixelsToTime(320, 16), 20);
+  assert.equal(timelineTimeToPixels(20, 16), 320);
+  assert.equal(MIN_TIMELINE_PIXELS_PER_SECOND, 2);
+  assert.equal(MAX_TIMELINE_PIXELS_PER_SECOND, 32);
+});
+
+
+test("can move a split segment into a gap between other segments", () => {
+  const left = { ...sampleClip, id: "left", sourceStart: 0, sourceEnd: 3, timelineStart: 0 };
+  const middle = { ...sampleClip, id: "middle", sourceStart: 3, sourceEnd: 5, timelineStart: 3 };
+  const right = { ...sampleClip, id: "right", sourceStart: 5, sourceEnd: 8, timelineStart: 8 };
+  const moved = moveClip([left, middle, right], "middle", "video-1", 5);
+  assert.deepEqual(
+    moved.map((clip) => ({ id: clip.id, start: clip.timelineStart })),
+    [{ id: "left", start: 0 }, { id: "middle", start: 5 }, { id: "right", start: 8 }],
+  );
+  assert.equal(getTimelineDuration(moved), 11);
 });
