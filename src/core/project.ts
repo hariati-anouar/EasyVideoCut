@@ -30,9 +30,9 @@ export interface ProjectTrack {
   id: string;
   name: string;
   kind: TrackKind;
-  /** Video visibility is independent from its embedded audio. Older projects default to visible. */
+  /** Visibility for visual tracks. Older projects default to visible. */
   visible?: boolean;
-  /** Embedded audio state for video tracks. Older projects default to enabled. */
+  /** Audio enable state for video and audio tracks. Older projects default to enabled. */
   audioEnabled?: boolean;
 }
 
