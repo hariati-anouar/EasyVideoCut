@@ -115,7 +115,7 @@ test("timeline canvas reserves empty space after the final clip", () => {
 
 test("timeline pixel mapping uses a stable pixels-per-second scale", () => {
   assert.equal(timelineTimeToPixels(5), 5 * TIMELINE_PIXELS_PER_SECOND);
-  assert.equal(timelinePixelsToTime(320), 5);
+  assert.equal(timelinePixelsToTime(TIMELINE_PIXELS_PER_SECOND * 5), 5);
   assert.equal(timelinePixelsToTime(-20), 0);
   assert.equal(timelinePixelsToTime(320, 16), 20);
   assert.equal(timelineTimeToPixels(20, 16), 320);
