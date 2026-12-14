@@ -666,7 +666,7 @@ export default function App() {
           clips: clipsRef.current.map((clip) => ({
             mediaId: clip.mediaId,
             trackId: clip.trackId ?? DEFAULT_VIDEO_TRACK_ID,
-            trackOrder: Math.max(0, tracksRef.current.findIndex((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))),
+            trackOrder: Math.max(0, orderedTracks.findIndex((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))),
             sourceStart: clip.sourceStart,
             sourceEnd: clip.sourceEnd,
             timelineStart: clip.timelineStart,
