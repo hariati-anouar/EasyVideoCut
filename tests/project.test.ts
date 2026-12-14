@@ -4,6 +4,8 @@ import {
   createEmptyProject,
   parseProjectDocument,
   serializeProjectDocument,
+  pruneEmptyTracks,
+  type ProjectTrack,
 } from "../src/core/project.ts";
 
 test("creates a predictable empty project document", () => {
@@ -310,4 +312,40 @@ test("accepts and saves 1000 percent video and image sizing and track controls",
   assert.equal(parsed.tracks[0].audioEnabled, false);
   assert.equal(parsed.tracks[1].visible, false);
   assert.equal(parsed.tracks[2].audioEnabled, false);
+});
+
+
+test("prunes empty duplicate tracks while preserving one base lane per media type", () => {
+  const tracks: ProjectTrack[] = [
+    { id: "video-1", name: "Video 1", kind: "video" },
+    { id: "video-2", name: "Video 2", kind: "video" },
+    { id: "video-3", name: "Video 3", kind: "video" },
+    { id: "overlay-1", name: "Overlay 1", kind: "overlay" },
+    { id: "overlay-2", name: "Overlay 2", kind: "overlay" },
+    { id: "audio-1", name: "Audio 1", kind: "audio" },
+    { id: "audio-2", name: "Audio 2", kind: "audio" },
+  ];
+  const clips = [
+    { id: "v", mediaId: "mv", sourceStart: 0, sourceEnd: 4, timelineStart: 0, trackId: "video-3" },
+    { id: "i", mediaId: "mi", sourceStart: 0, sourceEnd: 4, timelineStart: 0, trackId: "overlay-1" },
+    { id: "a", mediaId: "ma", sourceStart: 0, sourceEnd: 4, timelineStart: 0, trackId: "audio-2" },
+  ];
+
+  assert.deepEqual(
+    pruneEmptyTracks(tracks, clips).map((track) => track.id),
+    ["video-1", "video-3", "overlay-1", "audio-1", "audio-2"],
+  );
+});
+
+test("keeps every occupied track and the only empty track for a media type", () => {
+  const tracks: ProjectTrack[] = [
+    { id: "overlay-1", name: "Overlay 1", kind: "overlay" },
+    { id: "overlay-2", name: "Overlay 2", kind: "overlay" },
+  ];
+  const clips = [
+    { id: "image-clip", mediaId: "image", sourceStart: 0, sourceEnd: 5, timelineStart: 0, trackId: "overlay-2" },
+  ];
+
+  assert.deepEqual(pruneEmptyTracks(tracks, clips).map((track) => track.id), ["overlay-1", "overlay-2"]);
+  assert.deepEqual(pruneEmptyTracks(tracks, []).map((track) => track.id), ["overlay-1"]);
 });
