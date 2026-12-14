@@ -78,3 +78,15 @@ export function isCropTransformDefault(transform: CropTransform): boolean {
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
+
+/** Returns the centered crop position when the transformed frame is within snap range. */
+export function snapCropPositionToCenter(
+  position: number,
+  zoom: number,
+  frameSizePx: number,
+  thresholdPx: number,
+): number | null {
+  const panRange = Math.max(1, zoom - 1);
+  const centerOffsetPx = (0.5 - position / 100) * panRange * frameSizePx;
+  return Math.abs(centerOffsetPx) <= thresholdPx ? 50 : null;
+}
