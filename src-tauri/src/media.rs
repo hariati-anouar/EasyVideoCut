@@ -49,6 +49,10 @@ pub struct SegmentExport {
     pub overlay_scale: f64,
     pub overlay_position_x: f64,
     pub overlay_position_y: f64,
+    #[serde(default)]
+    pub overlay_offset_x: f64,
+    #[serde(default)]
+    pub overlay_offset_y: f64,
 }
 
 fn default_video_track_kind() -> String {
@@ -383,8 +387,12 @@ fn validate_request(request: &ExportRequest) -> Result<(), String> {
             || !clip.overlay_position_y.is_finite()
             || !(0.0..=100.0).contains(&clip.overlay_position_x)
             || !(0.0..=100.0).contains(&clip.overlay_position_y)
+            || !clip.overlay_offset_x.is_finite()
+            || !clip.overlay_offset_y.is_finite()
+            || clip.overlay_offset_x.abs() > 10000.0
+            || clip.overlay_offset_y.abs() > 10000.0
         {
-            return Err("Image overlay size must be 10–1000%, and positions must be between 0 and 100.".to_string());
+            return Err("Image overlay size, position, or free offset is outside the supported range.".to_string());
         }
         if clip.video_enabled && clip.track_kind != "audio" && request.media.iter().any(|source| source.id == clip.media_id && source.kind != "audio") {
             has_visual = true;
@@ -521,9 +529,11 @@ fn build_filter_graph(
                     clip.timeline_start, image_filter
                 ));
                 filters.push(format!(
-                    "{current}[v{index}]overlay=x=(main_w-overlay_w)*{:.4}:y=(main_h-overlay_h)*{:.4}:format=auto:eof_action=pass:shortest=0:enable='between(t,{:.6},{:.6})'{next}",
+                    "{current}[v{index}]overlay=x=(main_w-overlay_w)*{:.4}+main_w*{:.4}:y=(main_h-overlay_h)*{:.4}+main_h*{:.4}:format=auto:eof_action=pass:shortest=0:enable='between(t,{:.6},{:.6})'{next}",
                     clip.overlay_position_x / 100.0,
+                    clip.overlay_offset_x / 100.0,
                     clip.overlay_position_y / 100.0,
+                    clip.overlay_offset_y / 100.0,
                     clip.timeline_start,
                     clip.timeline_start + duration
                 ));
@@ -713,6 +723,8 @@ mod tests {
             overlay_scale: 0.35,
             overlay_position_x: 50.0,
             overlay_position_y: 50.0,
+            overlay_offset_x: 0.0,
+            overlay_offset_y: 0.0,
         }
     }
 
@@ -782,6 +794,29 @@ mod tests {
     }
 
     #[test]
+    fn image_overlay_offsets_can_place_images_beyond_canvas_edges() {
+        let mut value = segment();
+        value.overlay_offset_x = -20.0;
+        value.overlay_offset_y = 115.0;
+        let mut overlay = media("image");
+        overlay.id = "overlay-1".to_string();
+        let mut clip = segment();
+        clip.media_id = "overlay-1".to_string();
+        clip.track_id = "overlay-1".to_string();
+        clip.track_kind = "overlay".to_string();
+        clip.overlay_offset_x = -20.0;
+        clip.overlay_offset_y = 115.0;
+        let mut audio_ids = HashSet::new();
+        let graph = build_filter_graph(
+            &[overlay],
+            &[clip],
+            1920, 1080, 30.0, 5.0, &audio_ids, true
+        ).expect("filter graph");
+        assert!(graph.graph.contains("+main_w*-0.2000"));
+        assert!(graph.graph.contains("+main_h*1.1500"));
+    }
+
+    #[test]
     fn filter_graph_builds_two_separate_layers() {
         let mut second_media = media("image");
         second_media.id = "overlay-1".to_string();
@@ -801,7 +836,7 @@ mod tests {
         assert!(graph.graph.contains("[0:v:0]"));
         assert!(graph.graph.contains("[1:v:0]"));
         assert!(graph.graph.contains("overlay=0:0"));
-        assert!(graph.graph.contains("overlay=x=(main_w-overlay_w)*0.5000:y=(main_h-overlay_h)*0.5000"));
+        assert!(graph.graph.contains("overlay=x=(main_w-overlay_w)*0.5000+main_w*0.0000:y=(main_h-overlay_h)*0.5000+main_h*0.0000"));
         assert!(graph.graph.contains("between(t,1.000000,6.000000)"));
         assert_eq!(graph.video_label.as_deref(), Some("[vout]"));
         assert!(graph.audio_label.is_some());
