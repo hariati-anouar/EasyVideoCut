@@ -19,6 +19,9 @@ import {
   timelineTimeToSourceTime,
   trimClipEndAtTime,
   trimClipStartAtTime,
+  setImageClipDuration,
+  getClipDuration,
+  getClipEnd,
   type TimelineClip,
 } from "../src/core/timeline.ts";
 
@@ -214,4 +217,22 @@ test("reflow keeps the visible order of clips after moving a segment into the mi
     { id: "first", start: 0 },
     { id: "second", start: 5 },
   ]);
+});
+
+test("extends or shortens a still image clip without depending on source media duration", () => {
+  const image: TimelineClip = {
+    id: "image-clip",
+    mediaId: "image-source",
+    trackId: "overlay-1",
+    sourceStart: 0,
+    sourceEnd: 5,
+    timelineStart: 12,
+  };
+  const extended = setImageClipDuration(image, 42.5);
+  assert.equal(extended.sourceEnd, 42.5);
+  assert.equal(getClipDuration(extended), 42.5);
+  assert.equal(getClipEnd(extended), 54.5);
+  const shortened = setImageClipDuration(extended, 2);
+  assert.equal(getClipDuration(shortened), 2);
+  assert.throws(() => setImageClipDuration(image, 0), /at least 0.04/);
 });
