@@ -34,6 +34,8 @@ pub struct SegmentExport {
     #[serde(default = "default_video_track_kind")]
     pub track_kind: String,
     pub track_order: u32,
+    #[serde(default = "default_video_enabled")]
+    pub video_enabled: bool,
     #[serde(default = "default_audio_enabled")]
     pub audio_enabled: bool,
     pub source_start: f64,
@@ -53,6 +55,9 @@ fn default_video_track_kind() -> String {
     "video".to_string()
 }
 
+fn default_video_enabled() -> bool {
+    true
+}
 fn default_audio_enabled() -> bool {
     true
 }
@@ -359,8 +364,8 @@ fn validate_request(request: &ExportRequest) -> Result<(), String> {
         {
             return Err("Every timeline clip must have valid source and timeline time ranges.".to_string());
         }
-        if !clip.zoom.is_finite() || !(0.25..=3.0).contains(&clip.zoom) {
-            return Err("Frame resize must be between 25% and 300%.".to_string());
+        if !clip.zoom.is_finite() || !(0.25..=10.0).contains(&clip.zoom) {
+            return Err("Frame resize must be between 25% and 1000%.".to_string());
         }
         if ![0, 90, 180, 270].contains(&clip.rotation_degrees) {
             return Err("Rotation must be 0, 90, 180, or 270 degrees.".to_string());
@@ -373,7 +378,7 @@ fn validate_request(request: &ExportRequest) -> Result<(), String> {
             return Err("Crop positions must be between 0 and 100.".to_string());
         }
         if !clip.overlay_scale.is_finite()
-            || !(0.1..=3.0).contains(&clip.overlay_scale)
+            || !(0.1..=10.0).contains(&clip.overlay_scale)
             || !clip.overlay_position_x.is_finite()
             || !clip.overlay_position_y.is_finite()
             || !(0.0..=100.0).contains(&clip.overlay_position_x)
@@ -381,7 +386,7 @@ fn validate_request(request: &ExportRequest) -> Result<(), String> {
         {
             return Err("Image overlay size must be 10–300%, and positions must be between 0 and 100.".to_string());
         }
-        if clip.track_kind != "audio" && request.media.iter().any(|source| source.id == clip.media_id && source.kind != "audio") {
+        if clip.video_enabled && clip.track_kind != "audio" && request.media.iter().any(|source| source.id == clip.media_id && source.kind != "audio") {
             has_visual = true;
         }
     }
@@ -497,7 +502,7 @@ fn build_filter_graph(
             width, height, format_fps(fps), total_duration
         ));
         let mut visual_clips: Vec<&SegmentExport> = clips.iter().filter(|clip| {
-            clip.track_kind != "audio" &&
+            clip.video_enabled && clip.track_kind != "audio" &&
                 media.iter().any(|source| source.id == clip.media_id && source.kind != "audio")
         }).collect();
         visual_clips.sort_by(|a, b| a.track_order.cmp(&b.track_order).then_with(|| a.timeline_start.total_cmp(&b.timeline_start)));
@@ -683,6 +688,7 @@ mod tests {
             track_id: "video-1".to_string(),
             track_kind: "video".to_string(),
             track_order: 0,
+            video_enabled: true,
             audio_enabled: true,
             source_start: 0.0,
             source_end: 5.0,
@@ -911,6 +917,7 @@ mod rotation_filter_tests {
             track_id: "video-1".to_string(),
             track_kind: "video".to_string(),
             track_order: 0,
+            video_enabled: true,
             audio_enabled: true,
             source_start: 0.0,
             source_end: 5.0,
@@ -937,6 +944,7 @@ mod rotation_filter_tests {
             track_id: "video-1".to_string(),
             track_kind: "video".to_string(),
             track_order: 0,
+            video_enabled: true,
             audio_enabled: true,
             source_start: 0.0,
             source_end: 5.0,
@@ -963,6 +971,7 @@ mod rotation_filter_tests {
             track_id: "overlay-1".to_string(),
             track_kind: "overlay".to_string(),
             track_order: 1,
+            video_enabled: true,
             audio_enabled: true,
             source_start: 0.0,
             source_end: 5.0,
