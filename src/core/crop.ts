@@ -52,7 +52,15 @@ export function getCropObjectPosition(transform: CropTransform): string {
 
 export function getCropCssTransform(transform: CropTransform): string {
   const normalized = normalizeCropTransform(transform);
-  return `${normalized.rotation ? `rotate(${normalized.rotation}deg) ` : ""}scale(${normalized.zoom})`;
+  const translateX = (0.5 - normalized.positionX / 100) * (normalized.zoom - 1);
+  const translateY = (0.5 - normalized.positionY / 100) * (normalized.zoom - 1);
+  const parts: string[] = [];
+  if (Math.abs(translateX) > 0.0001 || Math.abs(translateY) > 0.0001) {
+    parts.push(`translate(${(translateX * 100).toFixed(2)}%, ${(translateY * 100).toFixed(2)}%)`);
+  }
+  if (normalized.rotation) parts.push(`rotate(${normalized.rotation}deg)`);
+  parts.push(`scale(${normalized.zoom})`);
+  return parts.join(" ");
 }
 
 export function isCropTransformDefault(transform: CropTransform): boolean {
