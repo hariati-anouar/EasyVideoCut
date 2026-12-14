@@ -301,7 +301,6 @@ export default function App() {
     syncTracks(tracksRef.current.map((item) => item.id === trackId ? { ...item, audioEnabled } : item));
     setMessage(audioEnabled ? track.name + " audio enabled." : track.name + " audio muted.");
   }
-  }
   function syncClips(next: TimelineClip[]) {
     clipsRef.current = next;
     setClips(next);
