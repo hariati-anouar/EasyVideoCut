@@ -1199,61 +1199,91 @@ export default function App() {
                 <button onClick={() => addTrack("video")} title="Add video layer" aria-label="Add video layer">＋V</button>
                 <button onClick={() => addTrack("overlay")} title="Add overlay layer" aria-label="Add overlay layer">＋O</button>
                 <button onClick={() => addTrack("audio")} title="Add audio layer" aria-label="Add audio layer">＋A</button>
-              </div>
-            </div>
-            <div className="timeline-scroll">
-              <div className="timeline-ruler" style={{ width: `${timelineCanvasWidth}px` }}>
-                <span>00:00</span><span>{formatTime(timelineCanvasDuration / 2)}</span><span>{formatTime(timelineCanvasDuration)}</span>
-              </div>
-              <div className="track-list">
-              {orderedTracks.map((track) => (
-                <div className="track-area" key={track.id} style={{ width: `${timelineCanvasWidth + 64}px` }}>
-                  <div className="track-label">{trackLabel(track)}</div>
-                  <div
-                    className={`track-content track-${track.kind}`}
-                    style={{ width: `${timelineCanvasWidth}px` }}
-                    onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; }}
-                    onDrop={(event) => {
-                      event.preventDefault();
-                      const clipId = event.dataTransfer.getData("text/plain");
-                      if (!clipId) return;
-                      const bounds = event.currentTarget.getBoundingClientRect();
-                      const time = timelinePixelsToTime(event.clientX - bounds.left);
-                      moveClipToTrack(clipId, track.id, time);
-                      setDraggedClipId(null);
-                    }}
-                  >
-                    {clips.filter((clip) => (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === track.id).map((clip) => {
-                      const item = media.find((source) => source.id === clip.mediaId);
-                      if (!item) return null;
-                      const left = timelineTimeToPixels(clip.timelineStart);
-                      const width = timelineTimeToPixels(getClipDuration(clip));
-                      return <button
-                        key={clip.id}
-                        draggable
-                        className={`clip-block clip-${item.kind} ${selectedClipId === clip.id ? "selected" : ""} ${draggedClipId === clip.id ? "dragging" : ""}`}
-                        style={{ left: `${left}px`, width: `${Math.max(width, 7)}px` }}
-                        onClick={() => { setSelectedClipId(clip.id); setPlayhead(clip.timelineStart); }}
-                        onDragStart={(event) => {
-                          event.dataTransfer.effectAllowed = "move";
-                          event.dataTransfer.setData("text/plain", clip.id);
-                          setDraggedClipId(clip.id);
-                        }}
-                        onDragEnd={() => setDraggedClipId(null)}
-                        title={`${item.fileName} · drag to move between layers or along the timeline · ${formatTime(getClipDuration(clip))}`}
-                      >
-                        <span className="clip-film">{mediaIcon(item.kind)}</span>
-                        <span>{item.fileName}</span>
-                        <small>{formatTime(getClipDuration(clip))}</small>
-                      </button>;
-                    })}
-                    <div className="playhead" style={{ left: `${timelineTimeToPixels(playhead)}px` }} />
-                  </div>
+                <span className="toolbar-separator" />
+                <div className="timeline-zoom-controls" aria-label="Timeline zoom controls">
+                  <button type="button" onClick={() => setTimelinePixelsPerSecond((value) => Math.max(MIN_TIMELINE_PIXELS_PER_SECOND, value / 1.25))} disabled={timelinePixelsPerSecond <= MIN_TIMELINE_PIXELS_PER_SECOND} title="Zoom out">−</button>
+                  <input
+                    aria-label="Timeline zoom"
+                    title="Timeline zoom"
+                    type="range"
+                    min={MIN_TIMELINE_PIXELS_PER_SECOND}
+                    max={MAX_TIMELINE_PIXELS_PER_SECOND}
+                    step="0.5"
+                    value={timelinePixelsPerSecond}
+                    onChange={(event) => setTimelinePixelsPerSecond(Number(event.target.value))}
+                  />
+                  <button type="button" onClick={() => setTimelinePixelsPerSecond((value) => Math.min(MAX_TIMELINE_PIXELS_PER_SECOND, value * 1.25))} disabled={timelinePixelsPerSecond >= MAX_TIMELINE_PIXELS_PER_SECOND} title="Zoom in">＋</button>
                 </div>
-              ))}
               </div>
             </div>
-            <div className="timeline-scrubber"><input aria-label="Timeline position" type="range" min="0" max={Math.max(duration, 0.01)} step="0.01" value={Math.min(playhead, duration)} disabled={!clips.length} onChange={(event) => updatePlayhead(Number(event.target.value))} /></div>
+            <div className="timeline-scroll" ref={timelineScrollRef}>
+              <div className="timeline-ruler" style={{ width: `${timelineCanvasWidth + 64}px` }}>
+                <div className="ruler-label-spacer">TIME</div>
+                <div
+                  className="ruler-track"
+                  style={{ width: `${timelineCanvasWidth}px` }}
+                  onClick={(event) => updatePlayheadFromTrackPointer(event.clientX, event.currentTarget.getBoundingClientRect().left)}
+                >
+                  {rulerTicks.map((time) => <span
+                    className="ruler-tick"
+                    key={time}
+                    style={{ left: `${timelineTimeToPixels(time, timelinePixelsPerSecond)}px` }}
+                  >{formatTime(time)}</span>)}
+                </div>
+              </div>
+              <div className="track-list" style={{ width: `${timelineCanvasWidth + 64}px` }}>
+                {orderedTracks.map((track) => (
+                  <div className="track-area" key={track.id}>
+                    <div className="track-label">{trackLabel(track)}</div>
+                    <div
+                      className={`track-content track-${track.kind}`}
+                      data-track-id={track.id}
+                      style={{ width: `${timelineCanvasWidth}px` }}
+                      onClick={(event) => updatePlayheadFromTrackPointer(event.clientX, event.currentTarget.getBoundingClientRect().left)}
+                    >
+                      {clips.filter((clip) => (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === track.id).map((clip) => {
+                        const item = media.find((source) => source.id === clip.mediaId);
+                        if (!item) return null;
+                        const timelineStart = clipDragPreview?.clipId === clip.id ? clipDragPreview.timelineStart : clip.timelineStart;
+                        const left = timelineTimeToPixels(timelineStart, timelinePixelsPerSecond);
+                        const width = timelineTimeToPixels(getClipDuration(clip), timelinePixelsPerSecond);
+                        return <button
+                          key={clip.id}
+                          type="button"
+                          className={`clip-block clip-${item.kind} ${selectedClipId === clip.id ? "selected" : ""} ${draggedClipId === clip.id ? "dragging" : ""}`}
+                          style={{ left: `${left}px`, width: `${Math.max(width, 7)}px` }}
+                          onPointerDown={(event) => beginClipDrag(event, clip)}
+                          onPointerMove={(event) => moveClipDragPointer(event, clip)}
+                          onPointerUp={(event) => finishClipDrag(event, clip)}
+                          onPointerCancel={(event) => finishClipDrag(event, clip)}
+                          onClick={(event) => event.stopPropagation()}
+                          title={`${item.fileName} · drag to move between layers or place it between other clips · ${formatTime(getClipDuration(clip))}`}
+                        >
+                          <span className="clip-film">{mediaIcon(item.kind)}</span>
+                          <span>{item.fileName}</span>
+                          <small>{formatTime(getClipDuration(clip))}</small>
+                        </button>;
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div
+                className="timeline-playhead"
+                style={{ left: `${64 + timelineTimeToPixels(playhead, timelinePixelsPerSecond)}px` }}
+              >
+                <button
+                  type="button"
+                  className="timeline-playhead-handle"
+                  aria-label="Drag playhead"
+                  title={`${formatTime(playhead)} · Drag to seek`}
+                  onPointerDown={startPlayheadDrag}
+                  onPointerMove={movePlayheadDrag}
+                  onPointerUp={finishPlayheadDrag}
+                  onPointerCancel={finishPlayheadDrag}
+                />
+              </div>
+            </div>
             <div className="status-message" role="status">{message}</div>
           </section>
         </section>
