@@ -23,10 +23,11 @@ EasyVideoCut is an early-stage, local-first video editor. The goal is to make th
 ## Current editing workflow
 
 1. Import multiple video, image, and audio files into the media library.
-2. Add them to the video, overlay, and audio layers. Drag clips horizontally to change their timeline position, or drag them to another layer.
-3. Split, trim, select, and delete individual clips. Use the Inspector for crop, fit/fill, zoom, and positioning.
-4. Save and reopen projects as `.evc` files. The original source files remain unchanged.
-5. Export video using MP4/H.264, WebM/VP9, MKV/FFV1, or MOV/ProRes 422, or export the timeline audio as MP3, WAV, or AAC.
+2. Click an item already in the Media Library to add another instance, or place new media on the video, overlay, and audio layers.
+3. Zoom the timeline in or out and scroll horizontally to reach later parts of long videos. Drag clips to move them between positions or tracks; dropping onto another clip inserts it and shifts later clips forward.
+4. Split, trim, select, and delete individual clips. Drag the playhead handle above the tracks to seek. Use the Inspector or the preview handles to resize and reposition visual clips.
+5. Save and reopen projects as `.evc` files. The original source files remain unchanged.
+6. Export video using MP4/H.264, WebM/VP9, MKV/FFV1, or MOV/ProRes 422, or export the timeline audio as MP3, WAV, or AAC.
 
 ## Export behavior
 
