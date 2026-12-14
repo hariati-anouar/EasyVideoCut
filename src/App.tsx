@@ -1,6 +1,6 @@
 import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
   findClipAtTimelineTime,
   getClipDuration,
@@ -9,6 +9,9 @@ import {
   getTimelineCanvasDuration,
   timelinePixelsToTime,
   timelineTimeToPixels,
+  TIMELINE_PIXELS_PER_SECOND,
+  MIN_TIMELINE_PIXELS_PER_SECOND,
+  MAX_TIMELINE_PIXELS_PER_SECOND,
   getTrackDuration,
   moveClip,
   removeClip,
@@ -63,6 +66,32 @@ type ExportSettings = {
   customFps: number;
   format: ExportFormat;
   audioFormat: AudioFormat;
+};
+type ClipDragState = {
+  clipId: string;
+  sourceTrackId: string;
+  targetTrackId: string;
+  startX: number;
+  startY: number;
+  startTimeline: number;
+  nextTimelineStart: number;
+  moved: boolean;
+};
+type PreviewTransformDraft = {
+  clipId: string;
+  crop: CropTransform;
+  overlay: ImageOverlayTransform;
+};
+type PreviewTransformDrag = {
+  clipId: string;
+  mediaKind: MediaKind;
+  mode: "move" | "resize";
+  startX: number;
+  startY: number;
+  frameWidth: number;
+  frameHeight: number;
+  initialCrop: CropTransform;
+  initialOverlay: ImageOverlayTransform;
 };
 
 const ratios: AspectRatio[] = ["16:9", "9:16", "1:1", "4:5"];
@@ -136,6 +165,11 @@ function probeMedia(
 
 export default function App() {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const timelineScrollRef = useRef<HTMLDivElement>(null);
+  const previewFrameRef = useRef<HTMLDivElement>(null);
+  const clipDragRef = useRef<ClipDragState | null>(null);
+  const previewDragRef = useRef<PreviewTransformDrag | null>(null);
+  const playheadDragRef = useRef(false);
   const mediaRef = useRef<MediaItem[]>([]);
   const clipsRef = useRef<TimelineClip[]>([]);
   const tracksRef = useRef<ProjectTrack[]>([initialTrack]);
@@ -149,6 +183,9 @@ export default function App() {
   const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [draggedClipId, setDraggedClipId] = useState<string | null>(null);
+  const [clipDragPreview, setClipDragPreview] = useState<{ clipId: string; timelineStart: number } | null>(null);
+  const [previewTransformDraft, setPreviewTransformDraft] = useState<PreviewTransformDraft | null>(null);
+  const [timelinePixelsPerSecond, setTimelinePixelsPerSecond] = useState(TIMELINE_PIXELS_PER_SECOND);
   const [transformTab, setTransformTab] = useState<"resize" | "crop">("resize");
   const [ratio, setRatio] = useState<AspectRatio>("16:9");
   const [exportSettings, setExportSettings] = useState<ExportSettings>({
@@ -172,10 +209,24 @@ export default function App() {
 
   const duration = getTimelineDuration(clips);
   const timelineCanvasDuration = getTimelineCanvasDuration(clips);
-  const timelineCanvasWidth = timelineTimeToPixels(timelineCanvasDuration);
+  const timelineCanvasWidth = timelineTimeToPixels(timelineCanvasDuration, timelinePixelsPerSecond);
+  const rulerStepSeconds = timelineCanvasDuration <= 120 ? 10 : timelineCanvasDuration <= 600 ? 30 : 60;
+  const rulerTicks = Array.from(
+    { length: Math.ceil(timelineCanvasDuration / rulerStepSeconds) + 1 },
+    (_, index) => index * rulerStepSeconds,
+  );
   const selectedClip = clips.find((item) => item.id === selectedClipId) ?? null;
   const selectedMedia = selectedClip ? media.find((item) => item.id === selectedClip.mediaId) ?? null : null;
   const crop = selectedClip?.crop ?? DEFAULT_CROP_TRANSFORM;
+  const selectedPreviewClip = selectedClip
+    ? activeClips.find((clip) => clip.id === selectedClip.id && activeVisualClips.some((item) => item.id === clip.id)) ?? null
+    : null;
+  const selectedPreviewCrop = selectedPreviewClip
+    ? (previewTransformDraft?.clipId === selectedPreviewClip.id ? previewTransformDraft.crop : selectedPreviewClip.crop ?? DEFAULT_CROP_TRANSFORM)
+    : DEFAULT_CROP_TRANSFORM;
+  const selectedPreviewOverlay = selectedPreviewClip
+    ? (previewTransformDraft?.clipId === selectedPreviewClip.id ? previewTransformDraft.overlay : selectedPreviewClip.overlay ?? DEFAULT_IMAGE_OVERLAY)
+    : DEFAULT_IMAGE_OVERLAY;
   const orderedTracks = useMemo(() => [...tracks].sort((a, b) => {
     const order: Record<TrackKind, number> = { video: 0, overlay: 1, audio: 2 };
     return order[a.kind] - order[b.kind];
@@ -542,7 +593,180 @@ export default function App() {
   }
 
   function updatePlayhead(value: number) {
-    setPlayhead(Math.max(0, Math.min(value, duration)));
+    setPlayhead(Math.max(0, Math.min(value, timelineCanvasDuration)));
+  }
+
+  function updatePlayheadFromTrackPointer(clientX: number, trackBoundsLeft: number) {
+    updatePlayhead(timelinePixelsToTime(clientX - trackBoundsLeft, timelinePixelsPerSecond));
+  }
+
+  function updatePlayheadFromHandlePointer(clientX: number) {
+    const timeline = timelineScrollRef.current;
+    if (!timeline) return;
+    const bounds = timeline.getBoundingClientRect();
+    const timelineX = clientX - bounds.left + timeline.scrollLeft - 64;
+    updatePlayhead(timelinePixelsToTime(timelineX, timelinePixelsPerSecond));
+  }
+
+  function startPlayheadDrag(event: ReactPointerEvent<HTMLButtonElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    playheadDragRef.current = true;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    updatePlayheadFromHandlePointer(event.clientX);
+  }
+
+  function movePlayheadDrag(event: ReactPointerEvent<HTMLButtonElement>) {
+    if (!playheadDragRef.current) return;
+    updatePlayheadFromHandlePointer(event.clientX);
+  }
+
+  function finishPlayheadDrag(event: ReactPointerEvent<HTMLButtonElement>) {
+    if (!playheadDragRef.current) return;
+    playheadDragRef.current = false;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  }
+
+  function beginClipDrag(event: ReactPointerEvent<HTMLButtonElement>, clip: TimelineClip) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setSelectedClipId(clip.id);
+    clipDragRef.current = {
+      clipId: clip.id,
+      sourceTrackId: clip.trackId ?? DEFAULT_VIDEO_TRACK_ID,
+      targetTrackId: clip.trackId ?? DEFAULT_VIDEO_TRACK_ID,
+      startX: event.clientX,
+      startY: event.clientY,
+      startTimeline: clip.timelineStart,
+      nextTimelineStart: clip.timelineStart,
+      moved: false,
+    };
+    setDraggedClipId(clip.id);
+    setClipDragPreview(null);
+  }
+
+  function moveClipDragPointer(event: ReactPointerEvent<HTMLButtonElement>, clip: TimelineClip) {
+    const drag = clipDragRef.current;
+    if (!drag || drag.clipId !== clip.id) return;
+    const deltaX = event.clientX - drag.startX;
+    const deltaY = event.clientY - drag.startY;
+    if (!drag.moved && Math.abs(deltaX) < 3 && Math.abs(deltaY) < 3) return;
+    drag.moved = true;
+    const trackElement = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-track-id]");
+    drag.targetTrackId = trackElement?.dataset.trackId ?? drag.sourceTrackId;
+    drag.nextTimelineStart = Math.max(0, drag.startTimeline + timelinePixelsToTime(deltaX, timelinePixelsPerSecond));
+    setClipDragPreview({ clipId: clip.id, timelineStart: drag.nextTimelineStart });
+  }
+
+  function finishClipDrag(event: ReactPointerEvent<HTMLButtonElement>, clip: TimelineClip) {
+    const drag = clipDragRef.current;
+    if (!drag || drag.clipId !== clip.id) return;
+    if (drag.moved) {
+      moveClipToTrack(drag.clipId, drag.targetTrackId, drag.nextTimelineStart);
+    } else {
+      setPlayhead(clip.timelineStart);
+      setSelectedClipId(clip.id);
+    }
+    clipDragRef.current = null;
+    setClipDragPreview(null);
+    setDraggedClipId(null);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  }
+
+  function beginPreviewTransform(
+    event: ReactPointerEvent<HTMLElement>,
+    clip: TimelineClip,
+    mode: "move" | "resize",
+  ) {
+    if (event.button !== 0) return;
+    const frame = previewFrameRef.current;
+    const item = mediaRef.current.find((source) => source.id === clip.mediaId);
+    if (!frame || !item || item.kind === "audio") return;
+    event.preventDefault();
+    event.stopPropagation();
+    const initialCrop = normalizeCropTransform(clip.crop ?? DEFAULT_CROP_TRANSFORM);
+    const initialOverlay = { ...(clip.overlay ?? DEFAULT_IMAGE_OVERLAY) };
+    previewDragRef.current = {
+      clipId: clip.id,
+      mediaKind: item.kind,
+      mode,
+      startX: event.clientX,
+      startY: event.clientY,
+      frameWidth: frame.getBoundingClientRect().width,
+      frameHeight: frame.getBoundingClientRect().height,
+      initialCrop,
+      initialOverlay,
+    };
+    setSelectedClipId(clip.id);
+    setPreviewTransformDraft({ clipId: clip.id, crop: initialCrop, overlay: initialOverlay });
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function movePreviewTransform(event: ReactPointerEvent<HTMLElement>, clip: TimelineClip) {
+    const drag = previewDragRef.current;
+    if (!drag || drag.clipId !== clip.id) return;
+    const deltaX = event.clientX - drag.startX;
+    const deltaY = event.clientY - drag.startY;
+    if (drag.mode === "resize") {
+      if (drag.mediaKind === "image") {
+        const scale = Math.min(1, Math.max(0.1, drag.initialOverlay.scale + (deltaX + deltaY) / (2 * drag.frameWidth)));
+        setPreviewTransformDraft({
+          clipId: clip.id,
+          crop: drag.initialCrop,
+          overlay: { ...drag.initialOverlay, scale },
+        });
+      } else {
+        const zoom = Math.min(3, Math.max(0.25, drag.initialCrop.zoom + (deltaX + deltaY) / (2 * drag.frameWidth) * 3));
+        setPreviewTransformDraft({
+          clipId: clip.id,
+          crop: {
+            ...drag.initialCrop,
+            zoom,
+            fitMode: zoom > 1 ? "fill" : "fit",
+          },
+          overlay: drag.initialOverlay,
+        });
+      }
+      return;
+    }
+    if (drag.mediaKind === "image") {
+      const freeWidth = Math.max(0.1, 1 - drag.initialOverlay.scale);
+      const freeHeight = Math.max(0.1, 1 - drag.initialOverlay.scale);
+      setPreviewTransformDraft({
+        clipId: clip.id,
+        crop: drag.initialCrop,
+        overlay: {
+          ...drag.initialOverlay,
+          positionX: Math.min(100, Math.max(0, drag.initialOverlay.positionX + deltaX / (drag.frameWidth * freeWidth) * 100)),
+          positionY: Math.min(100, Math.max(0, drag.initialOverlay.positionY + deltaY / (drag.frameHeight * freeHeight) * 100)),
+        },
+      });
+    } else {
+      setPreviewTransformDraft({
+        clipId: clip.id,
+        crop: {
+          ...drag.initialCrop,
+          positionX: Math.min(100, Math.max(0, drag.initialCrop.positionX + deltaX / drag.frameWidth * 100)),
+          positionY: Math.min(100, Math.max(0, drag.initialCrop.positionY + deltaY / drag.frameHeight * 100)),
+        },
+        overlay: drag.initialOverlay,
+      });
+    }
+  }
+
+  function finishPreviewTransform(event: ReactPointerEvent<HTMLElement>, clip: TimelineClip) {
+    const drag = previewDragRef.current;
+    if (!drag || drag.clipId !== clip.id) return;
+    const draft = previewTransformDraft;
+    if (draft?.clipId === clip.id) {
+      commitClips(clipsRef.current.map((item) => item.id === clip.id
+        ? { ...item, crop: draft.crop, overlay: drag.mediaKind === "image" ? draft.overlay : item.overlay }
+        : item));
+    }
+    previewDragRef.current = null;
+    setPreviewTransformDraft(null);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   }
 
   function splitAtPlayhead() {
