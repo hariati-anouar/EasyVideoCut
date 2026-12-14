@@ -215,7 +215,7 @@ export function moveClip(
 
   return clips.map((clip) => {
     if (clip.id === clipId) return { ...clip, trackId, timelineStart: insertionStart };
-    if ((clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === trackId && clip.timelineStart >= insertionStart) {
+    if ((clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === trackId && (clip.timelineStart >= insertionStart || getClipEnd(clip) > insertionStart)) {
       return { ...clip, timelineStart: clip.timelineStart + movingDuration };
     }
     return clip;
