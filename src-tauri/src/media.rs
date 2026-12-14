@@ -581,6 +581,8 @@ fn build_video_filter(segment: &SegmentExport, width: u32, height: u32) -> Strin
     };
     let scaled_width = even_scaled_dimension(width, zoom);
     let scaled_height = even_scaled_dimension(height, zoom);
+    let padded_width = width.saturating_mul(2);
+    let padded_height = height.saturating_mul(2);
     let mut filters = Vec::new();
     push_rotation_filter(&mut filters, segment.rotation_degrees);
     filters.push(format!(
@@ -590,18 +592,14 @@ fn build_video_filter(segment: &SegmentExport, width: u32, height: u32) -> Strin
             CropFitMode::Fill => "increase",
         }
     ));
-    match segment.fit_mode {
-        CropFitMode::Fit => filters.push(format!(
-            "pad={width}:{height}:(ow-iw)*{:.4}:(oh-ih)*{:.4}:color=black",
-            segment.position_x / 100.0,
-            segment.position_y / 100.0
-        )),
-        CropFitMode::Fill => filters.push(format!(
-            "crop={width}:{height}:(in_w-out_w)*{:.4}:(in_h-out_h)*{:.4}",
-            segment.position_x / 100.0,
-            segment.position_y / 100.0
-        )),
-    }
+    filters.push(format!(
+        "pad=w='max(iw,{padded_width})':h='max(ih,{padded_height})':x=(ow-iw)/2:y=(oh-ih)/2:color=black"
+    ));
+    filters.push(format!(
+        "crop={width}:{height}:x=(in_w-out_w)*{:.4}:y=(in_h-out_h)*{:.4}",
+        segment.position_x / 100.0,
+        segment.position_y / 100.0
+    ));
     filters.push("setsar=1".to_string());
     filters.join(",")
 }
