@@ -276,7 +276,8 @@ export default function App() {
   });
   const activeAudioClips = activeClips.filter((clip) => {
     const track = tracks.find((item) => item.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
-    return media.some((item) => item.id === clip.mediaId && (item.kind ?? "video") !== "image") &&
+    return clip.audioEnabled !== false &&
+      media.some((item) => item.id === clip.mediaId && (item.kind ?? "video") !== "image") &&
       track?.kind === "audio" && track.audioEnabled !== false;
   });
   const masterVideoClip = activeVisualClips.find((clip) => {
@@ -334,7 +335,7 @@ export default function App() {
     const track = tracksRef.current.find((item) => item.id === trackId);
     if (!track) return;
     const trackClips = clipsRef.current.filter((clip) => (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === trackId);
-    if (trackClips.length && !window.confirm(`Delete ${track.name} and its ${trackClips.length} clip(s)?`)) return;
+    if (trackClips.length && !window.confirm(`Delete ${track.name} and its ${trackClips.length} clip(s)? Source files will remain in the Media Library.`)) return;
     const nextTracks = tracksRef.current.filter((item) => item.id !== trackId);
     const nextClips = clipsRef.current.filter((clip) => (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) !== trackId);
     syncTracks(nextTracks);
@@ -1320,7 +1321,7 @@ export default function App() {
                     else videoRefs.current.delete(clip.id);
                   }}
                   src={item.url}
-                  muted={clip.audioEnabled === false || tracks.find((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.audioEnabled === false}
+                  muted={!isMaster || clip.audioEnabled === false || tracks.find((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.audioEnabled === false}
                   playsInline
                   preload="auto"
                   style={{
