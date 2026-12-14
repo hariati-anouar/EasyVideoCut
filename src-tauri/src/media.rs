@@ -31,7 +31,11 @@ pub struct MediaInput {
 pub struct SegmentExport {
     pub media_id: String,
     pub track_id: String,
+    #[serde(default = "default_video_track_kind")]
+    pub track_kind: String,
     pub track_order: u32,
+    #[serde(default = "default_audio_enabled")]
+    pub audio_enabled: bool,
     pub source_start: f64,
     pub source_end: f64,
     pub timeline_start: f64,
@@ -43,6 +47,14 @@ pub struct SegmentExport {
     pub overlay_scale: f64,
     pub overlay_position_x: f64,
     pub overlay_position_y: f64,
+}
+
+fn default_video_track_kind() -> String {
+    "video".to_string()
+}
+
+fn default_audio_enabled() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -335,6 +347,9 @@ fn validate_request(request: &ExportRequest) -> Result<(), String> {
         if !media_ids.contains(clip.media_id.as_str()) {
             return Err("A timeline clip references missing media.".to_string());
         }
+        if !["video", "overlay", "audio"].contains(&clip.track_kind.as_str()) {
+            return Err("A timeline clip has an unsupported track type.".to_string());
+        }
         if !clip.source_start.is_finite()
             || !clip.source_end.is_finite()
             || !clip.timeline_start.is_finite()
@@ -358,15 +373,15 @@ fn validate_request(request: &ExportRequest) -> Result<(), String> {
             return Err("Crop positions must be between 0 and 100.".to_string());
         }
         if !clip.overlay_scale.is_finite()
-            || !(0.1..=1.0).contains(&clip.overlay_scale)
+            || !(0.1..=3.0).contains(&clip.overlay_scale)
             || !clip.overlay_position_x.is_finite()
             || !clip.overlay_position_y.is_finite()
             || !(0.0..=100.0).contains(&clip.overlay_position_x)
             || !(0.0..=100.0).contains(&clip.overlay_position_y)
         {
-            return Err("Image overlay size must be 10–100%, and positions must be between 0 and 100.".to_string());
+            return Err("Image overlay size must be 10–300%, and positions must be between 0 and 100.".to_string());
         }
-        if request.media.iter().any(|source| source.id == clip.media_id && source.kind != "audio") {
+        if clip.track_kind != "audio" && request.media.iter().any(|source| source.id == clip.media_id && source.kind != "audio") {
             has_visual = true;
         }
     }
@@ -482,7 +497,8 @@ fn build_filter_graph(
             width, height, format_fps(fps), total_duration
         ));
         let mut visual_clips: Vec<&SegmentExport> = clips.iter().filter(|clip| {
-            media.iter().any(|source| source.id == clip.media_id && source.kind != "audio")
+            clip.track_kind != "audio" &&
+                media.iter().any(|source| source.id == clip.media_id && source.kind != "audio")
         }).collect();
         visual_clips.sort_by(|a, b| a.track_order.cmp(&b.track_order).then_with(|| a.timeline_start.total_cmp(&b.timeline_start)));
 
@@ -531,7 +547,7 @@ fn build_filter_graph(
 
     let mut audio_clips: Vec<(usize, &SegmentExport)> = clips
         .iter()
-        .filter(|clip| audio_media_ids.contains(&clip.media_id))
+        .filter(|clip| clip.audio_enabled && audio_media_ids.contains(&clip.media_id))
         .enumerate()
         .collect();
     audio_clips.sort_by(|a, b| a.1.track_order.cmp(&b.1.track_order).then_with(|| a.1.timeline_start.total_cmp(&b.1.timeline_start)));
@@ -665,7 +681,9 @@ mod tests {
         SegmentExport {
             media_id: "source-1".to_string(),
             track_id: "video-1".to_string(),
+            track_kind: "video".to_string(),
             track_order: 0,
+            audio_enabled: true,
             source_start: 0.0,
             source_end: 5.0,
             timeline_start: 0.0,
@@ -738,12 +756,21 @@ mod tests {
     }
 
     #[test]
+    fn image_overlay_can_be_larger_than_the_canvas() {
+        let mut value = segment();
+        value.overlay_scale = 2.5;
+        let filter = build_image_overlay_filter(&value, 1920, 1080);
+        assert!(filter.contains("pad=4800:2700"));
+    }
+
+    #[test]
     fn filter_graph_builds_two_separate_layers() {
         let mut second_media = media("image");
         second_media.id = "overlay-1".to_string();
         let mut overlay = segment();
         overlay.media_id = "overlay-1".to_string();
         overlay.track_id = "overlay-1".to_string();
+        overlay.track_kind = "overlay".to_string();
         overlay.track_order = 1;
         overlay.timeline_start = 1.0;
         let mut audio_ids = HashSet::new();
@@ -769,6 +796,7 @@ mod tests {
         let mut music_clip = segment();
         music_clip.media_id = "music-1".to_string();
         music_clip.track_id = "audio-1".to_string();
+        music_clip.track_kind = "audio".to_string();
         music_clip.timeline_start = 2.5;
         let mut audio_ids = HashSet::new();
         audio_ids.insert("source-1".to_string());
@@ -780,6 +808,29 @@ mod tests {
         ).expect("filter graph");
         assert!(graph.graph.contains("adelay=2500:all=1"));
         assert!(graph.graph.contains("amix=inputs=2"));
+    }
+
+    #[test]
+    fn extracted_audio_is_mixed_once_without_rendering_a_second_video_layer() {
+        let muted_video = SegmentExport {
+            audio_enabled: false,
+            ..segment()
+        };
+        let mut extracted_audio = segment();
+        extracted_audio.track_id = "audio-1".to_string();
+        extracted_audio.track_kind = "audio".to_string();
+        let mut audio_ids = HashSet::new();
+        audio_ids.insert("source-1".to_string());
+
+        let graph = build_filter_graph(
+            &[media("video")],
+            &[muted_video, extracted_audio],
+            1920, 1080, 30.0, 5.0, &audio_ids, true
+        ).expect("filter graph");
+
+        assert_eq!(graph.graph.matches("[0:v:0]").count(), 1);
+        assert_eq!(graph.graph.matches("[0:a:0]").count(), 1);
+        assert!(graph.graph.contains("amix=inputs=1"));
     }
 
     #[test]
@@ -858,7 +909,9 @@ mod rotation_filter_tests {
         let mut value = SegmentExport {
             media_id: "source-1".to_string(),
             track_id: "video-1".to_string(),
+            track_kind: "video".to_string(),
             track_order: 0,
+            audio_enabled: true,
             source_start: 0.0,
             source_end: 5.0,
             timeline_start: 0.0,
@@ -882,7 +935,9 @@ mod rotation_filter_tests {
         let mut value = SegmentExport {
             media_id: "source-1".to_string(),
             track_id: "video-1".to_string(),
+            track_kind: "video".to_string(),
             track_order: 0,
+            audio_enabled: true,
             source_start: 0.0,
             source_end: 5.0,
             timeline_start: 0.0,
@@ -906,7 +961,9 @@ mod rotation_filter_tests {
         let mut value = SegmentExport {
             media_id: "source-1".to_string(),
             track_id: "overlay-1".to_string(),
+            track_kind: "overlay".to_string(),
             track_order: 1,
+            audio_enabled: true,
             source_start: 0.0,
             source_end: 5.0,
             timeline_start: 0.0,

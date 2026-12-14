@@ -11,6 +11,8 @@
 - A single aligned playhead handle and vertical line above the tracks; clicking or dragging it seeks to the same timeline position.
 - Preview overlapping video and image layers, plus timeline audio clips.
 - Per-clip Fit/Fill, resize from the Inspector or preview resize handle, and horizontal/vertical positioning by Inspector controls or directly dragging the preview.
+- Resize image overlays from 10% to 300%, including placement beyond the canvas edges.
+- Extract a video's embedded audio to an aligned, independently editable audio-track clip while muting the original clip's embedded audio.
 - Click an existing Media Library item to place another instance on the timeline.
 - Multi-source `.evc` project save/open support, including media types, tracks, clips, trim points, and export settings.
 - Original, 480p, 720p, 1080p, 1440p (2K), 2160p (4K), and 4320p (8K) output resolution choices.

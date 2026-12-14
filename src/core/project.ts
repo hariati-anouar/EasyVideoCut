@@ -1,3 +1,4 @@
+import { MAX_IMAGE_OVERLAY_SCALE, MIN_IMAGE_OVERLAY_SCALE } from "./timeline.ts";
 import type { TimelineClip } from "./timeline.ts";
 import type { CropTransform } from "./crop.ts";
 import type {
@@ -213,6 +214,7 @@ function isTimelineClip(value: unknown): value is TimelineClip {
     Number.isFinite(value.timelineStart) &&
     value.timelineStart >= 0 &&
     (value.trackId === undefined || typeof value.trackId === "string") &&
+    (value.audioEnabled === undefined || typeof value.audioEnabled === "boolean") &&
     (value.crop === undefined || isCropTransform(value.crop)) &&
     (value.overlay === undefined || isImageOverlayTransform(value.overlay))
   );
@@ -220,7 +222,8 @@ function isTimelineClip(value: unknown): value is TimelineClip {
 function isImageOverlayTransform(value: unknown): value is { scale: number; positionX: number; positionY: number } {
   return (
     isRecord(value) &&
-    typeof value.scale === "number" && Number.isFinite(value.scale) && value.scale >= 0.1 && value.scale <= 1 &&
+    typeof value.scale === "number" && Number.isFinite(value.scale) &&
+      value.scale >= MIN_IMAGE_OVERLAY_SCALE && value.scale <= MAX_IMAGE_OVERLAY_SCALE &&
     typeof value.positionX === "number" && Number.isFinite(value.positionX) && value.positionX >= 0 && value.positionX <= 100 &&
     typeof value.positionY === "number" && Number.isFinite(value.positionY) && value.positionY >= 0 && value.positionY <= 100
   );

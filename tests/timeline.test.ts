@@ -11,6 +11,7 @@ import {
   MIN_TIMELINE_PIXELS_PER_SECOND,
   MAX_TIMELINE_PIXELS_PER_SECOND,
   moveClip,
+  extractAudioFromClip,
   removeClip,
   reflowClips,
   sourceTimeToTimelineTime,
@@ -88,6 +89,30 @@ test("moving a clip changes its track and timeline position without moving other
   assert.equal(moved[0].trackId, "overlay-1");
   assert.equal(moved[0].timelineStart, 2);
   assert.equal(moved[1].timelineStart, 12);
+});
+
+test("extracts a video clip's audio onto an aligned independent audio clip", () => {
+  const clips = extractAudioFromClip([sampleClip], "clip-1", "audio-1", "extracted-audio");
+
+  assert.equal(clips.length, 2);
+  assert.equal(clips[0].audioEnabled, false);
+  assert.equal(clips[1].id, "extracted-audio");
+  assert.equal(clips[1].mediaId, sampleClip.mediaId);
+  assert.equal(clips[1].trackId, "audio-1");
+  assert.equal(clips[1].sourceStart, sampleClip.sourceStart);
+  assert.equal(clips[1].sourceEnd, sampleClip.sourceEnd);
+  assert.equal(clips[1].timelineStart, sampleClip.timelineStart);
+  assert.equal(clips[1].audioEnabled, true);
+  assert.equal(clips[1].crop, undefined);
+  assert.equal(clips[1].overlay, undefined);
+});
+
+test("does not extract the same clip audio twice", () => {
+  const separated = [{ ...sampleClip, audioEnabled: false }];
+  assert.throws(
+    () => extractAudioFromClip(separated, "clip-1", "audio-1", "audio-2"),
+    /already been separated/,
+  );
 });
 
 test("split keeps following segments aligned and preserves duration", () => {

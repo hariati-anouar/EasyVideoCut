@@ -166,7 +166,7 @@ test("round-trips multiple source types and independent timeline tracks", () => 
     { id: "audio-1", name: "Audio 1", kind: "audio" },
   ];
   project.clips = [
-    { id: "v1", mediaId: "video", trackId: "video-1", sourceStart: 0, sourceEnd: 12, timelineStart: 0 },
+    { id: "v1", mediaId: "video", trackId: "video-1", sourceStart: 0, sourceEnd: 12, timelineStart: 0, audioEnabled: false },
     { id: "img1", mediaId: "image", trackId: "overlay-1", sourceStart: 0, sourceEnd: 5, timelineStart: 2, overlay: { scale: 0.25, positionX: 80, positionY: 15 } },
     { id: "aud1", mediaId: "audio", trackId: "audio-1", sourceStart: 0, sourceEnd: 40, timelineStart: 0 },
   ];
@@ -177,6 +177,7 @@ test("round-trips multiple source types and independent timeline tracks", () => 
   const parsed = parseProjectDocument(serializeProjectDocument(project));
   assert.deepEqual(parsed.media.map((item) => item.kind), ["video", "image", "audio"]);
   assert.deepEqual(parsed.tracks.map((track) => track.kind), ["video", "overlay", "audio"]);
+  assert.equal(parsed.clips[0].audioEnabled, false);
   assert.equal(parsed.clips[1].timelineStart, 2);
   assert.deepEqual(parsed.clips[1].overlay, { scale: 0.25, positionX: 80, positionY: 15 });
   assert.equal(parsed.settings.exportResolution, "2160p");
@@ -206,12 +207,30 @@ test("rejects image overlay settings outside the allowed range", () => {
       sourceStart: 0,
       sourceEnd: 5,
       timelineStart: 0,
-      overlay: { scale: 3, positionX: 50, positionY: 50 },
+      overlay: { scale: 3.1, positionX: 50, positionY: 50 },
     }],
   };
   assert.throws(() => parseProjectDocument(JSON.stringify(invalid)), /missing required or valid fields/);
 });
 
+
+test("accepts image overlays larger than the canvas", () => {
+  const project = createEmptyProject("Oversized image overlay", "oversized-image-overlay");
+  project.media = [{ id: "image", fileName: "logo.png", durationSeconds: 5, kind: "image" }];
+  project.tracks = [{ id: "overlay-1", name: "Overlay 1", kind: "overlay" }];
+  project.clips = [{
+    id: "image-clip",
+    mediaId: "image",
+    trackId: "overlay-1",
+    sourceStart: 0,
+    sourceEnd: 5,
+    timelineStart: 0,
+    overlay: { scale: 2.5, positionX: 50, positionY: 50 },
+  }];
+
+  const parsed = parseProjectDocument(serializeProjectDocument(project));
+  assert.equal(parsed.clips[0].overlay?.scale, 2.5);
+});
 
 test("preserves resize and rotation settings for a clip", () => {
   const project = createEmptyProject("Rotated clip", "rotated-project");

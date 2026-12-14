@@ -6,6 +6,9 @@ export interface ImageOverlayTransform {
   positionY: number;
 }
 
+export const MIN_IMAGE_OVERLAY_SCALE = 0.1;
+export const MAX_IMAGE_OVERLAY_SCALE = 3;
+
 export const DEFAULT_IMAGE_OVERLAY: ImageOverlayTransform = {
   scale: 0.35,
   positionX: 50,
@@ -19,6 +22,8 @@ export interface TimelineClip {
   sourceEnd: number;
   timelineStart: number;
   trackId?: string;
+  /** Whether this clip should play/export the source file's embedded audio. */
+  audioEnabled?: boolean;
   crop?: CropTransform;
   overlay?: ImageOverlayTransform;
 }
@@ -229,6 +234,38 @@ export function moveClip(
     }
     return clip;
   });
+}
+
+/**
+ * Creates an aligned audio clip from a video segment and disables the embedded
+ * audio on the original video segment to prevent duplicate playback/export.
+ */
+export function extractAudioFromClip(
+  clips: readonly TimelineClip[],
+  clipId: string,
+  audioTrackId: string,
+  audioClipId: string,
+): TimelineClip[] {
+  const source = clips.find((clip) => clip.id === clipId);
+  if (!source) throw new Error("The selected clip was not found.");
+  if (source.audioEnabled === false) throw new Error("Audio has already been separated from this clip.");
+  if (!audioTrackId.trim() || !audioClipId.trim()) throw new Error("A valid audio track and clip ID are required.");
+  if (clips.some((clip) => clip.id === audioClipId)) throw new Error("The extracted audio clip ID already exists.");
+
+  const audioClip: TimelineClip = {
+    id: audioClipId,
+    mediaId: source.mediaId,
+    sourceStart: source.sourceStart,
+    sourceEnd: source.sourceEnd,
+    timelineStart: source.timelineStart,
+    trackId: audioTrackId,
+    audioEnabled: true,
+  };
+
+  return [
+    ...clips.map((clip) => clip.id === clipId ? { ...clip, audioEnabled: false } : clip),
+    audioClip,
+  ];
 }
 
 export function removeClip(

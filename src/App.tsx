@@ -21,6 +21,9 @@ import {
   trimClipStartAtTime,
   DEFAULT_VIDEO_TRACK_ID,
   DEFAULT_IMAGE_OVERLAY,
+  MIN_IMAGE_OVERLAY_SCALE,
+  MAX_IMAGE_OVERLAY_SCALE,
+  extractAudioFromClip,
   type ImageOverlayTransform,
   type TimelineClip,
 } from "./core/timeline";
@@ -182,6 +185,7 @@ export default function App() {
   const [media, setMedia] = useState<MediaItem[]>([]);
   const [clips, setClips] = useState<TimelineClip[]>([]);
   const [tracks, setTracks] = useState<ProjectTrack[]>([initialTrack]);
+  const [addTrackMenuOpen, setAddTrackMenuOpen] = useState(false);
   const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [draggedClipId, setDraggedClipId] = useState<string | null>(null);
@@ -231,7 +235,8 @@ export default function App() {
   [clips, playhead, orderedTracks]);
   const activeVisualClips = activeClips.filter((clip) => {
     const item = media.find((candidate) => candidate.id === clip.mediaId);
-    return item?.kind === "video" || item?.kind === "image";
+    const track = tracks.find((candidate) => candidate.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
+    return (item?.kind === "video" || item?.kind === "image") && track?.kind !== "audio";
   });
   const activeAudioClips = activeClips.filter((clip) =>
     media.some((item) => item.id === clip.mediaId && (item.kind ?? "video") !== "image") &&
@@ -457,9 +462,53 @@ export default function App() {
 
   function updateImageOverlay(patch: Partial<ImageOverlayTransform>) {
     if (!selectedClip || selectedMedia?.kind !== "image") return;
-    commitClips(clipsRef.current.map((item) => item.id === selectedClip.id
-      ? { ...item, overlay: { ...(item.overlay ?? DEFAULT_IMAGE_OVERLAY), ...patch } }
-      : item));
+    commitClips(clipsRef.current.map((item) => {
+      if (item.id !== selectedClip.id) return item;
+      const overlay = { ...(item.overlay ?? DEFAULT_IMAGE_OVERLAY), ...patch };
+      return {
+        ...item,
+        overlay: {
+          ...overlay,
+          scale: Math.min(MAX_IMAGE_OVERLAY_SCALE, Math.max(MIN_IMAGE_OVERLAY_SCALE, overlay.scale)),
+        },
+      };
+    }));
+  }
+
+  function extractSelectedAudio() {
+    if (!selectedClip || selectedMedia?.kind !== "video") return;
+    if (selectedClip.audioEnabled === false) {
+      setMessage("Audio has already been separated from this video clip.");
+      return;
+    }
+
+    let audioTrack = tracksRef.current.find((track) => track.kind === "audio");
+    if (!audioTrack) {
+      const sameKind = tracksRef.current.filter((track) => track.kind === "audio");
+      audioTrack = {
+        id: makeId(),
+        name: `Audio ${sameKind.length + 1}`,
+        kind: "audio",
+      };
+      syncTracks([...tracksRef.current, audioTrack]);
+    }
+
+    const audioClipId = makeId();
+    try {
+      const nextClips = extractAudioFromClip(
+        clipsRef.current,
+        selectedClip.id,
+        audioTrack.id,
+        audioClipId,
+      );
+      commitClips(nextClips);
+      setSelectedClipId(audioClipId);
+      setPlayhead(selectedClip.timelineStart);
+      setPlaying(false);
+      setMessage(`Audio extracted to ${audioTrack.name}; the video clip is now muted.`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not extract audio from this clip.");
+    }
   }
 
   function undoTimeline() {
@@ -717,7 +766,7 @@ export default function App() {
     drag.moved = true;
     if (drag.mode === "resize") {
       if (drag.mediaKind === "image") {
-        const scale = Math.min(1, Math.max(0.1, drag.initialOverlay.scale + (deltaX + deltaY) / (2 * drag.frameWidth)));
+        const scale = Math.min(MAX_IMAGE_OVERLAY_SCALE, Math.max(MIN_IMAGE_OVERLAY_SCALE, drag.initialOverlay.scale + (deltaX + deltaY) / (2 * drag.frameWidth)));
         setPreviewTransformDraft({
           clipId: clip.id,
           crop: drag.initialCrop,
@@ -741,15 +790,19 @@ export default function App() {
       return;
     }
     if (drag.mediaKind === "image") {
-      const freeWidth = Math.max(0.1, 1 - drag.initialOverlay.scale);
-      const freeHeight = Math.max(0.1, 1 - drag.initialOverlay.scale);
+      const freeWidth = 1 - drag.initialOverlay.scale;
+      const freeHeight = 1 - drag.initialOverlay.scale;
       setPreviewTransformDraft({
         clipId: clip.id,
         crop: drag.initialCrop,
         overlay: {
           ...drag.initialOverlay,
-          positionX: Math.min(100, Math.max(0, drag.initialOverlay.positionX + deltaX / (drag.frameWidth * freeWidth) * 100)),
-          positionY: Math.min(100, Math.max(0, drag.initialOverlay.positionY + deltaY / (drag.frameHeight * freeHeight) * 100)),
+          positionX: Math.abs(freeWidth) < 0.01
+            ? drag.initialOverlay.positionX
+            : Math.min(100, Math.max(0, drag.initialOverlay.positionX + deltaX / (drag.frameWidth * freeWidth) * 100)),
+          positionY: Math.abs(freeHeight) < 0.01
+            ? drag.initialOverlay.positionY
+            : Math.min(100, Math.max(0, drag.initialOverlay.positionY + deltaY / (drag.frameHeight * freeHeight) * 100)),
         },
       });
     } else {
@@ -964,7 +1017,9 @@ export default function App() {
           clips: clipsRef.current.map((clip) => ({
             mediaId: clip.mediaId,
             trackId: clip.trackId ?? DEFAULT_VIDEO_TRACK_ID,
+            trackKind: tracksRef.current.find((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.kind ?? "video",
             trackOrder: Math.max(0, orderedTracks.findIndex((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))),
+            audioEnabled: clip.audioEnabled !== false,
             sourceStart: clip.sourceStart,
             sourceEnd: clip.sourceEnd,
             timelineStart: clip.timelineStart,
@@ -1093,7 +1148,7 @@ export default function App() {
                     else videoRefs.current.delete(clip.id);
                   }}
                   src={item.url}
-                  muted={!isMaster}
+                  muted={!isMaster || clip.audioEnabled === false}
                   playsInline
                   preload="auto"
                   style={{
@@ -1209,9 +1264,25 @@ export default function App() {
                 <button onClick={trimEnd} disabled={!selectedClip} title="Trim end" aria-label="Trim end">◨</button>
                 <button className="delete-action" onClick={deleteSelectedClip} disabled={!selectedClip} title="Delete clip" aria-label="Delete">⌫</button>
                 <span className="toolbar-separator" />
-                <button onClick={() => addTrack("video")} title="Add video layer" aria-label="Add video layer">＋V</button>
-                <button onClick={() => addTrack("overlay")} title="Add overlay layer" aria-label="Add overlay layer">＋O</button>
-                <button onClick={() => addTrack("audio")} title="Add audio layer" aria-label="Add audio layer">＋A</button>
+                <div
+                  className="track-add-menu-wrap"
+                  onBlur={(event) => {
+                    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setAddTrackMenuOpen(false);
+                  }}
+                >
+                  <button
+                    type="button"
+                    aria-haspopup="menu"
+                    aria-expanded={addTrackMenuOpen}
+                    onClick={() => setAddTrackMenuOpen((open) => !open)}
+                    title="Add a timeline track"
+                  >＋ Track</button>
+                  {addTrackMenuOpen && <div className="track-add-menu" role="menu">
+                    <button type="button" role="menuitem" onClick={() => { addTrack("video"); setAddTrackMenuOpen(false); }}>Video track</button>
+                    <button type="button" role="menuitem" onClick={() => { addTrack("overlay"); setAddTrackMenuOpen(false); }}>Overlay track</button>
+                    <button type="button" role="menuitem" onClick={() => { addTrack("audio"); setAddTrackMenuOpen(false); }}>Audio track</button>
+                  </div>}
+                </div>
                 <span className="toolbar-separator" />
                 <div className="timeline-zoom-controls" aria-label="Timeline zoom controls">
                   <button type="button" onClick={() => setTimelinePixelsPerSecond((value) => Math.max(MIN_TIMELINE_PIXELS_PER_SECOND, Math.round((value / 1.25) * 2) / 2))} disabled={timelinePixelsPerSecond <= MIN_TIMELINE_PIXELS_PER_SECOND} title="Zoom out">−</button>
@@ -1320,9 +1391,15 @@ export default function App() {
             </div>
             {selectedMedia.kind === "image" && <div className="inspector-section">
               <div className="inspector-label">IMAGE OVERLAY</div>
-              <label className="range-control"><span>Size <strong>{Math.round((selectedClip.overlay?.scale ?? DEFAULT_IMAGE_OVERLAY.scale) * 100)}%</strong></span><input type="range" min="10" max="100" step="1" value={Math.round((selectedClip.overlay?.scale ?? DEFAULT_IMAGE_OVERLAY.scale) * 100)} onChange={(event) => updateImageOverlay({ scale: Number(event.target.value) / 100 })} /></label>
+              <label className="range-control"><span>Size <strong>{Math.round((selectedClip.overlay?.scale ?? DEFAULT_IMAGE_OVERLAY.scale) * 100)}%</strong></span><input type="range" min="10" max="300" step="1" value={Math.round((selectedClip.overlay?.scale ?? DEFAULT_IMAGE_OVERLAY.scale) * 100)} onChange={(event) => updateImageOverlay({ scale: Number(event.target.value) / 100 })} /></label>
               <label className="range-control"><span>Horizontal position <strong>{Math.round(selectedClip.overlay?.positionX ?? 50)}%</strong></span><input type="range" min="0" max="100" value={selectedClip.overlay?.positionX ?? 50} onChange={(event) => updateImageOverlay({ positionX: Number(event.target.value) })} /></label>
               <label className="range-control"><span>Vertical position <strong>{Math.round(selectedClip.overlay?.positionY ?? 50)}%</strong></span><input type="range" min="0" max="100" value={selectedClip.overlay?.positionY ?? 50} onChange={(event) => updateImageOverlay({ positionY: Number(event.target.value) })} /></label>
+            </div>}
+            {selectedMedia.kind === "video" && <div className="inspector-section">
+              <div className="inspector-label">AUDIO</div>
+              {selectedClip.audioEnabled === false
+                ? <p className="control-hint">Audio is separated onto an audio track.</p>
+                : <button type="button" className="project-action" onClick={extractSelectedAudio}>Extract audio</button>}
             </div>}
             {selectedMedia.kind === "video" && <div className="inspector-section">
               <div className="inspector-label">FRAME TRANSFORM</div>
