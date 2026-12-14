@@ -377,19 +377,10 @@ export default function App() {
   async function addMediaSource(fileName: string, url: string, path: string | null, kind: MediaKind, restoredId?: string) {
     try {
       const item = await probeMedia(fileName, url, path, kind, restoredId);
-      const existingTrack = tracksRef.current.find((track) =>
-        kind === "video" ? track.kind === "video"
-          : kind === "image" ? track.kind === "overlay"
-            : track.kind === "audio",
-      );
-      let track = existingTrack;
+      const trackKind: TrackKind = kind === "video" ? "video" : kind === "image" ? "overlay" : "audio";
+      let track = tracksRef.current.find((candidate) => candidate.kind === trackKind);
       if (!track) {
-        track = {
-          id: makeId(),
-          name: kind === "video" ? "Video 1" : kind === "image" ? "Overlay 1" : "Audio 1",
-          kind: kind === "video" ? "video" : kind === "image" ? "overlay" : "audio",
-          ...(kind === "video" ? { visible: true, audioEnabled: true } : {}),
-        };
+        track = createTrack(trackKind);
         syncTracks([...tracksRef.current, track]);
       }
 
@@ -429,15 +420,7 @@ export default function App() {
     const kind: TrackKind = item.kind === "image" ? "overlay" : item.kind === "audio" ? "audio" : "video";
     let track = tracksRef.current.find((candidate) => candidate.kind === kind);
     if (!track) {
-      const sameKind = tracksRef.current.filter((candidate) => candidate.kind === kind);
-      track = {
-        id: makeId(),
-        name: kind === "video" ? `Video ${sameKind.length + 1}`
-          : kind === "overlay" ? `Overlay ${sameKind.length + 1}`
-            : `Audio ${sameKind.length + 1}`,
-        kind,
-        ...(kind === "video" ? { visible: true, audioEnabled: true } : {}),
-      };
+      track = createTrack(kind);
       syncTracks([...tracksRef.current, track]);
     }
     const timelineStart = kind === "video" ? getTrackDuration(clipsRef.current, track.id) : playhead;
@@ -552,12 +535,7 @@ export default function App() {
 
     let audioTrack = tracksRef.current.find((track) => track.kind === "audio");
     if (!audioTrack) {
-      const sameKind = tracksRef.current.filter((track) => track.kind === "audio");
-      audioTrack = {
-        id: makeId(),
-        name: `Audio ${sameKind.length + 1}`,
-        kind: "audio",
-      };
+      audioTrack = createTrack("audio");
       syncTracks([...tracksRef.current, audioTrack]);
     }
 
