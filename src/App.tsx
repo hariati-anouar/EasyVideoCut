@@ -338,7 +338,7 @@ export default function App() {
     const nextTracks = tracksRef.current.filter((item) => item.id !== trackId);
     const nextClips = clipsRef.current.filter((clip) => (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) !== trackId);
     syncTracks(nextTracks);
-    commitClips(nextClips);
+    if (trackClips.length) resetClips(nextClips);
     if (selectedClipId && trackClips.some((clip) => clip.id === selectedClipId)) setSelectedClipId(nextClips[0]?.id ?? null);
     setPlayhead(Math.min(playhead, getTimelineDuration(nextClips)));
     setMessage(`${track.name} deleted.`);
@@ -752,7 +752,7 @@ export default function App() {
     if (!drag) return;
     event.preventDefault();
     event.stopPropagation();
-    const item = mediaRef.current.find((source) => source.id === drag.clipId || source.id === drag.initialClip.mediaId);
+    const item = mediaRef.current.find((source) => source.id === drag.initialClip.mediaId);
     if (!item) return;
     const delta = timelineDeltaPixelsToTime(event.clientX - drag.startX, timelinePixelsPerSecond);
     let nextClip = drag.initialClip;
@@ -1437,7 +1437,6 @@ export default function App() {
                 <button onClick={trimEnd} disabled={!selectedClip} title="Trim end" aria-label="Trim end">◨</button>
                 <button className="delete-action" onClick={deleteSelectedClip} disabled={!selectedClip} title="Delete clip" aria-label="Delete">⌫</button>
                 <span className="toolbar-separator" />
-                <div
                 <div className="timeline-zoom-controls" aria-label="Timeline zoom controls">
                   <button type="button" onClick={() => setTimelinePixelsPerSecond((value) => Math.max(MIN_TIMELINE_PIXELS_PER_SECOND, Math.round((value / 1.25) * 2) / 2))} disabled={timelinePixelsPerSecond <= MIN_TIMELINE_PIXELS_PER_SECOND} title="Zoom out">−</button>
                   <input
