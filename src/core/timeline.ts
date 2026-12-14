@@ -181,10 +181,37 @@ export function moveClip(
   if (!Number.isFinite(timelineStart) || timelineStart < 0) {
     throw new RangeError("A clip must start at or after 00:00.");
   }
-  if (!clips.some((clip) => clip.id === clipId)) return [...clips];
-  return clips.map((clip) =>
-    clip.id === clipId ? { ...clip, trackId, timelineStart } : clip,
+  const moving = clips.find((clip) => clip.id === clipId);
+  if (!moving) return [...clips];
+
+  const movingDuration = getClipDuration(moving);
+  const targetTrackClips = clips.filter((clip) =>
+    clip.id !== clipId && (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === trackId,
   );
+  const movingEnd = timelineStart + movingDuration;
+  const firstCollision = targetTrackClips
+    .filter((clip) => timelineStart < getClipEnd(clip) && movingEnd > clip.timelineStart)
+    .sort((a, b) => a.timelineStart - b.timelineStart)[0];
+
+  if (!firstCollision) {
+    return clips.map((clip) =>
+      clip.id === clipId ? { ...clip, trackId, timelineStart } : clip,
+    );
+  }
+
+  // Dropping onto an occupied part of a track inserts the clip at the
+  // nearest edge and pushes following clips forward instead of overlapping them.
+  const insertionStart = timelineStart < firstCollision.timelineStart + getClipDuration(firstCollision) / 2
+    ? firstCollision.timelineStart
+    : getClipEnd(firstCollision);
+
+  return clips.map((clip) => {
+    if (clip.id === clipId) return { ...clip, trackId, timelineStart: insertionStart };
+    if ((clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === trackId && clip.timelineStart >= insertionStart) {
+      return { ...clip, timelineStart: clip.timelineStart + movingDuration };
+    }
+    return clip;
+  });
 }
 
 export function removeClip(
