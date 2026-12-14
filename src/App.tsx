@@ -218,15 +218,6 @@ export default function App() {
   const selectedClip = clips.find((item) => item.id === selectedClipId) ?? null;
   const selectedMedia = selectedClip ? media.find((item) => item.id === selectedClip.mediaId) ?? null : null;
   const crop = selectedClip?.crop ?? DEFAULT_CROP_TRANSFORM;
-  const selectedPreviewClip = selectedClip
-    ? activeClips.find((clip) => clip.id === selectedClip.id && activeVisualClips.some((item) => item.id === clip.id)) ?? null
-    : null;
-  const selectedPreviewCrop = selectedPreviewClip
-    ? (previewTransformDraft?.clipId === selectedPreviewClip.id ? previewTransformDraft.crop : selectedPreviewClip.crop ?? DEFAULT_CROP_TRANSFORM)
-    : DEFAULT_CROP_TRANSFORM;
-  const selectedPreviewOverlay = selectedPreviewClip
-    ? (previewTransformDraft?.clipId === selectedPreviewClip.id ? previewTransformDraft.overlay : selectedPreviewClip.overlay ?? DEFAULT_IMAGE_OVERLAY)
-    : DEFAULT_IMAGE_OVERLAY;
   const orderedTracks = useMemo(() => [...tracks].sort((a, b) => {
     const order: Record<TrackKind, number> = { video: 0, overlay: 1, audio: 2 };
     return order[a.kind] - order[b.kind];
@@ -247,6 +238,16 @@ export default function App() {
   const masterVideoClip = activeVisualClips.find((clip) =>
     media.find((item) => item.id === clip.mediaId)?.kind === "video",
   ) ?? null;
+  const selectedPreviewClip = selectedClip
+    ? activeClips.find((clip) => clip.id === selectedClip.id && activeVisualClips.some((item) => item.id === clip.id)) ?? null
+    : null;
+  const selectedPreviewCrop = selectedPreviewClip
+    ? (previewTransformDraft?.clipId === selectedPreviewClip.id ? previewTransformDraft.crop : selectedPreviewClip.crop ?? DEFAULT_CROP_TRANSFORM)
+    : DEFAULT_CROP_TRANSFORM;
+  const selectedPreviewOverlay = selectedPreviewClip
+    ? (previewTransformDraft?.clipId === selectedPreviewClip.id ? previewTransformDraft.overlay : selectedPreviewClip.overlay ?? DEFAULT_IMAGE_OVERLAY)
+    : DEFAULT_IMAGE_OVERLAY;
+
 
   function syncMedia(next: MediaItem[]) {
     mediaRef.current = next;
@@ -682,14 +683,15 @@ export default function App() {
     if (event.button !== 0) return;
     const frame = previewFrameRef.current;
     const item = mediaRef.current.find((source) => source.id === clip.mediaId);
-    if (!frame || !item || item.kind === "audio") return;
+    const mediaKind = item?.kind ?? "video";
+    if (!frame || !item || mediaKind === "audio") return;
     event.preventDefault();
     event.stopPropagation();
     const initialCrop = normalizeCropTransform(clip.crop ?? DEFAULT_CROP_TRANSFORM);
     const initialOverlay = { ...(clip.overlay ?? DEFAULT_IMAGE_OVERLAY) };
     previewDragRef.current = {
       clipId: clip.id,
-      mediaKind: item.kind,
+      mediaKind,
       mode,
       startX: event.clientX,
       startY: event.clientY,
