@@ -71,7 +71,7 @@ test("rejects invalid per-clip crop settings", () => {
     clips: [{
       id: "clip-1", mediaId: "media-1", sourceStart: 0,
       sourceEnd: 5, timelineStart: 0,
-      crop: { fitMode: "fill", zoom: 8, positionX: 50, positionY: 50 },
+      crop: { fitMode: "fill", zoom: 11, positionX: 50, positionY: 50 },
     }],
   };
 
@@ -207,7 +207,7 @@ test("rejects image overlay settings outside the allowed range", () => {
       sourceStart: 0,
       sourceEnd: 5,
       timelineStart: 0,
-      overlay: { scale: 3.1, positionX: 50, positionY: 50 },
+      overlay: { scale: 10.1, positionX: 50, positionY: 50 },
     }],
   };
   assert.throws(() => parseProjectDocument(JSON.stringify(invalid)), /missing required or valid fields/);
@@ -284,4 +284,27 @@ test("accepts reducing a clip frame below its original size", () => {
 
   const parsed = parseProjectDocument(serializeProjectDocument(project));
   assert.equal(parsed.clips[0].crop?.zoom, 0.5);
+});
+
+test("accepts and saves 1000 percent video and image sizing and track controls", () => {
+  const project = createEmptyProject("Maximum sizing", "maximum-sizing");
+  project.media = [
+    { id: "video", fileName: "scene.mp4", durationSeconds: 12, kind: "video" },
+    { id: "image", fileName: "logo.png", durationSeconds: 5, kind: "image" },
+  ];
+  project.tracks = [
+    { id: "video-1", name: "Video 1", kind: "video", visible: false, audioEnabled: false },
+    { id: "overlay-1", name: "Overlay 1", kind: "overlay" },
+  ];
+  project.clips = [
+    { id: "v1", mediaId: "video", trackId: "video-1", sourceStart: 0, sourceEnd: 12, timelineStart: 0,
+      crop: { fitMode: "fill", zoom: 10, positionX: 50, positionY: 50 } },
+    { id: "i1", mediaId: "image", trackId: "overlay-1", sourceStart: 0, sourceEnd: 25, timelineStart: 2,
+      overlay: { scale: 10, positionX: 50, positionY: 50 } },
+  ];
+  const parsed = parseProjectDocument(serializeProjectDocument(project));
+  assert.equal(parsed.clips[0].crop?.zoom, 10);
+  assert.equal(parsed.clips[1].overlay?.scale, 10);
+  assert.equal(parsed.tracks[0].visible, false);
+  assert.equal(parsed.tracks[0].audioEnabled, false);
 });
