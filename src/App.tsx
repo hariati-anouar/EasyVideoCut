@@ -1472,8 +1472,7 @@ export default function App() {
                 {timelineTracks.map((track) => {
                   const isPendingTrack = track.id === clipDragPreview?.newTrack?.id;
                   const rowClips = clips.filter((clip) =>
-                    (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === track.id &&
-                    !(clipDragPreview?.newTrack && clipDragPreview.sourceTrackId === track.id && clipDragPreview.clipId === clip.id),
+                    (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === track.id,
                   );
                   const pendingClip = isPendingTrack && clipDragPreview
                     ? clips.find((clip) => clip.id === clipDragPreview.clipId)
