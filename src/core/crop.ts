@@ -20,7 +20,7 @@ export const DEFAULT_CROP_TRANSFORM: CropTransform = {
 };
 
 export const MIN_CROP_ZOOM = 0.25;
-export const MAX_CROP_ZOOM = 3;
+export const MAX_CROP_ZOOM = 10;
 
 export function normalizeCropTransform(
   value: Partial<CropTransform>,
