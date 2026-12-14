@@ -600,27 +600,39 @@ fn build_video_filter(segment: &SegmentExport, width: u32, height: u32) -> Strin
         CropFitMode::Fit => segment.zoom.min(1.0),
         CropFitMode::Fill => segment.zoom.max(1.0),
     };
-    let scaled_width = even_scaled_dimension(width, zoom);
-    let scaled_height = even_scaled_dimension(height, zoom);
-    let padded_width = width.saturating_mul(2);
-    let padded_height = height.saturating_mul(2);
     let mut filters = Vec::new();
     push_rotation_filter(&mut filters, segment.rotation_degrees);
-    filters.push(format!(
-        "scale=w={scaled_width}:h={scaled_height}:force_original_aspect_ratio={}",
-        match segment.fit_mode {
-            CropFitMode::Fit => "decrease",
-            CropFitMode::Fill => "increase",
-        }
-    ));
-    filters.push(format!(
-        "pad=w='max(iw,{padded_width})':h='max(ih,{padded_height})':x=(ow-iw)/2:y=(oh-ih)/2:color=black"
-    ));
-    filters.push(format!(
-        "crop={width}:{height}:x=(in_w-out_w)*{:.4}:y=(in_h-out_h)*{:.4}",
-        segment.position_x / 100.0,
-        segment.position_y / 100.0
-    ));
+
+    if matches!(segment.fit_mode, CropFitMode::Fill) {
+        // Crop the requested viewport in source pixels before scaling it to the
+        // canvas. This keeps 1000% zoom from allocating a 10x output-sized frame.
+        let aspect = f64::from(width) / f64::from(height);
+        let crop_width = format!("trunc(min(iw,ih*{aspect:.6})/{zoom:.6}/2)*2");
+        let crop_height = format!("trunc(min(ih,iw/{aspect:.6})/{zoom:.6}/2)*2");
+        filters.push(format!(
+            "crop=w='{crop_width}':h='{crop_height}':x=(iw-ow)*{:.4}:y=(ih-oh)*{:.4}",
+            segment.position_x / 100.0,
+            segment.position_y / 100.0
+        ));
+        filters.push(format!("scale={width}:{height}"));
+    } else {
+        let scaled_width = even_scaled_dimension(width, zoom);
+        let scaled_height = even_scaled_dimension(height, zoom);
+        let padded_width = width.saturating_mul(2);
+        let padded_height = height.saturating_mul(2);
+        filters.push(format!(
+            "scale=w={scaled_width}:h={scaled_height}:force_original_aspect_ratio=decrease"
+        ));
+        filters.push(format!(
+            "pad=w='max(iw,{padded_width})':h='max(ih,{padded_height})':x=(ow-iw)/2:y=(oh-ih)/2:color=black"
+        ));
+        filters.push(format!(
+            "crop={width}:{height}:x=(in_w-out_w)*{:.4}:y=(in_h-out_h)*{:.4}",
+            segment.position_x / 100.0,
+            segment.position_y / 100.0
+        ));
+    }
+
     filters.push("setsar=1".to_string());
     filters.join(",")
 }
@@ -988,7 +1000,9 @@ mod rotation_filter_tests {
         value.fit_mode = CropFitMode::Fill;
         value.zoom = 10.0;
         let video_filter = build_video_filter(&value, 1920, 1080);
-        assert!(video_filter.contains("scale=w=19200:h=10800"));
+        assert!(video_filter.contains("crop=w='trunc(min(iw,ih*1.777778)/10.000000/2)*2'"));
+        assert!(video_filter.contains("scale=1920:1080"));
+        assert!(!video_filter.contains("scale=w=19200:h=10800"));
 
         value.overlay_scale = 10.0;
         let image_filter = build_image_overlay_filter(&value, 1920, 1080);
