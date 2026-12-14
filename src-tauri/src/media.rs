@@ -713,7 +713,8 @@ mod tests {
         value.fit_mode = CropFitMode::Fit;
         let filter = build_video_filter(&value, 1080, 1920);
         assert!(filter.contains("force_original_aspect_ratio=decrease"));
-        assert!(filter.contains("pad=1080:1920"));
+        assert!(filter.contains("pad=w='max(iw,2160)':h='max(ih,3840)'"));
+        assert!(filter.contains("crop=1080:1920"));
     }
 
     #[test]
@@ -886,7 +887,8 @@ mod rotation_filter_tests {
         };
         let filter = build_video_filter(&value, 1920, 1080);
         assert!(filter.contains("scale=w=960:h=540:force_original_aspect_ratio=decrease"));
-        assert!(filter.contains("pad=1920:1080:(ow-iw)*0.2500:(oh-ih)*0.7500:color=black"));
+        assert!(filter.contains("pad=w='max(iw,3840)':h='max(ih,2160)'"));
+        assert!(filter.contains("crop=1920:1080:x=(in_w-out_w)*0.2500:y=(in_h-out_h)*0.7500"));
     }
 
     #[test]
