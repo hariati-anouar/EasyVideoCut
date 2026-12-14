@@ -617,14 +617,6 @@ fn build_image_overlay_filter(segment: &SegmentExport, width: u32, height: u32) 
     filters.join(",")
 }
 
-fn even_scaled_dimension(segment: &SegmentExport, width: u32, height: u32) -> String {
-    let box_width = even_scaled_dimension(width, segment.overlay_scale);
-    let box_height = even_scaled_dimension(height, segment.overlay_scale);
-    format!(
-        "scale=w={box_width}:h={box_height}:force_original_aspect_ratio=decrease,pad={box_width}:{box_height}:(ow-iw)/2:(oh-ih)/2:color=black@0,format=rgba"
-    )
-}
-
 fn even_scaled_dimension(value: u32, zoom: f64) -> u32 {
     let scaled = (f64::from(value) * zoom).ceil() as u32;
     (scaled.saturating_add(1)) & !1
