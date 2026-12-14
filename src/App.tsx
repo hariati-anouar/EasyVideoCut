@@ -1245,7 +1245,7 @@ export default function App() {
               </div>
               <div className="track-list" style={{ width: `${timelineCanvasWidth + 64}px` }}>
                 {orderedTracks.map((track) => (
-                  <div className="track-area" key={track.id}>
+                  <div className="track-area" key={track.id} data-track-id={track.id}>
                     <div className="track-label">{trackLabel(track)}</div>
                     <div
                       className={`track-content track-${track.kind}`}
