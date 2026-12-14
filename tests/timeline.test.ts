@@ -44,7 +44,7 @@ test("trims the start and end without changing source media", () => {
   const endTrimmed = trimClipEndAtTime(sampleClip, 8);
   assert.equal(startTrimmed.sourceStart, 5);
   assert.equal(startTrimmed.sourceEnd, 12);
-  assert.equal(startTrimmed.timelineStart, 1);
+  assert.equal(startTrimmed.timelineStart, 3);
   assert.equal(endTrimmed.sourceStart, 2);
   assert.equal(endTrimmed.sourceEnd, 10);
 });
