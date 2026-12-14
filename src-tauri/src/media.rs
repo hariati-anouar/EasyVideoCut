@@ -384,7 +384,7 @@ fn validate_request(request: &ExportRequest) -> Result<(), String> {
             || !(0.0..=100.0).contains(&clip.overlay_position_x)
             || !(0.0..=100.0).contains(&clip.overlay_position_y)
         {
-            return Err("Image overlay size must be 10–300%, and positions must be between 0 and 100.".to_string());
+            return Err("Image overlay size must be 10–1000%, and positions must be between 0 and 100.".to_string());
         }
         if clip.video_enabled && clip.track_kind != "audio" && request.media.iter().any(|source| source.id == clip.media_id && source.kind != "audio") {
             has_visual = true;
@@ -814,6 +814,24 @@ mod tests {
         ).expect("filter graph");
         assert!(graph.graph.contains("adelay=2500:all=1"));
         assert!(graph.graph.contains("amix=inputs=2"));
+    }
+
+    #[test]
+    fn hidden_video_tracks_keep_their_audio_but_skip_video_rendering() {
+        let mut hidden_video = segment();
+        hidden_video.video_enabled = false;
+        let mut audio_ids = HashSet::new();
+        audio_ids.insert("source-1".to_string());
+
+        let graph = build_filter_graph(
+            &[media("video")],
+            &[hidden_video],
+            1920, 1080, 30.0, 5.0, &audio_ids, true
+        ).expect("filter graph");
+
+        assert!(!graph.graph.contains("[0:v:0]"));
+        assert!(graph.graph.contains("[0:a:0]"));
+        assert!(graph.graph.contains("amix=inputs=1"));
     }
 
     #[test]
