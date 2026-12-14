@@ -306,3 +306,26 @@ test("snaps either edge of a moving clip to other track and media boundaries or 
   // Either clip edge can snap to the playhead, even when there are no other clips nearby.
   assert.equal(snapClipStartTime(40.1, 5, [moving], "moving", [45], 0.15), 40);
 });
+
+
+test("deleting a clip preserves the timeline positions and gaps of later clips", () => {
+  const first: TimelineClip = {
+    id: "first", mediaId: "media-a", trackId: "video-1",
+    sourceStart: 0, sourceEnd: 3, timelineStart: 0,
+  };
+  const deleted: TimelineClip = {
+    id: "deleted", mediaId: "media-b", trackId: "video-1",
+    sourceStart: 0, sourceEnd: 2, timelineStart: 3,
+  };
+  const later: TimelineClip = {
+    id: "later", mediaId: "media-c", trackId: "video-1",
+    sourceStart: 0, sourceEnd: 4, timelineStart: 5,
+  };
+
+  const remaining = removeClip([first, deleted, later], "deleted");
+  assert.deepEqual(
+    remaining.map((clip) => ({ id: clip.id, timelineStart: clip.timelineStart })),
+    [{ id: "first", timelineStart: 0 }, { id: "later", timelineStart: 5 }],
+  );
+  assert.equal(getTimelineDuration(remaining), 9);
+});
