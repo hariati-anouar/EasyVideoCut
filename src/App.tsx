@@ -8,6 +8,7 @@ import {
   getTimelineDuration,
   getTimelineCanvasDuration,
   timelinePixelsToTime,
+  timelineDeltaPixelsToTime,
   timelineTimeToPixels,
   TIMELINE_PIXELS_PER_SECOND,
   MIN_TIMELINE_PIXELS_PER_SECOND,
@@ -657,7 +658,7 @@ export default function App() {
     drag.moved = true;
     const trackElement = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-track-id]");
     drag.targetTrackId = trackElement?.dataset.trackId ?? drag.sourceTrackId;
-    drag.nextTimelineStart = Math.max(0, drag.startTimeline + timelinePixelsToTime(deltaX, timelinePixelsPerSecond));
+    drag.nextTimelineStart = Math.max(0, drag.startTimeline + timelineDeltaPixelsToTime(deltaX, timelinePixelsPerSecond));
     setClipDragPreview({ clipId: clip.id, timelineStart: drag.nextTimelineStart });
   }
 
