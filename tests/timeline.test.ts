@@ -3,6 +3,10 @@ import test from "node:test";
 import {
   findClipAtTimelineTime,
   getTimelineDuration,
+  getTimelineCanvasDuration,
+  timelinePixelsToTime,
+  timelineTimeToPixels,
+  TIMELINE_PIXELS_PER_SECOND,
   moveClip,
   removeClip,
   reflowClips,
@@ -99,4 +103,16 @@ test("split keeps following segments aligned and preserves duration", () => {
 test("rejects trims that would leave a zero-length or tiny clip", () => {
   assert.throws(() => trimClipStartAtTime(sampleClip, 12), /at least 0.04/);
   assert.throws(() => trimClipEndAtTime(sampleClip, 0), /at least 0.04/);
+});
+
+
+test("timeline canvas reserves empty space after the final clip", () => {
+  assert.equal(getTimelineCanvasDuration([]), 30);
+  assert.equal(getTimelineCanvasDuration([sampleClip]), 40);
+});
+
+test("timeline pixel mapping uses a stable pixels-per-second scale", () => {
+  assert.equal(timelineTimeToPixels(5), 5 * TIMELINE_PIXELS_PER_SECOND);
+  assert.equal(timelinePixelsToTime(320), 5);
+  assert.equal(timelinePixelsToTime(-20), 0);
 });
