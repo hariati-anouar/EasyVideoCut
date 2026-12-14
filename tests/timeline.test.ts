@@ -85,8 +85,8 @@ test("moving a clip changes its track and timeline position without moving other
   const overlay: TimelineClip = { ...sampleClip, id: "overlay", trackId: "overlay-1", timelineStart: 2 };
   const moved = moveClip([sampleClip, overlay], "clip-1", "overlay-1", 5);
   assert.equal(moved[0].trackId, "overlay-1");
-  assert.equal(moved[0].timelineStart, 5);
-  assert.equal(moved[1].timelineStart, 2);
+  assert.equal(moved[0].timelineStart, 2);
+  assert.equal(moved[1].timelineStart, 12);
 });
 
 test("split keeps following segments aligned and preserves duration", () => {
@@ -134,4 +134,43 @@ test("can move a split segment into a gap between other segments", () => {
     [{ id: "left", start: 0 }, { id: "middle", start: 5 }, { id: "right", start: 8 }],
   );
   assert.equal(getTimelineDuration(moved), 11);
+});
+
+
+test("dropping onto a cut segment inserts before or after it and shifts following segments", () => {
+  const moving: TimelineClip = {
+    ...sampleClip,
+    id: "inserted",
+    trackId: "audio-1",
+    sourceStart: 0,
+    sourceEnd: 2,
+    timelineStart: 0,
+  };
+  const first: TimelineClip = {
+    ...sampleClip,
+    id: "first",
+    sourceStart: 0,
+    sourceEnd: 3,
+    timelineStart: 0,
+  };
+  const second: TimelineClip = {
+    ...sampleClip,
+    id: "second",
+    sourceStart: 3,
+    sourceEnd: 6,
+    timelineStart: 3,
+  };
+  const third: TimelineClip = {
+    ...sampleClip,
+    id: "third",
+    sourceStart: 6,
+    sourceEnd: 9,
+    timelineStart: 6,
+  };
+
+  const inserted = moveClip([moving, first, second, third], "inserted", "video-1", 2);
+  assert.deepEqual(
+    inserted.map((clip) => ({ id: clip.id, start: clip.timelineStart })),
+    [{ id: "inserted", start: 3 }, { id: "first", start: 0 }, { id: "second", start: 5 }, { id: "third", start: 8 }],
+  );
 });
