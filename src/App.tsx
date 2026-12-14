@@ -725,37 +725,82 @@ export default function App() {
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   }
 
-  function beginImageClipResize(event: ReactPointerEvent<HTMLSpanElement>, clip: TimelineClip) {
+  function beginClipResize(
+    event: ReactPointerEvent<HTMLSpanElement>,
+    clip: TimelineClip,
+    edge: "start" | "end",
+  ) {
     if (event.button !== 0) return;
-    const item = mediaRef.current.find((source) => source.id === clip.mediaId);
-    if (item?.kind !== "image") return;
-    event.preventDefault(); event.stopPropagation(); event.currentTarget.setPointerCapture(event.pointerId);
-    const currentDuration = getClipDuration(clip);
-    imageClipResizeRef.current = { clipId: clip.id, startX: event.clientX, initialDuration: currentDuration, nextDuration: currentDuration, moved: false };
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const initialClip = clip;
+    clipResizeRef.current = {
+      clipId: clip.id,
+      edge,
+      startX: event.clientX,
+      initialClip,
+      nextClip: initialClip,
+      moved: false,
+    };
     setSelectedClipId(clip.id);
-    setClipResizePreview({ clipId: clip.id, duration: currentDuration });
+    setClipResizePreview({ clipId: clip.id, clip: initialClip });
   }
-  function moveImageClipResize(event: ReactPointerEvent<HTMLSpanElement>) {
-    const drag = imageClipResizeRef.current; if (!drag) return;
-    event.preventDefault(); event.stopPropagation();
+
+  function moveClipResize(event: ReactPointerEvent<HTMLSpanElement>) {
+    const drag = clipResizeRef.current;
+    if (!drag) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const item = mediaRef.current.find((source) => source.id === drag.clipId || source.id === drag.initialClip.mediaId);
+    if (!item) return;
     const delta = timelineDeltaPixelsToTime(event.clientX - drag.startX, timelinePixelsPerSecond);
-    drag.nextDuration = Math.max(MIN_CLIP_DURATION_SECONDS, drag.initialDuration + delta);
-    drag.moved = Math.abs(drag.nextDuration - drag.initialDuration) >= 0.01;
-    setClipResizePreview({ clipId: drag.clipId, duration: drag.nextDuration });
-  }
-  function finishImageClipResize(event: ReactPointerEvent<HTMLSpanElement>) {
-    const drag = imageClipResizeRef.current; if (!drag) return;
-    event.preventDefault(); event.stopPropagation();
-    if (drag.moved) {
-      const target = clipsRef.current.find((clip) => clip.id === drag.clipId);
-      if (target) {
-        const updated = setImageClipDuration(target, drag.nextDuration);
-        commitClips(clipsRef.current.map((clip) => clip.id === updated.id ? updated : clip));
-        setMessage("Image duration set to " + formatTime(getClipDuration(updated)) + ".");
+    let nextClip = drag.initialClip;
+    try {
+      if (drag.edge === "start") {
+        const minimumStart = item.kind === "image"
+          ? 0
+          : Math.max(0, drag.initialClip.timelineStart - drag.initialClip.sourceStart);
+        const maximumStart = getClipEnd(drag.initialClip) - MIN_CLIP_DURATION_SECONDS;
+        const nextStart = Math.min(maximumStart, Math.max(minimumStart, drag.initialClip.timelineStart + delta));
+        nextClip = resizeClipStartAtTime(drag.initialClip, nextStart, item.kind === "image");
+      } else {
+        const minimumEnd = drag.initialClip.timelineStart + MIN_CLIP_DURATION_SECONDS;
+        const maximumEnd = item.kind === "image"
+          ? Number.POSITIVE_INFINITY
+          : drag.initialClip.timelineStart + Math.max(0, item.durationSeconds - drag.initialClip.sourceStart);
+        const nextEnd = Math.min(maximumEnd, Math.max(minimumEnd, getClipEnd(drag.initialClip) + delta));
+        nextClip = resizeClipEndAtTime(
+          drag.initialClip,
+          nextEnd,
+          item.kind === "image" ? undefined : item.durationSeconds,
+        );
       }
+    } catch {
+      return;
     }
-    imageClipResizeRef.current = null; setClipResizePreview(null);
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    drag.nextClip = nextClip;
+    drag.moved = drag.edge === "start"
+      ? Math.abs(nextClip.timelineStart - drag.initialClip.timelineStart) >= 0.01
+      : Math.abs(getClipEnd(nextClip) - getClipEnd(drag.initialClip)) >= 0.01;
+    setClipResizePreview({ clipId: drag.clipId, clip: nextClip });
+  }
+
+  function finishClipResize(event: ReactPointerEvent<HTMLSpanElement>) {
+    const drag = clipResizeRef.current;
+    if (!drag) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (drag.moved) {
+      commitClips(clipsRef.current.map((clip) => clip.id === drag.clipId ? drag.nextClip : clip));
+      const edgeLabel = drag.edge === "start" ? "start" : "end";
+      setMessage(`Clip ${edgeLabel} set to ${formatTime(drag.edge === "start" ? drag.nextClip.timelineStart : getClipEnd(drag.nextClip))}.`);
+    }
+    clipResizeRef.current = null;
+    setClipResizePreview(null);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
   }
 
   function beginClipDrag(event: ReactPointerEvent<HTMLButtonElement>, clip: TimelineClip) {
@@ -763,14 +808,19 @@ export default function App() {
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     setSelectedClipId(clip.id);
+    const row = event.currentTarget.closest<HTMLElement>(".track-area");
+    const rowBounds = row?.getBoundingClientRect();
     clipDragRef.current = {
       clipId: clip.id,
       sourceTrackId: clip.trackId ?? DEFAULT_VIDEO_TRACK_ID,
       targetTrackId: clip.trackId ?? DEFAULT_VIDEO_TRACK_ID,
       startX: event.clientX,
       startY: event.clientY,
+      sourceRowCenterY: rowBounds ? rowBounds.top + rowBounds.height / 2 : event.clientY,
       startTimeline: clip.timelineStart,
       nextTimelineStart: clip.timelineStart,
+      newTrack: null,
+      insertBefore: false,
       moved: false,
     };
     setDraggedClipId(clip.id);
@@ -784,17 +834,46 @@ export default function App() {
     const deltaY = event.clientY - drag.startY;
     if (!drag.moved && Math.abs(deltaX) < 3 && Math.abs(deltaY) < 3) return;
     drag.moved = true;
-    const trackElement = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-track-id]");
-    drag.targetTrackId = trackElement?.dataset.trackId ?? drag.sourceTrackId;
+    const item = mediaRef.current.find((source) => source.id === clip.mediaId);
+    const kind: TrackKind = item?.kind === "image" ? "overlay" : item?.kind === "audio" ? "audio" : "video";
+    const verticalOffset = event.clientY - drag.sourceRowCenterY;
+    if (Math.abs(verticalOffset) >= 24) {
+      if (!drag.newTrack || drag.newTrack.kind !== kind) drag.newTrack = createTrack(kind);
+      drag.insertBefore = verticalOffset < 0;
+      drag.targetTrackId = drag.newTrack.id;
+    } else {
+      drag.newTrack = null;
+      drag.targetTrackId = drag.sourceTrackId;
+      drag.insertBefore = false;
+    }
     drag.nextTimelineStart = Math.max(0, drag.startTimeline + timelineDeltaPixelsToTime(deltaX, timelinePixelsPerSecond));
-    setClipDragPreview({ clipId: clip.id, timelineStart: drag.nextTimelineStart });
+    setClipDragPreview({
+      clipId: clip.id,
+      timelineStart: drag.nextTimelineStart,
+      sourceTrackId: drag.sourceTrackId,
+      newTrack: drag.newTrack,
+      insertBefore: drag.insertBefore,
+    });
   }
 
   function finishClipDrag(event: ReactPointerEvent<HTMLButtonElement>, clip: TimelineClip) {
     const drag = clipDragRef.current;
     if (!drag || drag.clipId !== clip.id) return;
     if (drag.moved) {
-      moveClipToTrack(drag.clipId, drag.targetTrackId, drag.nextTimelineStart);
+      let targetTrackId = drag.sourceTrackId;
+      if (drag.newTrack) {
+        const nextTracks = [...tracksRef.current].sort((a, b) => {
+          const order: Record<TrackKind, number> = { video: 0, overlay: 1, audio: 2 };
+          return order[a.kind] - order[b.kind];
+        });
+        const sourceIndex = nextTracks.findIndex((track) => track.id === drag.sourceTrackId);
+        const insertAt = sourceIndex < 0 ? nextTracks.length : sourceIndex + (drag.insertBefore ? 0 : 1);
+        nextTracks.splice(insertAt, 0, drag.newTrack);
+        syncTracks(nextTracks);
+        targetTrackId = drag.newTrack.id;
+      }
+      moveClipToTrack(drag.clipId, targetTrackId, drag.nextTimelineStart);
+      if (drag.newTrack) setMessage(`Created ${drag.newTrack.name} while moving the clip.`);
     } else {
       setPlayhead(clip.timelineStart);
       setSelectedClipId(clip.id);
