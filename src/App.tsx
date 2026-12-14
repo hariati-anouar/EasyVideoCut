@@ -6,6 +6,9 @@ import {
   getClipDuration,
   getClipEnd,
   getTimelineDuration,
+  getTimelineCanvasDuration,
+  timelinePixelsToTime,
+  timelineTimeToPixels,
   getTrackDuration,
   moveClip,
   removeClip,
@@ -146,6 +149,7 @@ export default function App() {
   const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [draggedClipId, setDraggedClipId] = useState<string | null>(null);
+  const [transformTab, setTransformTab] = useState<"resize" | "crop">("resize");
   const [ratio, setRatio] = useState<AspectRatio>("16:9");
   const [exportSettings, setExportSettings] = useState<ExportSettings>({
     mode: "video",
@@ -167,6 +171,8 @@ export default function App() {
   const [exporting, setExporting] = useState(false);
 
   const duration = getTimelineDuration(clips);
+  const timelineCanvasDuration = getTimelineCanvasDuration(clips);
+  const timelineCanvasWidth = timelineTimeToPixels(timelineCanvasDuration);
   const selectedClip = clips.find((item) => item.id === selectedClipId) ?? null;
   const selectedMedia = selectedClip ? media.find((item) => item.id === selectedClip.mediaId) ?? null : null;
   const crop = selectedClip?.crop ?? DEFAULT_CROP_TRANSFORM;
@@ -293,6 +299,37 @@ export default function App() {
     }
   }
 
+  function addExistingMediaToTimeline(item: MediaItem) {
+    const kind: TrackKind = item.kind === "image" ? "overlay" : item.kind === "audio" ? "audio" : "video";
+    let track = tracksRef.current.find((candidate) => candidate.kind === kind);
+    if (!track) {
+      const sameKind = tracksRef.current.filter((candidate) => candidate.kind === kind);
+      track = {
+        id: makeId(),
+        name: kind === "video" ? `Video ${sameKind.length + 1}`
+          : kind === "overlay" ? `Overlay ${sameKind.length + 1}`
+            : `Audio ${sameKind.length + 1}`,
+        kind,
+      };
+      syncTracks([...tracksRef.current, track]);
+    }
+    const timelineStart = kind === "video" ? getTrackDuration(clipsRef.current, track.id) : playhead;
+    const clip: TimelineClip = {
+      id: makeId(),
+      mediaId: item.id,
+      trackId: track.id,
+      sourceStart: 0,
+      sourceEnd: item.kind === "image" ? 5 : item.durationSeconds,
+      timelineStart,
+      crop: DEFAULT_CROP_TRANSFORM,
+      overlay: item.kind === "image" ? { ...DEFAULT_IMAGE_OVERLAY } : undefined,
+    };
+    commitClips([...clipsRef.current, clip]);
+    setSelectedClipId(clip.id);
+    setPlayhead(timelineStart);
+    setMessage(`Added another ${item.kind} clip from ${item.fileName} to ${track.name}.`);
+  }
+
   async function importBrowserFiles(files: FileList | null) {
     if (!files) return;
     for (const file of Array.from(files)) {
@@ -335,6 +372,33 @@ export default function App() {
     commitClips(clipsRef.current.map((item) => item.id === selectedClip.id
       ? { ...item, crop: normalizeCropTransform({ ...(item.crop ?? DEFAULT_CROP_TRANSFORM), ...patch }) }
       : item));
+  }
+
+  function updateResize(percent: number) {
+    if (!selectedClip) return;
+    const value = Math.max(25, Math.min(300, Math.round(percent)));
+    const snappedToFit = value >= 97 && value <= 103;
+    const zoom = snappedToFit ? 1 : value / 100;
+    updateCrop({
+      zoom,
+      fitMode: zoom > 1 ? "fill" : "fit",
+      ...(snappedToFit ? { positionX: 50, positionY: 50 } : {}),
+    });
+  }
+
+  function setCropFitMode(mode: CropTransform["fitMode"]) {
+    if (mode === "fit") {
+      updateCrop({ fitMode: "fit", zoom: 1, positionX: 50, positionY: 50 });
+    } else {
+      updateCrop({ fitMode: "fill", zoom: Math.max(1, crop.zoom) });
+    }
+  }
+
+  function rotateSelected(degrees: -90 | 90) {
+    if (!selectedClip || selectedMedia?.kind === "audio") return;
+    const current = crop.rotation ?? 0;
+    const next = ((current + degrees + 360) % 360) as 0 | 90 | 180 | 270;
+    updateCrop({ rotation: next });
   }
 
   function updateImageOverlay(patch: Partial<ImageOverlayTransform>) {
@@ -672,6 +736,7 @@ export default function App() {
             timelineStart: clip.timelineStart,
             fitMode: clip.crop?.fitMode ?? "fit",
             zoom: clip.crop?.zoom ?? 1,
+            rotationDegrees: clip.crop?.rotation ?? 0,
             positionX: clip.crop?.positionX ?? 50,
             positionY: clip.crop?.positionY ?? 50,
             overlayScale: clip.overlay?.scale ?? DEFAULT_IMAGE_OVERLAY.scale,
@@ -725,11 +790,17 @@ export default function App() {
           <div className="sidebar-divider" />
           <div className="section-heading">MEDIA LIBRARY <span className="media-count">{media.length}</span></div>
           {media.length ? media.map((item) => (
-            <div className="media-card" key={item.id}>
+            <button
+              type="button"
+              className="media-card"
+              key={item.id}
+              onClick={() => addExistingMediaToTimeline(item)}
+              title={`Click to add another ${item.kind} clip to the timeline`}
+            >
               <span className="media-thumb">{mediaIcon(item.kind)}</span>
               <span className="media-name" title={item.fileName}>{item.fileName}</span>
               <small>{item.kind === "image" ? "Image" : item.kind === "audio" ? "Audio" : "Video"}</small>
-            </div>
+            </button>
           )) : <div className="empty-media">Imported video, images, and audio will appear here.</div>}
           <button className="import-button" onClick={() => void chooseMedia()}>＋ Import media</button>
           <input ref={fileInputRef} type="file" accept="video/*,image/*,audio/*" multiple hidden onChange={(event) => void importBrowserFiles(event.target.files)} />
@@ -766,7 +837,7 @@ export default function App() {
                       height: `${overlay.scale * 100}%`,
                       objectFit: "contain",
                       objectPosition: "center",
-                      transform: "none",
+                      transform: getCropCssTransform(clipCrop),
                     }}
                   />;
                 }
@@ -858,20 +929,24 @@ export default function App() {
                 <button onClick={() => addTrack("audio")} title="Add audio layer" aria-label="Add audio layer">＋A</button>
               </div>
             </div>
-            <div className="timeline-ruler"><span>00:00</span><span>{formatTime(duration / 2)}</span><span>{formatTime(duration)}</span></div>
-            <div className="track-list">
+            <div className="timeline-scroll">
+              <div className="timeline-ruler" style={{ width: `${timelineCanvasWidth}px` }}>
+                <span>00:00</span><span>{formatTime(timelineCanvasDuration / 2)}</span><span>{formatTime(timelineCanvasDuration)}</span>
+              </div>
+              <div className="track-list">
               {orderedTracks.map((track) => (
-                <div className="track-area" key={track.id}>
+                <div className="track-area" key={track.id} style={{ width: `${timelineCanvasWidth + 64}px` }}>
                   <div className="track-label">{trackLabel(track)}</div>
                   <div
                     className={`track-content track-${track.kind}`}
+                    style={{ width: `${timelineCanvasWidth}px` }}
                     onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; }}
                     onDrop={(event) => {
                       event.preventDefault();
                       const clipId = event.dataTransfer.getData("text/plain");
                       if (!clipId) return;
                       const bounds = event.currentTarget.getBoundingClientRect();
-                      const time = duration > 0 ? Math.max(0, Math.min(duration, (event.clientX - bounds.left) / bounds.width * duration)) : 0;
+                      const time = timelinePixelsToTime(event.clientX - bounds.left);
                       moveClipToTrack(clipId, track.id, time);
                       setDraggedClipId(null);
                     }}
@@ -879,13 +954,13 @@ export default function App() {
                     {clips.filter((clip) => (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === track.id).map((clip) => {
                       const item = media.find((source) => source.id === clip.mediaId);
                       if (!item) return null;
-                      const left = duration > 0 ? clip.timelineStart / duration * 100 : 0;
-                      const width = duration > 0 ? getClipDuration(clip) / duration * 100 : 0;
+                      const left = timelineTimeToPixels(clip.timelineStart);
+                      const width = timelineTimeToPixels(getClipDuration(clip));
                       return <button
                         key={clip.id}
                         draggable
                         className={`clip-block clip-${item.kind} ${selectedClipId === clip.id ? "selected" : ""} ${draggedClipId === clip.id ? "dragging" : ""}`}
-                        style={{ left: `${left}%`, width: `${Math.max(width, 0.6)}%` }}
+                        style={{ left: `${left}px`, width: `${Math.max(width, 7)}px` }}
                         onClick={() => { setSelectedClipId(clip.id); setPlayhead(clip.timelineStart); }}
                         onDragStart={(event) => {
                           event.dataTransfer.effectAllowed = "move";
@@ -900,10 +975,11 @@ export default function App() {
                         <small>{formatTime(getClipDuration(clip))}</small>
                       </button>;
                     })}
-                    <div className="playhead" style={{ left: `${duration > 0 ? playhead / duration * 100 : 0}%` }} />
+                    <div className="playhead" style={{ left: `${timelineTimeToPixels(playhead)}px` }} />
                   </div>
                 </div>
               ))}
+              </div>
             </div>
             <div className="timeline-scrubber"><input aria-label="Timeline position" type="range" min="0" max={Math.max(duration, 0.01)} step="0.01" value={Math.min(playhead, duration)} disabled={!clips.length} onChange={(event) => updatePlayhead(Number(event.target.value))} /></div>
             <div className="status-message" role="status">{message}</div>
@@ -931,11 +1007,34 @@ export default function App() {
               <label className="range-control"><span>Vertical position <strong>{Math.round(selectedClip.overlay?.positionY ?? 50)}%</strong></span><input type="range" min="0" max="100" value={selectedClip.overlay?.positionY ?? 50} onChange={(event) => updateImageOverlay({ positionY: Number(event.target.value) })} /></label>
             </div>}
             {selectedMedia.kind !== "image" && <div className="inspector-section">
-              <div className="inspector-label">CROP & RESIZE</div>
-              <label className="range-control"><span>Fit mode <select value={crop.fitMode} onChange={(event) => updateCrop({ fitMode: event.target.value as CropTransform["fitMode"] })}><option value="fit">Fit</option><option value="fill">Fill / Crop</option></select></span></label>
-              <label className="range-control"><span>Zoom <strong>{crop.zoom.toFixed(1)}×</strong></span><input type="range" min="1" max="3" step="0.1" value={crop.zoom} onChange={(event) => updateCrop({ zoom: Number(event.target.value) })} /></label>
-              <label className="range-control"><span>Horizontal <strong>{Math.round(crop.positionX)}%</strong></span><input type="range" min="0" max="100" value={crop.positionX} onChange={(event) => updateCrop({ positionX: Number(event.target.value) })} /></label>
-              <label className="range-control"><span>Vertical <strong>{Math.round(crop.positionY)}%</strong></span><input type="range" min="0" max="100" value={crop.positionY} onChange={(event) => updateCrop({ positionY: Number(event.target.value) })} /></label>
+              <div className="inspector-label">FRAME TRANSFORM</div>
+              <div className="inspector-tabs">
+                <button type="button" className={transformTab === "resize" ? "selected" : ""} onClick={() => setTransformTab("resize")}>Resize</button>
+                <button type="button" className={transformTab === "crop" ? "selected" : ""} onClick={() => setTransformTab("crop")}>Crop</button>
+              </div>
+              {transformTab === "resize" ? <>
+                <label className="range-control">
+                  <span>Frame size <strong>{Math.round(crop.zoom * 100)}%</strong></span>
+                  <input type="range" min="25" max="300" step="1" value={Math.round(crop.zoom * 100)} onChange={(event) => updateResize(Number(event.target.value))} />
+                </label>
+                <p className="control-hint">100% snaps back to Fit. Below 100% makes the frame smaller; above 100% enlarges and crops it.</p>
+              </> : <>
+                <div className="fit-mode-buttons">
+                  <button type="button" className={crop.fitMode === "fit" ? "selected" : ""} onClick={() => setCropFitMode("fit")}>Fit</button>
+                  <button type="button" className={crop.fitMode === "fill" ? "selected" : ""} onClick={() => setCropFitMode("fill")}>Fill / Crop</button>
+                </div>
+                <label className="range-control"><span>Horizontal <strong>{Math.round(crop.positionX)}%</strong></span><input type="range" min="0" max="100" value={crop.positionX} onChange={(event) => updateCrop({ positionX: Number(event.target.value) })} /></label>
+                <label className="range-control"><span>Vertical <strong>{Math.round(crop.positionY)}%</strong></span><input type="range" min="0" max="100" value={crop.positionY} onChange={(event) => updateCrop({ positionY: Number(event.target.value) })} /></label>
+                <p className="control-hint">Position becomes visible when the frame is smaller or extends beyond the canvas.</p>
+              </>}
+            </div>}
+            {selectedMedia.kind !== "audio" && <div className="inspector-section">
+              <div className="inspector-label">ROTATION</div>
+              <div className="rotation-controls">
+                <button type="button" onClick={() => rotateSelected(-90)} title="Rotate counterclockwise">↶ 90°</button>
+                <strong>{crop.rotation ?? 0}°</strong>
+                <button type="button" onClick={() => rotateSelected(90)} title="Rotate clockwise">↷ 90°</button>
+              </div>
             </div>}
             <div className="inspector-section">
               <div className="inspector-label">CANVAS RATIO</div>
