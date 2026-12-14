@@ -34,7 +34,7 @@ export function getClipEnd(clip: TimelineClip): number {
   return clip.timelineStart + getClipDuration(clip);
 }
 
-export const TIMELINE_PIXELS_PER_SECOND = 8;
+export const TIMELINE_PIXELS_PER_SECOND = 5;
 export const MIN_TIMELINE_PIXELS_PER_SECOND = 2;
 export const MAX_TIMELINE_PIXELS_PER_SECOND = 32;
 export const TIMELINE_TAIL_SECONDS = 30;
