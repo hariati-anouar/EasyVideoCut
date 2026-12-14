@@ -210,7 +210,7 @@ export default function App() {
   const duration = getTimelineDuration(clips);
   const timelineCanvasDuration = getTimelineCanvasDuration(clips);
   const timelineCanvasWidth = timelineTimeToPixels(timelineCanvasDuration, timelinePixelsPerSecond);
-  const rulerStepSeconds = timelineCanvasDuration <= 120 ? 10 : timelineCanvasDuration <= 600 ? 30 : 60;
+  const rulerStepSeconds = Math.max(5, Math.ceil(80 / timelinePixelsPerSecond / 5) * 5);
   const rulerTicks = Array.from(
     { length: Math.ceil(timelineCanvasDuration / rulerStepSeconds) + 1 },
     (_, index) => index * rulerStepSeconds,
