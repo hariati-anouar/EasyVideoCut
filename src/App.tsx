@@ -206,7 +206,7 @@ export default function App() {
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [draggedClipId, setDraggedClipId] = useState<string | null>(null);
   const [clipDragPreview, setClipDragPreview] = useState<{
-    clipId: string; timelineStart: number; sourceTrackId: string;
+    clipId: string; timelineStart: number; sourceTrackId: string; targetTrackId: string;
     newTrack: ProjectTrack | null; insertBefore: boolean;
   } | null>(null);
   const [clipResizePreview, setClipResizePreview] = useState<{ clipId: string; clip: TimelineClip } | null>(null);
@@ -280,11 +280,9 @@ export default function App() {
       media.some((item) => item.id === clip.mediaId && (item.kind ?? "video") !== "image") &&
       track?.kind === "audio" && track.audioEnabled !== false;
   });
-  const masterVideoClip = activeVisualClips.find((clip) => {
-    const track = tracks.find((item) => item.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
-    return media.find((item) => item.id === clip.mediaId)?.kind === "video" &&
-      clip.audioEnabled !== false && track?.audioEnabled !== false;
-  }) ?? null;
+  const masterVideoClip = activeVisualClips.find((clip) =>
+    media.find((item) => item.id === clip.mediaId)?.kind === "video",
+  ) ?? null;
   const selectedPreviewClip = selectedClip
     ? activeClips.find((clip) => clip.id === selectedClip.id &&
       activeVisualClips.some((item) => item.id === clip.id) &&
@@ -836,10 +834,24 @@ export default function App() {
     const deltaY = event.clientY - drag.startY;
     if (!drag.moved && Math.abs(deltaX) < 3 && Math.abs(deltaY) < 3) return;
     drag.moved = true;
+
     const item = mediaRef.current.find((source) => source.id === clip.mediaId);
     const kind: TrackKind = item?.kind === "image" ? "overlay" : item?.kind === "audio" ? "audio" : "video";
     const verticalOffset = event.clientY - drag.sourceRowCenterY;
-    if (Math.abs(verticalOffset) >= 24) {
+    const hoveredRow = document.elementFromPoint(event.clientX, event.clientY)
+      ?.closest(".track-area[data-track-id]") as HTMLElement | null;
+    const hoveredTrackId = hoveredRow?.dataset.trackId;
+    const hoveredTrack = hoveredTrackId
+      ? tracksRef.current.find((track) => track.id === hoveredTrackId)
+      : undefined;
+
+    if (hoveredTrack?.kind === kind) {
+      // Move into an existing track of the same media type.
+      drag.newTrack = null;
+      drag.targetTrackId = hoveredTrack.id;
+      drag.insertBefore = false;
+    } else if (Math.abs(verticalOffset) >= 24) {
+      // Empty space (or a different media type) creates a new matching track.
       if (!drag.newTrack || drag.newTrack.kind !== kind) drag.newTrack = createTrack(kind);
       drag.insertBefore = verticalOffset < 0;
       drag.targetTrackId = drag.newTrack.id;
@@ -848,11 +860,13 @@ export default function App() {
       drag.targetTrackId = drag.sourceTrackId;
       drag.insertBefore = false;
     }
+
     drag.nextTimelineStart = Math.max(0, drag.startTimeline + timelineDeltaPixelsToTime(deltaX, timelinePixelsPerSecond));
     setClipDragPreview({
       clipId: clip.id,
       timelineStart: drag.nextTimelineStart,
       sourceTrackId: drag.sourceTrackId,
+      targetTrackId: drag.targetTrackId,
       newTrack: drag.newTrack,
       insertBefore: drag.insertBefore,
     });
@@ -862,7 +876,7 @@ export default function App() {
     const drag = clipDragRef.current;
     if (!drag || drag.clipId !== clip.id) return;
     if (drag.moved) {
-      let targetTrackId = drag.sourceTrackId;
+      let targetTrackId = drag.targetTrackId;
       if (drag.newTrack) {
         const nextTracks = [...tracksRef.current].sort((a, b) => {
           const order: Record<TrackKind, number> = { video: 0, overlay: 1, audio: 2 };
@@ -873,9 +887,9 @@ export default function App() {
         nextTracks.splice(insertAt, 0, drag.newTrack);
         syncTracks(nextTracks);
         targetTrackId = drag.newTrack.id;
+        setMessage(`Created ${drag.newTrack.name} while moving the clip.`);
       }
       moveClipToTrack(drag.clipId, targetTrackId, drag.nextTimelineStart);
-      if (drag.newTrack) setMessage(`Created ${drag.newTrack.name} while moving the clip.`);
     } else {
       setPlayhead(clip.timelineStart);
       setSelectedClipId(clip.id);
@@ -1059,38 +1073,88 @@ export default function App() {
     setPlayhead(Math.min(next, duration));
   }
 
+  function togglePlayback() {
+    const nextPlaying = !playing;
+    if (!nextPlaying) {
+      for (const element of videoRefs.current.values()) element.pause();
+      for (const element of audioRefs.current.values()) element.pause();
+      setPlaying(false);
+      return;
+    }
+
+    const time = playhead;
+    for (const clip of clipsRef.current) {
+      if (time < clip.timelineStart || time >= getClipEnd(clip)) continue;
+      const item = mediaRef.current.find((source) => source.id === clip.mediaId);
+      const track = tracksRef.current.find((candidate) => candidate.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
+      if (!item || !track) continue;
+      const targetTime = clip.sourceStart + Math.max(0, time - clip.timelineStart);
+
+      if (track.kind === "audio" && item.kind !== "image") {
+        if (clip.audioEnabled === false || track.audioEnabled === false) continue;
+        const element = audioRefs.current.get(clip.id);
+        if (!element) continue;
+        if (Math.abs(element.currentTime - targetTime) > 0.75) {
+          try { element.currentTime = targetTime; } catch { /* wait for metadata */ }
+        }
+        void element.play().catch(() => setMessage(`Could not play audio on ${track.name}.`));
+      } else if (item.kind === "video") {
+        const element = videoRefs.current.get(clip.id);
+        if (!element) continue;
+        if (Math.abs(element.currentTime - targetTime) > 0.75) {
+          try { element.currentTime = targetTime; } catch { /* wait for metadata */ }
+        }
+        void element.play().catch(() => {
+          setMessage(`Could not play video on ${track.name}.`);
+          setPlaying(false);
+        });
+      }
+    }
+    setPlaying(true);
+  }
+
   useEffect(() => {
     for (const clip of activeClips) {
       const item = mediaRef.current.find((source) => source.id === clip.mediaId);
       if (!item) continue;
-      const trackKind = tracksRef.current.find((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.kind;
+      const track = tracksRef.current.find((candidate) => candidate.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
+      if (!track) continue;
       const targetTime = clip.sourceStart + Math.max(0, playhead - clip.timelineStart);
 
-      if (trackKind === "audio" && item.kind !== "image") {
-        // Audio clips may reference either an audio file or a video's audio stream.
+      if (track.kind === "audio" && item.kind !== "image") {
+        // All enabled audio lanes play alongside the video and each other.
         const element = audioRefs.current.get(clip.id);
-        if (element && Math.abs(element.currentTime - targetTime) > 0.25) {
+        if (!element) continue;
+        if (clip.audioEnabled === false || track.audioEnabled === false || !playing) {
+          element.pause();
+          continue;
+        }
+        // Do not chase the video playhead on every timeupdate; only correct real drift/seeks.
+        if (Math.abs(element.currentTime - targetTime) > 0.75) {
           try { element.currentTime = targetTime; } catch { /* wait for metadata */ }
         }
-        if (element) {
-          if (playing) void element.play().catch(() => setPlaying(false));
-          else element.pause();
+        if (element.paused) {
+          void element.play().catch(() => setMessage(`Could not play audio on ${track.name}.`));
         }
       } else if (item.kind === "video") {
         const element = videoRefs.current.get(clip.id);
-        if (element && Math.abs(element.currentTime - targetTime) > 0.25) {
+        if (!element) continue;
+        if (!playing) {
+          element.pause();
+          continue;
+        }
+        if (Math.abs(element.currentTime - targetTime) > 0.75) {
           try { element.currentTime = targetTime; } catch { /* wait for metadata */ }
         }
-        if (element) {
-          if (playing) void element.play().catch(() => setPlaying(false));
-          else element.pause();
+        if (element.paused) {
+          void element.play().catch(() => {
+            setMessage(`Could not play video on ${track.name}.`);
+            setPlaying(false);
+          });
         }
-      } else if (item.kind === "audio") {
-        const element = audioRefs.current.get(clip.id);
-        if (element) element.pause();
       }
     }
-  }, [activeClips, playhead, playing, media]);
+  }, [activeClips, playhead, playing, media, tracks]);
 
   useEffect(() => {
     if (!isTauri()) {
@@ -1322,7 +1386,7 @@ export default function App() {
                     else videoRefs.current.delete(clip.id);
                   }}
                   src={item.url}
-                  muted={!isMaster || clip.audioEnabled === false || tracks.find((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.audioEnabled === false}
+                  muted={clip.audioEnabled === false || tracks.find((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.audioEnabled === false}
                   playsInline
                   preload="auto"
                   style={{
@@ -1408,7 +1472,10 @@ export default function App() {
                   onLoadedMetadata={(event) => {
                     const target = clip.sourceStart + Math.max(0, playhead - clip.timelineStart);
                     try { event.currentTarget.currentTime = target; } catch { /* metadata just loaded */ }
-                    if (playing) void event.currentTarget.play().catch(() => setPlaying(false));
+                    const track = tracks.find((candidate) => candidate.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
+                    if (playing && clip.audioEnabled !== false && track?.audioEnabled !== false) {
+                      void event.currentTarget.play().catch(() => setMessage(`Could not play audio on ${track?.name ?? "this track"}.`));
+                    }
                   }}
                   onTimeUpdate={(event) => {
                     if (!masterVideoClip) handleClipTimeUpdate(clip, event.currentTarget.currentTime, true);
@@ -1421,7 +1488,7 @@ export default function App() {
           <div className="transport">
             <div className="transport-left">
               <button className="icon-button" onClick={() => updatePlayhead(0)} title="Go to start" aria-label="Go to start">|◀</button>
-              <button className="play-button" onClick={() => setPlaying((value) => !value)} disabled={!clips.length} title={playing ? "Pause" : "Play"}>{playing ? "Ⅱ" : "▶"}</button>
+              <button className="play-button" onClick={togglePlayback} disabled={!clips.length} title={playing ? "Pause" : "Play"}>{playing ? "Ⅱ" : "▶"}</button>
               <button className="icon-button" onClick={() => updatePlayhead(duration)} title="Go to end" aria-label="Go to end">▶|</button>
             </div>
             <div className="time-readout">{formatTime(playhead)} <span>/</span> {formatTime(duration)}</div>
@@ -1476,10 +1543,14 @@ export default function App() {
                   const rowClips = clips.filter((clip) =>
                     (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === track.id,
                   );
-                  const pendingClip = isPendingTrack && clipDragPreview
+                  const pendingClip = clipDragPreview &&
+                    clipDragPreview.targetTrackId === track.id &&
+                    clipDragPreview.targetTrackId !== clipDragPreview.sourceTrackId
                     ? clips.find((clip) => clip.id === clipDragPreview.clipId)
                     : null;
-                  const displayClips = pendingClip ? [...rowClips, { ...pendingClip, trackId: track.id }] : rowClips;
+                  const displayClips = pendingClip
+                    ? [...rowClips, { ...pendingClip, trackId: track.id }]
+                    : rowClips;
                   return <div className={`track-area ${isPendingTrack ? "track-area-pending" : ""}`} key={track.id} data-track-id={track.id}>
                     <div className="track-label">
                       <span className="track-label-name">{isPendingTrack ? `NEW ${trackLabel(track)}` : trackLabel(track)}</span>
