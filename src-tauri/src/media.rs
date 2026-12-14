@@ -985,6 +985,7 @@ mod rotation_filter_tests {
     #[test]
     fn supports_video_and_image_frame_scales_up_to_1000_percent() {
         let mut value = segment();
+        value.fit_mode = CropFitMode::Fill;
         value.zoom = 10.0;
         let video_filter = build_video_filter(&value, 1920, 1080);
         assert!(video_filter.contains("scale=w=19200:h=10800"));
