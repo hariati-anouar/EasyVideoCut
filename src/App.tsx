@@ -321,11 +321,12 @@ export default function App() {
     setMessage(audioEnabled ? track.name + " audio enabled." : track.name + " audio muted.");
   }
   function createTrack(kind: TrackKind): ProjectTrack {
-    const sameKind = tracksRef.current.filter((track) => track.kind === kind);
     const prefix = kind === "video" ? "Video" : kind === "overlay" ? "Overlay" : "Audio";
+    let number = 1;
+    while (tracksRef.current.some((track) => track.name === `${prefix} ${number}`)) number += 1;
     return {
       id: makeId(),
-      name: `${prefix} ${sameKind.length + 1}`,
+      name: `${prefix} ${number}`,
       kind,
       ...(kind !== "audio" ? { visible: true } : {}),
       ...(kind !== "overlay" ? { audioEnabled: true } : {}),
