@@ -48,7 +48,7 @@ test("supports reduced frame size and moves it within the canvas", () => {
     positionY: 100,
   });
   assert.equal(reduced.zoom, 0.5);
-  assert.equal(getCropCssTransform(reduced), "translate(-25.00%, 25.00%) scale(0.5)");
+  assert.equal(getCropCssTransform(reduced), "translate(50.00%, -50.00%) scale(0.5)");
 });
 
 test("supports four right-angle rotations", () => {
@@ -58,9 +58,10 @@ test("supports four right-angle rotations", () => {
   );
 });
 
-test("keeps full-size crop positions centered without unnecessary translation", () => {
+test("moves a full-size frame with horizontal and vertical positions", () => {
   assert.equal(
     getCropCssTransform({ fitMode: "fill", zoom: 1, positionX: 0, positionY: 100 }),
-    "scale(1)",
+    "translate(50.00%, -50.00%) scale(1)",
   );
+  assert.equal(getCropObjectPosition({ fitMode: "fill", zoom: 1, positionX: 0, positionY: 100 }), "50% 50%");
 });
