@@ -36,6 +36,30 @@ export interface ProjectTrack {
   audioEnabled?: boolean;
 }
 
+/**
+ * Remove empty duplicate lanes after editing. Keep one anchor track per media
+ * type (so the timeline always has a place to drop that type), while preserving
+ * every track that still contains clips.
+ */
+export function pruneEmptyTracks(
+  tracks: readonly ProjectTrack[],
+  clips: readonly TimelineClip[],
+): ProjectTrack[] {
+  const occupiedTrackIds = new Set(
+    clips.map((clip) => clip.trackId ?? "track-video-main"),
+  );
+  const keptAnchorKinds = new Set<TrackKind>();
+
+  return tracks.filter((track) => {
+    if (!keptAnchorKinds.has(track.kind)) {
+      keptAnchorKinds.add(track.kind);
+      return true;
+    }
+    return occupiedTrackIds.has(track.id);
+  });
+}
+
+
 export interface ProjectDocument {
   format: typeof PROJECT_FORMAT;
   version: typeof PROJECT_VERSION;
