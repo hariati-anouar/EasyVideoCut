@@ -56,6 +56,15 @@ export function timelinePixelsToTime(
   return Math.max(0, pixels) / pixelsPerSecond;
 }
 
+/** Convert a signed horizontal drag distance without clamping leftward movement. */
+export function timelineDeltaPixelsToTime(
+  pixels: number,
+  pixelsPerSecond = TIMELINE_PIXELS_PER_SECOND,
+): number {
+  if (!Number.isFinite(pixels) || !Number.isFinite(pixelsPerSecond) || pixelsPerSecond <= 0) return 0;
+  return pixels / pixelsPerSecond;
+}
+
 export function timelineTimeToPixels(
   seconds: number,
   pixelsPerSecond = TIMELINE_PIXELS_PER_SECOND,
