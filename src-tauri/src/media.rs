@@ -708,6 +708,16 @@ mod tests {
     }
 
     #[test]
+    fn full_size_video_frame_can_be_positioned_with_crop_offsets() {
+        let mut value = segment();
+        value.position_x = 0.0;
+        value.position_y = 100.0;
+        let filter = build_video_filter(&value, 1920, 1080);
+        assert!(filter.contains("pad=w='max(iw,3840)':h='max(ih,2160)'"));
+        assert!(filter.contains("crop=1920:1080:x=(in_w-out_w)*0.0000:y=(in_h-out_h)*1.0000"));
+    }
+
+    #[test]
     fn fit_filter_adds_padding_without_stretching() {
         let mut value = segment();
         value.fit_mode = CropFitMode::Fit;
