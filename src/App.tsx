@@ -719,13 +719,16 @@ export default function App() {
           overlay: { ...drag.initialOverlay, scale },
         });
       } else {
-        const zoom = Math.min(3, Math.max(0.25, drag.initialCrop.zoom + (deltaX + deltaY) / (2 * drag.frameWidth) * 3));
+        const requestedZoom = Math.min(3, Math.max(0.25, drag.initialCrop.zoom + (deltaX + deltaY) / (2 * drag.frameWidth)));
+        const snappedToFit = requestedZoom >= 0.97 && requestedZoom <= 1.03;
+        const zoom = snappedToFit ? 1 : requestedZoom;
         setPreviewTransformDraft({
           clipId: clip.id,
           crop: {
             ...drag.initialCrop,
             zoom,
             fitMode: zoom > 1 ? "fill" : "fit",
+            ...(snappedToFit ? { positionX: 50, positionY: 50 } : {}),
           },
           overlay: drag.initialOverlay,
         });
