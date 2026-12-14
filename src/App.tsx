@@ -13,6 +13,8 @@ import {
   timelinePixelsToTime,
   timelineDeltaPixelsToTime,
   timelineTimeToPixels,
+  snapTimeToPoints,
+  snapClipStartTime,
   TIMELINE_PIXELS_PER_SECOND,
   MIN_TIMELINE_PIXELS_PER_SECOND,
   MAX_TIMELINE_PIXELS_PER_SECOND,
@@ -225,6 +227,7 @@ export default function App() {
   });
   const [playhead, setPlayhead] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [snapEnabled, setSnapEnabled] = useState(true);
   const [message, setMessage] = useState("Import video, images, or audio to start editing.");
   const [mediaTools, setMediaTools] = useState({ ready: false, message: "Checking FFmpeg and FFprobe…" });
   const [projectName, setProjectName] = useState("Untitled project");
@@ -693,12 +696,28 @@ export default function App() {
     }
   }
 
+  function getSnapThresholdSeconds() {
+    return Math.max(0.08, Math.min(0.45, 8 / timelinePixelsPerSecond));
+  }
+
+  function getTimelineSnapPoints(excludeClipId?: string) {
+    return clipsRef.current
+      .filter((clip) => clip.id !== excludeClipId)
+      .flatMap((clip) => [clip.timelineStart, getClipEnd(clip)]);
+  }
+
+  function snapTimelineTime(value: number, excludeClipId?: string) {
+    if (!snapEnabled) return value;
+    return snapTimeToPoints(value, getTimelineSnapPoints(excludeClipId), getSnapThresholdSeconds());
+  }
+
   function updatePlayhead(value: number) {
     setPlayhead(Math.max(0, Math.min(value, timelineCanvasDuration)));
   }
 
   function updatePlayheadFromTrackPointer(clientX: number, trackBoundsLeft: number) {
-    updatePlayhead(timelinePixelsToTime(clientX - trackBoundsLeft, timelinePixelsPerSecond));
+    const rawTime = timelinePixelsToTime(clientX - trackBoundsLeft, timelinePixelsPerSecond);
+    updatePlayhead(snapTimelineTime(rawTime));
   }
 
   function updatePlayheadFromHandlePointer(clientX: number) {
@@ -706,7 +725,8 @@ export default function App() {
     if (!timeline) return;
     const bounds = timeline.getBoundingClientRect();
     const timelineX = clientX - bounds.left + timeline.scrollLeft - TIMELINE_LABEL_WIDTH;
-    updatePlayhead(timelinePixelsToTime(timelineX, timelinePixelsPerSecond));
+    const rawTime = timelinePixelsToTime(timelineX, timelinePixelsPerSecond);
+    updatePlayhead(snapTimelineTime(rawTime));
   }
 
   function startPlayheadDrag(event: ReactPointerEvent<HTMLButtonElement>) {
@@ -765,14 +785,18 @@ export default function App() {
           ? 0
           : Math.max(0, drag.initialClip.timelineStart - drag.initialClip.sourceStart);
         const maximumStart = getClipEnd(drag.initialClip) - MIN_CLIP_DURATION_SECONDS;
-        const nextStart = Math.min(maximumStart, Math.max(minimumStart, drag.initialClip.timelineStart + delta));
+        const rawStart = Math.min(maximumStart, Math.max(minimumStart, drag.initialClip.timelineStart + delta));
+        const snappedStart = snapTimelineTime(rawStart, drag.clipId);
+        const nextStart = Math.min(maximumStart, Math.max(minimumStart, snappedStart));
         nextClip = resizeClipStartAtTime(drag.initialClip, nextStart, item.kind === "image");
       } else {
         const minimumEnd = drag.initialClip.timelineStart + MIN_CLIP_DURATION_SECONDS;
         const maximumEnd = item.kind === "image"
           ? Number.POSITIVE_INFINITY
           : drag.initialClip.timelineStart + Math.max(0, item.durationSeconds - drag.initialClip.sourceStart);
-        const nextEnd = Math.min(maximumEnd, Math.max(minimumEnd, getClipEnd(drag.initialClip) + delta));
+        const rawEnd = Math.min(maximumEnd, Math.max(minimumEnd, getClipEnd(drag.initialClip) + delta));
+        const snappedEnd = snapTimelineTime(rawEnd, drag.clipId);
+        const nextEnd = Math.min(maximumEnd, Math.max(minimumEnd, snappedEnd));
         nextClip = resizeClipEndAtTime(
           drag.initialClip,
           nextEnd,
@@ -864,7 +888,17 @@ export default function App() {
       drag.insertBefore = false;
     }
 
-    drag.nextTimelineStart = Math.max(0, drag.startTimeline + timelineDeltaPixelsToTime(deltaX, timelinePixelsPerSecond));
+    const rawStart = Math.max(0, drag.startTimeline + timelineDeltaPixelsToTime(deltaX, timelinePixelsPerSecond));
+    drag.nextTimelineStart = snapEnabled
+      ? Math.max(0, snapClipStartTime(
+        rawStart,
+        getClipDuration(clip),
+        clipsRef.current,
+        clip.id,
+        [playhead],
+        getSnapThresholdSeconds(),
+      ))
+      : rawStart;
     setClipDragPreview({
       clipId: clip.id,
       timelineStart: drag.nextTimelineStart,
@@ -1174,9 +1208,22 @@ export default function App() {
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
-      if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
-      if (!(event.ctrlKey || event.metaKey)) return;
+      const isTextEntry = target && (
+        ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) ||
+        target.isContentEditable ||
+        target.closest('[contenteditable="true"]') !== null
+      );
+      if (isTextEntry || event.repeat) return;
+
       const key = event.key.toLowerCase();
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && (key === "delete" || key === "backspace")) {
+        if (selectedClipId) {
+          event.preventDefault();
+          deleteSelectedClip();
+        }
+        return;
+      }
+      if (!(event.ctrlKey || event.metaKey)) return;
       if (key === "z") {
         event.preventDefault();
         if (event.shiftKey) redoTimeline(); else undoTimeline();
@@ -1193,7 +1240,7 @@ export default function App() {
     };
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, [historyState, projectName, projectId, projectCreatedAt, projectPath, exportSettings]);
+  }, [historyState, projectName, projectId, projectCreatedAt, projectPath, exportSettings, selectedClipId, clips, playhead]);
 
   async function startExport() {
     if (!mediaTools.ready || !isTauri()) {
@@ -1505,9 +1552,23 @@ export default function App() {
                 <button onClick={undoTimeline} disabled={!historyState.canUndo} title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
                 <button onClick={redoTimeline} disabled={!historyState.canRedo} title="Redo (Ctrl+Y)" aria-label="Redo">↷</button>
                 <button onClick={trimStart} disabled={!selectedClip} title="Trim start" aria-label="Trim start">◧</button>
+                <button
+                  type="button"
+                  className={snapEnabled ? "snap-toggle active" : "snap-toggle"}
+                  aria-pressed={snapEnabled}
+                  title={snapEnabled ? "Snapping is on · click to turn off" : "Snapping is off · click to turn on"}
+                  aria-label={snapEnabled ? "Turn snapping off" : "Turn snapping on"}
+                  onClick={() => setSnapEnabled((enabled) => !enabled)}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M7 3v7a5 5 0 0 0 10 0V3" />
+                    <path d="M7 3H4v7a8 8 0 0 0 16 0V3h-3" />
+                    <path d="M4 6h3m10 0h3" />
+                  </svg>
+                </button>
                 <button onClick={splitAtPlayhead} disabled={!selectedClip} title="Split at playhead" aria-label="Split">✂</button>
                 <button onClick={trimEnd} disabled={!selectedClip} title="Trim end" aria-label="Trim end">◨</button>
-                <button className="delete-action" onClick={deleteSelectedClip} disabled={!selectedClip} title="Delete clip" aria-label="Delete">⌫</button>
+                <button className="delete-action" onClick={deleteSelectedClip} disabled={!selectedClip} title="Delete clip (Delete / Backspace)" aria-label="Delete clip">⌫</button>
                 <span className="toolbar-separator" />
                 <div className="timeline-zoom-controls" aria-label="Timeline zoom controls">
                   <button type="button" onClick={() => setTimelinePixelsPerSecond((value) => Math.max(MIN_TIMELINE_PIXELS_PER_SECOND, Math.round((value / 1.25) * 2) / 2))} disabled={timelinePixelsPerSecond <= MIN_TIMELINE_PIXELS_PER_SECOND} title="Zoom out">−</button>
