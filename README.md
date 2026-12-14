@@ -4,7 +4,7 @@
 
 EasyVideoCut is an early-stage, local-first video editor. The goal is to make the most common editing tasks approachable without the complexity of a professional editing workstation.
 
-> **Current prototype:** import multiple local videos, images, and audio files; arrange them on automatically created video, overlay, and audio layers; drag clips vertically to create tracks; delete tracks and their clips; trim or extend both clip edges; crop and resize clips; and save/reopen multi-source `.evc` projects. Export supports Original, 480p, 720p, 1080p, 2K, 4K, and 8K dimensions, Original/24/30/50/60/custom FPS, MP4, WebM, MKV, MOV, and audio-only MP3/WAV/AAC. FFmpeg and FFprobe must be installed and available on PATH.
+> **Current prototype:** import multiple local videos, images, and audio files; arrange them on video, overlay, and audio layers; move clips between existing tracks of the same media type or drag into empty space to create a new track; mix enabled video and audio tracks during playback; delete tracks and their clips; trim or extend both clip edges; crop and resize clips; and save/reopen multi-source `.evc` projects. Export supports Original, 480p, 720p, 1080p, 2K, 4K, and 8K dimensions, Original/24/30/50/60/custom FPS, MP4, WebM, MKV, MOV, and audio-only MP3/WAV/AAC. FFmpeg and FFprobe must be installed and available on PATH.
 
 > **Project portability:** project files store absolute paths to imported media. Keep every source file in the same location to reopen the project. Media relinking and portable project folders are future work.
 
@@ -24,10 +24,10 @@ EasyVideoCut is an early-stage, local-first video editor. The goal is to make th
 
 1. Import multiple video, image, and audio files into the media library.
 2. Click an item already in the Media Library to add another instance, or place new media on the video, overlay, and audio layers.
-3. Zoom the timeline in or out and scroll horizontally to reach later parts of long videos. Drag clips to move them between positions or tracks; dropping onto another clip inserts it and shifts later clips forward.
+3. Zoom the timeline in or out and scroll horizontally to reach later parts of long videos. Drag clips horizontally to move them in time, or drop them onto an existing track of the same media type; dropping onto another clip inserts it and shifts later clips forward. Dragging into empty space above or below a track creates a new matching track.
 4. Split, trim, select, and delete individual clips. Drag a clip vertically to create a matching track above or below its current row, and delete tracks from their headers. Drag either edge of video, image, or audio clips to trim or extend them. Drag the playhead handle above the tracks to seek. Use the Inspector or preview handles to resize and reposition visual clips.
 5. Save and reopen projects as `.evc` files. The original source files remain unchanged.
-6. Export video using MP4/H.264, WebM/VP9, MKV/FFV1, or MOV/ProRes 422, or export the timeline audio as MP3, WAV, or AAC.
+6. Enable or mute sound independently for each video or audio track; enabled tracks play together during timeline preview. Export video using MP4/H.264, WebM/VP9, MKV/FFV1, or MOV/ProRes 422, or export the timeline audio as MP3, WAV, or AAC.
 
 ## Export behavior
 
