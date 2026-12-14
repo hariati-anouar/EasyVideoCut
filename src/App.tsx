@@ -34,6 +34,7 @@ import {
   createEmptyProject,
   parseProjectDocument,
   serializeProjectDocument,
+  pruneEmptyTracks,
   type AspectRatio,
   type MediaKind,
   type ProjectDocument,
@@ -356,6 +357,8 @@ export default function App() {
   function commitClips(next: TimelineClip[]) {
     undoStackRef.current = [...undoStackRef.current, clipsRef.current].slice(-50);
     redoStackRef.current = [];
+    const compactTracks = pruneEmptyTracks(tracksRef.current, next);
+    if (compactTracks.length !== tracksRef.current.length) syncTracks(compactTracks);
     syncClips(next);
     syncHistoryState();
   }
