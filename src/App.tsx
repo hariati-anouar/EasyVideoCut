@@ -1316,7 +1316,7 @@ export default function App() {
               <label className="range-control"><span>Horizontal position <strong>{Math.round(selectedClip.overlay?.positionX ?? 50)}%</strong></span><input type="range" min="0" max="100" value={selectedClip.overlay?.positionX ?? 50} onChange={(event) => updateImageOverlay({ positionX: Number(event.target.value) })} /></label>
               <label className="range-control"><span>Vertical position <strong>{Math.round(selectedClip.overlay?.positionY ?? 50)}%</strong></span><input type="range" min="0" max="100" value={selectedClip.overlay?.positionY ?? 50} onChange={(event) => updateImageOverlay({ positionY: Number(event.target.value) })} /></label>
             </div>}
-            {selectedMedia.kind !== "image" && <div className="inspector-section">
+            {selectedMedia.kind === "video" && <div className="inspector-section">
               <div className="inspector-label">FRAME TRANSFORM</div>
               <div className="inspector-tabs">
                 <button type="button" className={transformTab === "resize" ? "selected" : ""} onClick={() => setTransformTab("resize")}>Resize</button>
