@@ -211,3 +211,58 @@ test("rejects image overlay settings outside the allowed range", () => {
   };
   assert.throws(() => parseProjectDocument(JSON.stringify(invalid)), /missing required or valid fields/);
 });
+
+
+test("preserves resize and rotation settings for a clip", () => {
+  const project = createEmptyProject("Rotated clip", "rotated-project");
+  project.media = [{ id: "media-1", fileName: "source.mp4", durationSeconds: 10 }];
+  project.clips = [{
+    id: "clip-1",
+    mediaId: "media-1",
+    sourceStart: 0,
+    sourceEnd: 5,
+    timelineStart: 0,
+    crop: { fitMode: "fill", zoom: 1.75, positionX: 25, positionY: 70, rotation: 90 },
+  }];
+
+  const parsed = parseProjectDocument(serializeProjectDocument(project));
+  assert.deepEqual(parsed.clips[0].crop, {
+    fitMode: "fill",
+    zoom: 1.75,
+    positionX: 25,
+    positionY: 70,
+    rotation: 90,
+  });
+});
+
+test("accepts old crop settings that do not contain a rotation property", () => {
+  const project = createEmptyProject("Older crop", "older-crop-project");
+  project.media = [{ id: "media-1", fileName: "source.mp4", durationSeconds: 10 }];
+  project.clips = [{
+    id: "clip-1",
+    mediaId: "media-1",
+    sourceStart: 0,
+    sourceEnd: 5,
+    timelineStart: 0,
+    crop: { fitMode: "fill", zoom: 1.5, positionX: 25, positionY: 70 },
+  }];
+
+  const parsed = parseProjectDocument(serializeProjectDocument(project));
+  assert.equal(parsed.clips[0].crop?.rotation, undefined);
+});
+
+test("accepts reducing a clip frame below its original size", () => {
+  const project = createEmptyProject("Reduced frame", "reduced-frame-project");
+  project.media = [{ id: "media-1", fileName: "source.mp4", durationSeconds: 10 }];
+  project.clips = [{
+    id: "clip-1",
+    mediaId: "media-1",
+    sourceStart: 0,
+    sourceEnd: 5,
+    timelineStart: 0,
+    crop: { fitMode: "fit", zoom: 0.5, positionX: 50, positionY: 50 },
+  }];
+
+  const parsed = parseProjectDocument(serializeProjectDocument(project));
+  assert.equal(parsed.clips[0].crop?.zoom, 0.5);
+});
