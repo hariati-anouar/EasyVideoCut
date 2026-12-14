@@ -24,6 +24,8 @@ import {
   resizeClipEndAtTime,
   getClipDuration,
   getClipEnd,
+  snapTimeToPoints,
+  snapClipStartTime,
   type TimelineClip,
 } from "../src/core/timeline.ts";
 
@@ -274,4 +276,33 @@ test("resizes the left and right edges of video, audio, and still-image clips", 
   assert.equal(getClipDuration(extendedRight), 15);
   assert.throws(() => resizeClipStartAtTime(image, 25, true), /at least 0.04/);
   assert.throws(() => resizeClipEndAtTime(image, 20), /at least 0.04/);
+});
+
+
+test("snaps the playhead to the nearest clip edge only within the magnetic range", () => {
+  assert.equal(snapTimeToPoints(5.08, [2, 5, 7], 0.1), 5);
+  assert.equal(snapTimeToPoints(5.2, [2, 5, 7], 0.1), 5.2);
+  assert.equal(snapTimeToPoints(4.94, [5, 4.96], 0.1), 4.96);
+});
+
+test("snaps either edge of a moving clip to other track and media boundaries or the playhead", () => {
+  const moving: TimelineClip = {
+    id: "moving", mediaId: "video", trackId: "video-1",
+    sourceStart: 0, sourceEnd: 5, timelineStart: 20,
+  };
+  const image: TimelineClip = {
+    id: "image", mediaId: "still", trackId: "overlay-1",
+    sourceStart: 0, sourceEnd: 4, timelineStart: 10,
+  };
+  const audio: TimelineClip = {
+    id: "audio", mediaId: "sound", trackId: "audio-1",
+    sourceStart: 0, sourceEnd: 3, timelineStart: 30,
+  };
+
+  // Leading edge snaps to the image's end at 14.
+  assert.equal(snapClipStartTime(13.9, 5, [moving, image, audio], "moving", [], 0.15), 14);
+  // Trailing edge snaps to the audio's start at 30 (30 - 5 = 25).
+  assert.equal(snapClipStartTime(25.1, 5, [moving, image, audio], "moving", [], 0.15), 25);
+  // Either clip edge can snap to the playhead, even when there are no other clips nearby.
+  assert.equal(snapClipStartTime(40.1, 5, [moving], "moving", [45], 0.15), 40);
 });
