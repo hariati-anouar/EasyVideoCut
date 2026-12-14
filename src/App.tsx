@@ -3,6 +3,8 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
   findClipAtTimelineTime,
+  MIN_CLIP_DURATION_SECONDS,
+  setImageClipDuration,
   getClipDuration,
   getClipEnd,
   getTimelineDuration,
@@ -81,6 +83,13 @@ type ClipDragState = {
   nextTimelineStart: number;
   moved: boolean;
 };
+type ImageClipResizeDrag = {
+  clipId: string;
+  startX: number;
+  initialDuration: number;
+  nextDuration: number;
+  moved: boolean;
+};
 type PreviewTransformDraft = {
   clipId: string;
   crop: CropTransform;
@@ -100,7 +109,8 @@ type PreviewTransformDrag = {
 };
 
 const ratios: AspectRatio[] = ["16:9", "9:16", "1:1", "4:5"];
-const initialTrack: ProjectTrack = { id: DEFAULT_VIDEO_TRACK_ID, name: "Video 1", kind: "video" };
+const TIMELINE_LABEL_WIDTH = 112;
+const initialTrack: ProjectTrack = { id: DEFAULT_VIDEO_TRACK_ID, name: "Video 1", kind: "video", visible: true, audioEnabled: true };
 const formatTime = (seconds: number) => {
   if (!Number.isFinite(seconds)) return "00:00";
   const safe = Math.max(0, seconds);
@@ -173,6 +183,7 @@ export default function App() {
   const timelineScrollRef = useRef<HTMLDivElement>(null);
   const previewFrameRef = useRef<HTMLDivElement>(null);
   const clipDragRef = useRef<ClipDragState | null>(null);
+  const imageClipResizeRef = useRef<ImageClipResizeDrag | null>(null);
   const previewDragRef = useRef<PreviewTransformDrag | null>(null);
   const playheadDragRef = useRef(false);
   const mediaRef = useRef<MediaItem[]>([]);
@@ -190,6 +201,7 @@ export default function App() {
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [draggedClipId, setDraggedClipId] = useState<string | null>(null);
   const [clipDragPreview, setClipDragPreview] = useState<{ clipId: string; timelineStart: number } | null>(null);
+  const [clipResizePreview, setClipResizePreview] = useState<{ clipId: string; duration: number } | null>(null);
   const [previewTransformDraft, setPreviewTransformDraft] = useState<PreviewTransformDraft | null>(null);
   const [timelinePixelsPerSecond, setTimelinePixelsPerSecond] = useState(TIMELINE_PIXELS_PER_SECOND);
   const [transformTab, setTransformTab] = useState<"resize" | "crop">("resize");
@@ -214,7 +226,12 @@ export default function App() {
   const [exporting, setExporting] = useState(false);
 
   const duration = getTimelineDuration(clips);
-  const timelineCanvasDuration = getTimelineCanvasDuration(clips);
+  const clipsForTimelineLayout = clipResizePreview
+    ? clips.map((clip) => clip.id === clipResizePreview.clipId
+      ? { ...clip, sourceEnd: clip.sourceStart + clipResizePreview.duration }
+      : clip)
+    : clips;
+  const timelineCanvasDuration = getTimelineCanvasDuration(clipsForTimelineLayout);
   const timelineCanvasWidth = timelineTimeToPixels(timelineCanvasDuration, timelinePixelsPerSecond);
   const rulerStepSeconds = Math.max(5, Math.ceil(80 / timelinePixelsPerSecond / 5) * 5);
   const rulerTicks = Array.from(
@@ -250,7 +267,9 @@ export default function App() {
     media.find((item) => item.id === clip.mediaId)?.kind === "video",
   ) ?? null;
   const selectedPreviewClip = selectedClip
-    ? activeClips.find((clip) => clip.id === selectedClip.id && activeVisualClips.some((item) => item.id === clip.id)) ?? null
+    ? activeClips.find((clip) => clip.id === selectedClip.id &&
+      activeVisualClips.some((item) => item.id === clip.id) &&
+      tracks.find((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.visible !== false) ?? null
     : null;
   const selectedPreviewCrop = selectedPreviewClip
     ? (previewTransformDraft?.clipId === selectedPreviewClip.id ? previewTransformDraft.crop : selectedPreviewClip.crop ?? DEFAULT_CROP_TRANSFORM)
@@ -267,6 +286,21 @@ export default function App() {
   function syncTracks(next: ProjectTrack[]) {
     tracksRef.current = next;
     setTracks(next);
+  }
+  function toggleTrackVisibility(trackId: string) {
+    const track = tracksRef.current.find((item) => item.id === trackId);
+    if (!track || track.kind !== "video") return;
+    const visible = track.visible === false;
+    syncTracks(tracksRef.current.map((item) => item.id === trackId ? { ...item, visible } : item));
+    setMessage(visible ? track.name + " is visible." : track.name + " is hidden.");
+  }
+  function toggleTrackAudio(trackId: string) {
+    const track = tracksRef.current.find((item) => item.id === trackId);
+    if (!track || track.kind !== "video") return;
+    const audioEnabled = track.audioEnabled === false;
+    syncTracks(tracksRef.current.map((item) => item.id === trackId ? { ...item, audioEnabled } : item));
+    setMessage(audioEnabled ? track.name + " audio enabled." : track.name + " audio muted.");
+  }
   }
   function syncClips(next: TimelineClip[]) {
     clipsRef.current = next;
@@ -307,6 +341,7 @@ export default function App() {
         : kind === "overlay" ? `Overlay ${sameKind.length + 1}`
           : `Audio ${sameKind.length + 1}`,
       kind,
+      ...(kind === "video" ? { visible: true, audioEnabled: true } : {}),
     };
     syncTracks([...tracksRef.current, track]);
     setMessage(`${track.name} added.`);
@@ -326,6 +361,7 @@ export default function App() {
           id: makeId(),
           name: kind === "video" ? "Video 1" : kind === "image" ? "Overlay 1" : "Audio 1",
           kind: kind === "video" ? "video" : kind === "image" ? "overlay" : "audio",
+          ...(kind === "video" ? { visible: true, audioEnabled: true } : {}),
         };
         syncTracks([...tracksRef.current, track]);
       }
@@ -373,6 +409,7 @@ export default function App() {
           : kind === "overlay" ? `Overlay ${sameKind.length + 1}`
             : `Audio ${sameKind.length + 1}`,
         kind,
+        ...(kind === "video" ? { visible: true, audioEnabled: true } : {}),
       };
       syncTracks([...tracksRef.current, track]);
     }
@@ -439,7 +476,7 @@ export default function App() {
 
   function updateResize(percent: number) {
     if (!selectedClip) return;
-    const value = Math.max(25, Math.min(300, Math.round(percent)));
+    const value = Math.max(25, Math.min(1000, Math.round(percent)));
     const snappedToFit = value >= 97 && value <= 103;
     const zoom = snappedToFit ? 1 : value / 100;
     updateCrop({
@@ -660,7 +697,7 @@ export default function App() {
     const timeline = timelineScrollRef.current;
     if (!timeline) return;
     const bounds = timeline.getBoundingClientRect();
-    const timelineX = clientX - bounds.left + timeline.scrollLeft - 64;
+    const timelineX = clientX - bounds.left + timeline.scrollLeft - TIMELINE_LABEL_WIDTH;
     updatePlayhead(timelinePixelsToTime(timelineX, timelinePixelsPerSecond));
   }
 
@@ -680,6 +717,39 @@ export default function App() {
   function finishPlayheadDrag(event: ReactPointerEvent<HTMLButtonElement>) {
     if (!playheadDragRef.current) return;
     playheadDragRef.current = false;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  }
+
+  function beginImageClipResize(event: ReactPointerEvent<HTMLSpanElement>, clip: TimelineClip) {
+    if (event.button !== 0) return;
+    const item = mediaRef.current.find((source) => source.id === clip.mediaId);
+    if (item?.kind !== "image") return;
+    event.preventDefault(); event.stopPropagation(); event.currentTarget.setPointerCapture(event.pointerId);
+    const currentDuration = getClipDuration(clip);
+    imageClipResizeRef.current = { clipId: clip.id, startX: event.clientX, initialDuration: currentDuration, nextDuration: currentDuration, moved: false };
+    setSelectedClipId(clip.id);
+    setClipResizePreview({ clipId: clip.id, duration: currentDuration });
+  }
+  function moveImageClipResize(event: ReactPointerEvent<HTMLSpanElement>) {
+    const drag = imageClipResizeRef.current; if (!drag) return;
+    event.preventDefault(); event.stopPropagation();
+    const delta = timelineDeltaPixelsToTime(event.clientX - drag.startX, timelinePixelsPerSecond);
+    drag.nextDuration = Math.max(MIN_CLIP_DURATION_SECONDS, drag.initialDuration + delta);
+    drag.moved = Math.abs(drag.nextDuration - drag.initialDuration) >= 0.01;
+    setClipResizePreview({ clipId: drag.clipId, duration: drag.nextDuration });
+  }
+  function finishImageClipResize(event: ReactPointerEvent<HTMLSpanElement>) {
+    const drag = imageClipResizeRef.current; if (!drag) return;
+    event.preventDefault(); event.stopPropagation();
+    if (drag.moved) {
+      const target = clipsRef.current.find((clip) => clip.id === drag.clipId);
+      if (target) {
+        const updated = setImageClipDuration(target, drag.nextDuration);
+        commitClips(clipsRef.current.map((clip) => clip.id === updated.id ? updated : clip));
+        setMessage("Image duration set to " + formatTime(getClipDuration(updated)) + ".");
+      }
+    }
+    imageClipResizeRef.current = null; setClipResizePreview(null);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   }
 
@@ -777,7 +847,7 @@ export default function App() {
           overlay: { ...drag.initialOverlay, scale },
         });
       } else {
-        const requestedZoom = Math.min(3, Math.max(0.25, drag.initialCrop.zoom + (deltaX + deltaY) / (2 * drag.frameWidth)));
+        const requestedZoom = Math.min(10, Math.max(0.25, drag.initialCrop.zoom + (deltaX + deltaY) / (2 * drag.frameWidth)));
         const snappedToFit = requestedZoom >= 0.97 && requestedZoom <= 1.03;
         const zoom = snappedToFit ? 1 : requestedZoom;
         setPreviewTransformDraft({
@@ -1023,24 +1093,29 @@ export default function App() {
             path: item.path,
             kind: item.kind,
           })),
-          clips: clipsRef.current.map((clip) => ({
-            mediaId: clip.mediaId,
-            trackId: clip.trackId ?? DEFAULT_VIDEO_TRACK_ID,
-            trackKind: tracksRef.current.find((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.kind ?? "video",
-            trackOrder: Math.max(0, orderedTracks.findIndex((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))),
-            audioEnabled: clip.audioEnabled !== false,
-            sourceStart: clip.sourceStart,
-            sourceEnd: clip.sourceEnd,
-            timelineStart: clip.timelineStart,
-            fitMode: clip.crop?.fitMode ?? "fit",
-            zoom: clip.crop?.zoom ?? 1,
-            rotationDegrees: clip.crop?.rotation ?? 0,
-            positionX: clip.crop?.positionX ?? 50,
-            positionY: clip.crop?.positionY ?? 50,
-            overlayScale: clip.overlay?.scale ?? DEFAULT_IMAGE_OVERLAY.scale,
-            overlayPositionX: clip.overlay?.positionX ?? DEFAULT_IMAGE_OVERLAY.positionX,
-            overlayPositionY: clip.overlay?.positionY ?? DEFAULT_IMAGE_OVERLAY.positionY,
-          })),
+          clips: clipsRef.current.map((clip) => {
+            const track = tracksRef.current.find((item) => item.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
+            const trackKind = track?.kind ?? "video";
+            return {
+              mediaId: clip.mediaId,
+              trackId: clip.trackId ?? DEFAULT_VIDEO_TRACK_ID,
+              trackKind,
+              trackOrder: Math.max(0, orderedTracks.findIndex((item) => item.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))),
+              videoEnabled: trackKind !== "audio" && track?.visible !== false,
+              audioEnabled: clip.audioEnabled !== false && (trackKind !== "video" || track?.audioEnabled !== false),
+              sourceStart: clip.sourceStart,
+              sourceEnd: clip.sourceEnd,
+              timelineStart: clip.timelineStart,
+              fitMode: clip.crop?.fitMode ?? "fit",
+              zoom: clip.crop?.zoom ?? 1,
+              rotationDegrees: clip.crop?.rotation ?? 0,
+              positionX: clip.crop?.positionX ?? 50,
+              positionY: clip.crop?.positionY ?? 50,
+              overlayScale: clip.overlay?.scale ?? DEFAULT_IMAGE_OVERLAY.scale,
+              overlayPositionX: clip.overlay?.positionX ?? DEFAULT_IMAGE_OVERLAY.positionX,
+              overlayPositionY: clip.overlay?.positionY ?? DEFAULT_IMAGE_OVERLAY.positionY,
+            };
+          }),
           outputPath,
           width: size.width,
           height: size.height,
@@ -1063,6 +1138,9 @@ export default function App() {
   }
   function trackLabel(track: ProjectTrack) {
     return track.name.toUpperCase();
+  }
+  function isTrackVisible(trackId: string) {
+    return tracks.find((track) => track.id === trackId)?.visible !== false;
   }
 
   return (
@@ -1138,6 +1216,7 @@ export default function App() {
                     onClick={() => setSelectedClipId(clip.id)}
                     style={{
                       zIndex: trackOrder + 1,
+                      display: isTrackVisible(clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) ? undefined : "none",
                       left: `${(1 - overlay.scale) * overlay.positionX}%`,
                       top: `${(1 - overlay.scale) * overlay.positionY}%`,
                       width: `${overlay.scale * 100}%`,
@@ -1157,11 +1236,12 @@ export default function App() {
                     else videoRefs.current.delete(clip.id);
                   }}
                   src={item.url}
-                  muted={!isMaster || clip.audioEnabled === false}
+                  muted={clip.audioEnabled === false || tracks.find((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.audioEnabled === false}
                   playsInline
                   preload="auto"
                   style={{
                     zIndex: trackOrder + 1,
+                     display: isTrackVisible(clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) ? undefined : "none",
                     objectFit: clipCrop.fitMode === "fit" ? "contain" : "cover",
                     objectPosition: getCropObjectPosition(clipCrop),
                     transform: getCropCssTransform(clipCrop),
@@ -1310,7 +1390,7 @@ export default function App() {
               </div>
             </div>
             <div className="timeline-scroll" ref={timelineScrollRef}>
-              <div className="timeline-ruler" style={{ width: `${timelineCanvasWidth + 64}px` }}>
+              <div className="timeline-ruler" style={{ width: `${timelineCanvasWidth + TIMELINE_LABEL_WIDTH}px` }}>
                 <div className="ruler-label-spacer">TIME</div>
                 <div
                   className="ruler-track"
@@ -1324,10 +1404,20 @@ export default function App() {
                   >{formatTime(time)}</span>)}
                 </div>
               </div>
-              <div className="track-list" style={{ width: `${timelineCanvasWidth + 64}px` }}>
+              <div className="track-list" style={{ width: `${timelineCanvasWidth + TIMELINE_LABEL_WIDTH}px` }}>
                 {orderedTracks.map((track) => (
                   <div className="track-area" key={track.id} data-track-id={track.id}>
-                    <div className="track-label">{trackLabel(track)}</div>
+                    <div className="track-label">
+                      <span className="track-label-name">{trackLabel(track)}</span>
+                      {track.kind === "video" && <div className="track-controls">
+                        <button type="button" className={track.visible === false ? "track-control off" : "track-control"} title={track.visible === false ? "Show this video track" : "Hide this video track"} aria-label={track.visible === false ? "Show video track" : "Hide video track"} onClick={() => toggleTrackVisibility(track.id)}>
+                          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" />{track.visible === false && <path d="M4 4l16 16" />}</svg>
+                        </button>
+                        <button type="button" className={track.audioEnabled === false ? "track-control off" : "track-control"} title={track.audioEnabled === false ? "Enable this video audio" : "Mute this video audio"} aria-label={track.audioEnabled === false ? "Enable video audio" : "Mute video audio"} onClick={() => toggleTrackAudio(track.id)}>
+                          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9H3Z" />{track.audioEnabled === false ? <path d="m17 9 5 6m0-6-5 6" /> : <><path d="M16 9a4 4 0 0 1 0 6" /><path d="M18.5 6a8 8 0 0 1 0 12" /></>}</svg>
+                        </button>
+                      </div>}
+                    </div>
                     <div
                       className={`track-content track-${track.kind}`}
                       data-track-id={track.id}
@@ -1339,7 +1429,8 @@ export default function App() {
                         if (!item) return null;
                         const timelineStart = clipDragPreview?.clipId === clip.id ? clipDragPreview.timelineStart : clip.timelineStart;
                         const left = timelineTimeToPixels(timelineStart, timelinePixelsPerSecond);
-                        const width = timelineTimeToPixels(getClipDuration(clip), timelinePixelsPerSecond);
+                         const clipDuration = clipResizePreview?.clipId === clip.id ? clipResizePreview.duration : getClipDuration(clip);
+                         const width = timelineTimeToPixels(clipDuration, timelinePixelsPerSecond);
                         return <button
                           key={clip.id}
                           type="button"
@@ -1354,7 +1445,13 @@ export default function App() {
                         >
                           <span className="clip-film">{mediaIcon(item.kind)}</span>
                           <span>{item.fileName}</span>
-                          <small>{formatTime(getClipDuration(clip))}</small>
+                           <small>{formatTime(clipDuration)}</small>
+                           {item.kind === "image" && <span className="clip-resize-handle"
+                             title="Drag to extend or shorten this image" role="slider" aria-label="Image clip duration"
+                             aria-valuetext={formatTime(clipDuration)}
+                             onPointerDown={(event) => beginImageClipResize(event, clip)}
+                             onPointerMove={moveImageClipResize} onPointerUp={finishImageClipResize}
+                             onPointerCancel={finishImageClipResize} onClick={(event) => event.stopPropagation()} />}
                         </button>;
                       })}
                     </div>
@@ -1364,7 +1461,7 @@ export default function App() {
               <div
                 className="timeline-playhead"
                 style={{
-                  left: `${64 + timelineTimeToPixels(playhead, timelinePixelsPerSecond)}px`,
+                  left: `${TIMELINE_LABEL_WIDTH + timelineTimeToPixels(playhead, timelinePixelsPerSecond)}px`,
                   height: `${28 + orderedTracks.length * 43 + Math.max(0, orderedTracks.length - 1) * 6}px`,
                 }}
               >
@@ -1400,7 +1497,7 @@ export default function App() {
             </div>
             {selectedMedia.kind === "image" && !selectedTrackIsAudio && <div className="inspector-section">
               <div className="inspector-label">IMAGE OVERLAY</div>
-              <label className="range-control"><span>Size <strong>{Math.round((selectedClip.overlay?.scale ?? DEFAULT_IMAGE_OVERLAY.scale) * 100)}%</strong></span><input type="range" min="10" max="300" step="1" value={Math.round((selectedClip.overlay?.scale ?? DEFAULT_IMAGE_OVERLAY.scale) * 100)} onChange={(event) => updateImageOverlay({ scale: Number(event.target.value) / 100 })} /></label>
+              <label className="range-control"><span>Size <strong>{Math.round((selectedClip.overlay?.scale ?? DEFAULT_IMAGE_OVERLAY.scale) * 100)}%</strong></span><input type="range" min="10" max="1000" step="1" value={Math.round((selectedClip.overlay?.scale ?? DEFAULT_IMAGE_OVERLAY.scale) * 100)} onChange={(event) => updateImageOverlay({ scale: Number(event.target.value) / 100 })} /></label>
               <label className="range-control"><span>Horizontal position <strong>{Math.round(selectedClip.overlay?.positionX ?? 50)}%</strong></span><input type="range" min="0" max="100" value={selectedClip.overlay?.positionX ?? 50} onChange={(event) => updateImageOverlay({ positionX: Number(event.target.value) })} /></label>
               <label className="range-control"><span>Vertical position <strong>{Math.round(selectedClip.overlay?.positionY ?? 50)}%</strong></span><input type="range" min="0" max="100" value={selectedClip.overlay?.positionY ?? 50} onChange={(event) => updateImageOverlay({ positionY: Number(event.target.value) })} /></label>
             </div>}
@@ -1419,9 +1516,9 @@ export default function App() {
               {transformTab === "resize" ? <>
                 <label className="range-control">
                   <span>Frame size <strong>{Math.round(crop.zoom * 100)}%</strong></span>
-                  <input type="range" min="25" max="300" step="1" value={Math.round(crop.zoom * 100)} onChange={(event) => updateResize(Number(event.target.value))} />
+                  <input type="range" min="25" max="1000" step="1" value={Math.round(crop.zoom * 100)} onChange={(event) => updateResize(Number(event.target.value))} />
                 </label>
-                <p className="control-hint">100% snaps back to Fit. Below 100% makes the frame smaller; above 100% enlarges and crops it.</p>
+                <p className="control-hint">100% snaps back to Fit. Below 100% makes the frame smaller; above 100% enlarges and crops it, up to 1000%.</p>
               </> : <>
                 <div className="fit-mode-buttons">
                   <button type="button" className={crop.fitMode === "fit" ? "selected" : ""} onClick={() => setCropFitMode("fit")}>Fit</button>
