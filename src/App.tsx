@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import {
   findClipAtTimelineTime,
   MIN_CLIP_DURATION_SECONDS,
-  setImageClipDuration,
+  resizeClipStartAtTime,
+  resizeClipEndAtTime,
   getClipDuration,
   getClipEnd,
   getTimelineDuration,
@@ -79,15 +80,19 @@ type ClipDragState = {
   targetTrackId: string;
   startX: number;
   startY: number;
+  sourceRowCenterY: number;
   startTimeline: number;
   nextTimelineStart: number;
+  newTrack: ProjectTrack | null;
+  insertBefore: boolean;
   moved: boolean;
 };
-type ImageClipResizeDrag = {
+type ClipResizeDrag = {
   clipId: string;
+  edge: "start" | "end";
   startX: number;
-  initialDuration: number;
-  nextDuration: number;
+  initialClip: TimelineClip;
+  nextClip: TimelineClip;
   moved: boolean;
 };
 type PreviewTransformDraft = {
@@ -109,7 +114,7 @@ type PreviewTransformDrag = {
 };
 
 const ratios: AspectRatio[] = ["16:9", "9:16", "1:1", "4:5"];
-const TIMELINE_LABEL_WIDTH = 112;
+const TIMELINE_LABEL_WIDTH = 140;
 const initialTrack: ProjectTrack = { id: DEFAULT_VIDEO_TRACK_ID, name: "Video 1", kind: "video", visible: true, audioEnabled: true };
 const formatTime = (seconds: number) => {
   if (!Number.isFinite(seconds)) return "00:00";
@@ -183,7 +188,7 @@ export default function App() {
   const timelineScrollRef = useRef<HTMLDivElement>(null);
   const previewFrameRef = useRef<HTMLDivElement>(null);
   const clipDragRef = useRef<ClipDragState | null>(null);
-  const imageClipResizeRef = useRef<ImageClipResizeDrag | null>(null);
+  const clipResizeRef = useRef<ClipResizeDrag | null>(null);
   const previewDragRef = useRef<PreviewTransformDrag | null>(null);
   const playheadDragRef = useRef(false);
   const mediaRef = useRef<MediaItem[]>([]);
@@ -196,12 +201,15 @@ export default function App() {
   const [media, setMedia] = useState<MediaItem[]>([]);
   const [clips, setClips] = useState<TimelineClip[]>([]);
   const [tracks, setTracks] = useState<ProjectTrack[]>([initialTrack]);
-  const [addTrackMenuOpen, setAddTrackMenuOpen] = useState(false);
+
   const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [draggedClipId, setDraggedClipId] = useState<string | null>(null);
-  const [clipDragPreview, setClipDragPreview] = useState<{ clipId: string; timelineStart: number } | null>(null);
-  const [clipResizePreview, setClipResizePreview] = useState<{ clipId: string; duration: number } | null>(null);
+  const [clipDragPreview, setClipDragPreview] = useState<{
+    clipId: string; timelineStart: number; sourceTrackId: string;
+    newTrack: ProjectTrack | null; insertBefore: boolean;
+  } | null>(null);
+  const [clipResizePreview, setClipResizePreview] = useState<{ clipId: string; clip: TimelineClip } | null>(null);
   const [previewTransformDraft, setPreviewTransformDraft] = useState<PreviewTransformDraft | null>(null);
   const [timelinePixelsPerSecond, setTimelinePixelsPerSecond] = useState(TIMELINE_PIXELS_PER_SECOND);
   const [transformTab, setTransformTab] = useState<"resize" | "crop">("resize");
@@ -227,9 +235,7 @@ export default function App() {
 
   const duration = getTimelineDuration(clips);
   const clipsForTimelineLayout = clipResizePreview
-    ? clips.map((clip) => clip.id === clipResizePreview.clipId
-      ? { ...clip, sourceEnd: clip.sourceStart + clipResizePreview.duration }
-      : clip)
+    ? clips.map((clip) => clip.id === clipResizePreview.clipId ? clipResizePreview.clip : clip)
     : clips;
   const timelineCanvasDuration = getTimelineCanvasDuration(clipsForTimelineLayout);
   const timelineCanvasWidth = timelineTimeToPixels(timelineCanvasDuration, timelinePixelsPerSecond);
@@ -249,6 +255,15 @@ export default function App() {
     const order: Record<TrackKind, number> = { video: 0, overlay: 1, audio: 2 };
     return order[a.kind] - order[b.kind];
   }), [tracks]);
+  const timelineTracks = useMemo(() => {
+    const preview = clipDragPreview;
+    if (!preview?.newTrack) return orderedTracks;
+    const next = [...orderedTracks];
+    const sourceIndex = next.findIndex((track) => track.id === preview.sourceTrackId);
+    const insertAt = sourceIndex < 0 ? next.length : sourceIndex + (preview.insertBefore ? 0 : 1);
+    next.splice(insertAt, 0, preview.newTrack);
+    return next;
+  }, [orderedTracks, clipDragPreview]);
   const activeClips = useMemo(() => clips
     .filter((clip) => playhead >= clip.timelineStart && playhead < getClipEnd(clip))
     .sort((a, b) => (orderedTracks.findIndex((track) => track.id === (a.trackId ?? DEFAULT_VIDEO_TRACK_ID)))
@@ -259,13 +274,16 @@ export default function App() {
     const track = tracks.find((candidate) => candidate.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
     return (item?.kind === "video" || item?.kind === "image") && track?.kind !== "audio";
   });
-  const activeAudioClips = activeClips.filter((clip) =>
-    media.some((item) => item.id === clip.mediaId && (item.kind ?? "video") !== "image") &&
-    tracks.find((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.kind === "audio",
-  );
-  const masterVideoClip = activeVisualClips.find((clip) =>
-    media.find((item) => item.id === clip.mediaId)?.kind === "video",
-  ) ?? null;
+  const activeAudioClips = activeClips.filter((clip) => {
+    const track = tracks.find((item) => item.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
+    return media.some((item) => item.id === clip.mediaId && (item.kind ?? "video") !== "image") &&
+      track?.kind === "audio" && track.audioEnabled !== false;
+  });
+  const masterVideoClip = activeVisualClips.find((clip) => {
+    const track = tracks.find((item) => item.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
+    return media.find((item) => item.id === clip.mediaId)?.kind === "video" &&
+      clip.audioEnabled !== false && track?.audioEnabled !== false;
+  }) ?? null;
   const selectedPreviewClip = selectedClip
     ? activeClips.find((clip) => clip.id === selectedClip.id &&
       activeVisualClips.some((item) => item.id === clip.id) &&
@@ -289,17 +307,41 @@ export default function App() {
   }
   function toggleTrackVisibility(trackId: string) {
     const track = tracksRef.current.find((item) => item.id === trackId);
-    if (!track || track.kind !== "video") return;
+    if (!track || track.kind === "audio") return;
     const visible = track.visible === false;
     syncTracks(tracksRef.current.map((item) => item.id === trackId ? { ...item, visible } : item));
     setMessage(visible ? track.name + " is visible." : track.name + " is hidden.");
   }
   function toggleTrackAudio(trackId: string) {
     const track = tracksRef.current.find((item) => item.id === trackId);
-    if (!track || track.kind !== "video") return;
+    if (!track || track.kind === "overlay") return;
     const audioEnabled = track.audioEnabled === false;
     syncTracks(tracksRef.current.map((item) => item.id === trackId ? { ...item, audioEnabled } : item));
     setMessage(audioEnabled ? track.name + " audio enabled." : track.name + " audio muted.");
+  }
+  function createTrack(kind: TrackKind): ProjectTrack {
+    const sameKind = tracksRef.current.filter((track) => track.kind === kind);
+    const prefix = kind === "video" ? "Video" : kind === "overlay" ? "Overlay" : "Audio";
+    return {
+      id: makeId(),
+      name: `${prefix} ${sameKind.length + 1}`,
+      kind,
+      ...(kind !== "audio" ? { visible: true } : {}),
+      ...(kind !== "overlay" ? { audioEnabled: true } : {}),
+    };
+  }
+  function deleteTrack(trackId: string) {
+    const track = tracksRef.current.find((item) => item.id === trackId);
+    if (!track) return;
+    const trackClips = clipsRef.current.filter((clip) => (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === trackId);
+    if (trackClips.length && !window.confirm(`Delete ${track.name} and its ${trackClips.length} clip(s)?`)) return;
+    const nextTracks = tracksRef.current.filter((item) => item.id !== trackId);
+    const nextClips = clipsRef.current.filter((clip) => (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) !== trackId);
+    syncTracks(nextTracks);
+    commitClips(nextClips);
+    if (selectedClipId && trackClips.some((clip) => clip.id === selectedClipId)) setSelectedClipId(nextClips[0]?.id ?? null);
+    setPlayhead(Math.min(playhead, getTimelineDuration(nextClips)));
+    setMessage(`${track.name} deleted.`);
   }
   function syncClips(next: TimelineClip[]) {
     clipsRef.current = next;
@@ -330,20 +372,6 @@ export default function App() {
     setSelectedClipId(nextClips[0]?.id ?? null);
     setPlayhead(0);
     setPlaying(false);
-  }
-
-  function addTrack(kind: TrackKind) {
-    const sameKind = tracksRef.current.filter((track) => track.kind === kind);
-    const track: ProjectTrack = {
-      id: makeId(),
-      name: kind === "video" ? `Video ${sameKind.length + 1}`
-        : kind === "overlay" ? `Overlay ${sameKind.length + 1}`
-          : `Audio ${sameKind.length + 1}`,
-      kind,
-      ...(kind === "video" ? { visible: true, audioEnabled: true } : {}),
-    };
-    syncTracks([...tracksRef.current, track]);
-    setMessage(`${track.name} added.`);
   }
 
   async function addMediaSource(fileName: string, url: string, path: string | null, kind: MediaKind, restoredId?: string) {
