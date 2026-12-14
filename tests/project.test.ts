@@ -294,7 +294,8 @@ test("accepts and saves 1000 percent video and image sizing and track controls",
   ];
   project.tracks = [
     { id: "video-1", name: "Video 1", kind: "video", visible: false, audioEnabled: false },
-    { id: "overlay-1", name: "Overlay 1", kind: "overlay" },
+    { id: "overlay-1", name: "Overlay 1", kind: "overlay", visible: false },
+    { id: "audio-1", name: "Audio 1", kind: "audio", audioEnabled: false },
   ];
   project.clips = [
     { id: "v1", mediaId: "video", trackId: "video-1", sourceStart: 0, sourceEnd: 12, timelineStart: 0,
@@ -307,4 +308,6 @@ test("accepts and saves 1000 percent video and image sizing and track controls",
   assert.equal(parsed.clips[1].overlay?.scale, 10);
   assert.equal(parsed.tracks[0].visible, false);
   assert.equal(parsed.tracks[0].audioEnabled, false);
+  assert.equal(parsed.tracks[1].visible, false);
+  assert.equal(parsed.tracks[2].audioEnabled, false);
 });
