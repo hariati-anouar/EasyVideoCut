@@ -1201,7 +1201,7 @@ export default function App() {
                 <button onClick={() => addTrack("audio")} title="Add audio layer" aria-label="Add audio layer">＋A</button>
                 <span className="toolbar-separator" />
                 <div className="timeline-zoom-controls" aria-label="Timeline zoom controls">
-                  <button type="button" onClick={() => setTimelinePixelsPerSecond((value) => Math.max(MIN_TIMELINE_PIXELS_PER_SECOND, value / 1.25))} disabled={timelinePixelsPerSecond <= MIN_TIMELINE_PIXELS_PER_SECOND} title="Zoom out">−</button>
+                  <button type="button" onClick={() => setTimelinePixelsPerSecond((value) => Math.max(MIN_TIMELINE_PIXELS_PER_SECOND, Math.round((value / 1.25) * 2) / 2))} disabled={timelinePixelsPerSecond <= MIN_TIMELINE_PIXELS_PER_SECOND} title="Zoom out">−</button>
                   <input
                     aria-label="Timeline zoom"
                     title="Timeline zoom"
@@ -1212,7 +1212,7 @@ export default function App() {
                     value={timelinePixelsPerSecond}
                     onChange={(event) => setTimelinePixelsPerSecond(Number(event.target.value))}
                   />
-                  <button type="button" onClick={() => setTimelinePixelsPerSecond((value) => Math.min(MAX_TIMELINE_PIXELS_PER_SECOND, value * 1.25))} disabled={timelinePixelsPerSecond >= MAX_TIMELINE_PIXELS_PER_SECOND} title="Zoom in">＋</button>
+                  <button type="button" onClick={() => setTimelinePixelsPerSecond((value) => Math.min(MAX_TIMELINE_PIXELS_PER_SECOND, Math.round((value * 1.25) * 2) / 2))} disabled={timelinePixelsPerSecond >= MAX_TIMELINE_PIXELS_PER_SECOND} title="Zoom in">＋</button>
                 </div>
               </div>
             </div>
@@ -1270,7 +1270,10 @@ export default function App() {
               </div>
               <div
                 className="timeline-playhead"
-                style={{ left: `${64 + timelineTimeToPixels(playhead, timelinePixelsPerSecond)}px` }}
+                style={{
+                  left: `${64 + timelineTimeToPixels(playhead, timelinePixelsPerSecond)}px`,
+                  height: `${28 + orderedTracks.length * 43 + Math.max(0, orderedTracks.length - 1) * 6}px`,
+                }}
               >
                 <button
                   type="button"
