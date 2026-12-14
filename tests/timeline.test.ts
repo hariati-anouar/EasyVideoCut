@@ -20,6 +20,8 @@ import {
   trimClipEndAtTime,
   trimClipStartAtTime,
   setImageClipDuration,
+  resizeClipStartAtTime,
+  resizeClipEndAtTime,
   getClipDuration,
   getClipEnd,
   type TimelineClip,
@@ -235,4 +237,41 @@ test("extends or shortens a still image clip without depending on source media d
   const shortened = setImageClipDuration(extended, 2);
   assert.equal(getClipDuration(shortened), 2);
   assert.throws(() => setImageClipDuration(image, 0), /at least 0.04/);
+});
+
+test("resizes the left and right edges of video, audio, and still-image clips", () => {
+  const video: TimelineClip = {
+    id: "video", mediaId: "source-video", trackId: "video-1",
+    sourceStart: 4, sourceEnd: 14, timelineStart: 20,
+  };
+  const leftVideo = resizeClipStartAtTime(video, 23);
+  assert.equal(leftVideo.timelineStart, 23);
+  assert.equal(leftVideo.sourceStart, 7);
+  assert.equal(getClipEnd(leftVideo), 30);
+  const rightVideo = resizeClipEndAtTime(video, 32, 40);
+  assert.equal(rightVideo.sourceEnd, 16);
+  assert.equal(getClipDuration(rightVideo), 12);
+  assert.throws(() => resizeClipEndAtTime(video, 40, 14), /source media/);
+  assert.throws(() => resizeClipStartAtTime(video, 10), /source media/);
+
+  const audio: TimelineClip = { ...video, id: "audio", trackId: "audio-1" };
+  assert.equal(resizeClipStartAtTime(audio, 22).sourceStart, 6);
+  assert.equal(resizeClipEndAtTime(audio, 31, 40).sourceEnd, 15);
+
+  const image: TimelineClip = {
+    id: "image", mediaId: "source-image", trackId: "overlay-1",
+    sourceStart: 0, sourceEnd: 5, timelineStart: 20,
+  };
+  const extendedLeft = resizeClipStartAtTime(image, 17, true);
+  assert.equal(extendedLeft.timelineStart, 17);
+  assert.equal(extendedLeft.sourceStart, 0);
+  assert.equal(getClipDuration(extendedLeft), 8);
+  assert.equal(getClipEnd(extendedLeft), 25);
+  const shortenedLeft = resizeClipStartAtTime(image, 22, true);
+  assert.equal(shortenedLeft.timelineStart, 22);
+  assert.equal(getClipDuration(shortenedLeft), 3);
+  const extendedRight = resizeClipEndAtTime(image, 35);
+  assert.equal(getClipDuration(extendedRight), 15);
+  assert.throws(() => resizeClipStartAtTime(image, 25, true), /at least 0.04/);
+  assert.throws(() => resizeClipEndAtTime(image, 20), /at least 0.04/);
 });
