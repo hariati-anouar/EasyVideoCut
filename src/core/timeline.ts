@@ -34,8 +34,24 @@ export function getClipEnd(clip: TimelineClip): number {
   return clip.timelineStart + getClipDuration(clip);
 }
 
+export const TIMELINE_PIXELS_PER_SECOND = 64;
+export const TIMELINE_TAIL_SECONDS = 30;
+
 export function getTimelineDuration(clips: readonly TimelineClip[]): number {
   return clips.reduce((end, clip) => Math.max(end, getClipEnd(clip)), 0);
+}
+
+/** Keep timeline space available after the final clip for repositioning and new clips. */
+export function getTimelineCanvasDuration(clips: readonly TimelineClip[]): number {
+  return Math.max(TIMELINE_TAIL_SECONDS, getTimelineDuration(clips) + TIMELINE_TAIL_SECONDS);
+}
+
+export function timelinePixelsToTime(pixels: number): number {
+  return Math.max(0, pixels) / TIMELINE_PIXELS_PER_SECOND;
+}
+
+export function timelineTimeToPixels(seconds: number): number {
+  return Math.max(0, seconds) * TIMELINE_PIXELS_PER_SECOND;
 }
 
 export function getTrackDuration(clips: readonly TimelineClip[], trackId: string): number {
