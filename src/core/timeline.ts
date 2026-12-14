@@ -7,7 +7,7 @@ export interface ImageOverlayTransform {
 }
 
 export const MIN_IMAGE_OVERLAY_SCALE = 0.1;
-export const MAX_IMAGE_OVERLAY_SCALE = 3;
+export const MAX_IMAGE_OVERLAY_SCALE = 10;
 
 export const DEFAULT_IMAGE_OVERLAY: ImageOverlayTransform = {
   scale: 0.35,
@@ -192,6 +192,15 @@ export function trimClipEndAtTime(
     throw new RangeError("A clip must retain at least 0.04 seconds.");
   }
   return { ...clip, sourceEnd };
+}
+
+/** Change a still image's timeline duration without treating it as source footage. */
+export function setImageClipDuration(clip: TimelineClip, duration: number): TimelineClip {
+  assertValidClip(clip);
+  if (!Number.isFinite(duration) || duration < MIN_CLIP_DURATION_SECONDS) {
+    throw new RangeError("An image must remain at least 0.04 seconds long.");
+  }
+  return { ...clip, sourceEnd: clip.sourceStart + duration };
 }
 
 export function moveClip(
