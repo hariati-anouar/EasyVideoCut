@@ -29,6 +29,8 @@ import {
   MIN_IMAGE_OVERLAY_SCALE,
   MAX_IMAGE_OVERLAY_SCALE,
   extractAudioFromClip,
+  getImageOverlayPositionPercent,
+  snapImageOverlayOffsetToCenter,
   type ImageOverlayTransform,
   type TimelineClip,
 } from "./core/timeline";
@@ -49,6 +51,7 @@ import {
   getCropCssTransform,
   getCropObjectPosition,
   normalizeCropTransform,
+  snapCropPositionToCenter,
   type CropTransform,
 } from "./core/crop";
 import {
@@ -102,6 +105,7 @@ type PreviewTransformDraft = {
   clipId: string;
   crop: CropTransform;
   overlay: ImageOverlayTransform;
+  guides: { x: boolean; y: boolean };
 };
 type PreviewTransformDrag = {
   clipId: string;
@@ -118,6 +122,7 @@ type PreviewTransformDrag = {
 
 const ratios: AspectRatio[] = ["16:9", "9:16", "1:1", "4:5"];
 const TIMELINE_LABEL_WIDTH = 140;
+const PREVIEW_CENTER_SNAP_THRESHOLD_PX = 8;
 const initialTrack: ProjectTrack = { id: DEFAULT_VIDEO_TRACK_ID, name: "Video 1", kind: "video", visible: true, audioEnabled: true };
 const formatTime = (seconds: number) => {
   if (!Number.isFinite(seconds)) return "00:00";
@@ -299,6 +304,7 @@ export default function App() {
   const selectedPreviewOverlay = selectedPreviewClip
     ? (previewTransformDraft?.clipId === selectedPreviewClip.id ? previewTransformDraft.overlay : selectedPreviewClip.overlay ?? DEFAULT_IMAGE_OVERLAY)
     : DEFAULT_IMAGE_OVERLAY;
+  const selectedImagePosition = getImageOverlayPositionPercent(selectedPreviewOverlay);
 
 
   function syncMedia(next: MediaItem[]) {
@@ -1000,7 +1006,12 @@ export default function App() {
       moved: false,
     };
     setSelectedClipId(clip.id);
-    setPreviewTransformDraft({ clipId: clip.id, crop: initialCrop, overlay: initialOverlay });
+    setPreviewTransformDraft({
+      clipId: clip.id,
+      crop: initialCrop,
+      overlay: initialOverlay,
+      guides: { x: false, y: false },
+    });
     event.currentTarget.setPointerCapture(event.pointerId);
   }
 
@@ -1018,6 +1029,7 @@ export default function App() {
           clipId: clip.id,
           crop: drag.initialCrop,
           overlay: { ...drag.initialOverlay, scale },
+          guides: { x: false, y: false },
         });
       } else {
         const requestedZoom = Math.min(10, Math.max(0.25, drag.initialCrop.zoom + (deltaX + deltaY) / (2 * drag.frameWidth)));
@@ -1032,35 +1044,52 @@ export default function App() {
             ...(snappedToFit ? { positionX: 50, positionY: 50 } : {}),
           },
           overlay: drag.initialOverlay,
+          guides: { x: false, y: false },
         });
       }
       return;
     }
     if (drag.mediaKind === "image") {
-      const freeWidth = 1 - drag.initialOverlay.scale;
-      const freeHeight = 1 - drag.initialOverlay.scale;
+      const rawOffsetX = (drag.initialOverlay.offsetX ?? 0) + deltaX / drag.frameWidth * 100;
+      const rawOffsetY = (drag.initialOverlay.offsetY ?? 0) + deltaY / drag.frameHeight * 100;
+      const snappedOffsetX = snapEnabled
+        ? snapImageOverlayOffsetToCenter(
+          drag.initialOverlay, "x", rawOffsetX, drag.frameWidth, PREVIEW_CENTER_SNAP_THRESHOLD_PX,
+        )
+        : null;
+      const snappedOffsetY = snapEnabled
+        ? snapImageOverlayOffsetToCenter(
+          drag.initialOverlay, "y", rawOffsetY, drag.frameHeight, PREVIEW_CENTER_SNAP_THRESHOLD_PX,
+        )
+        : null;
       setPreviewTransformDraft({
         clipId: clip.id,
         crop: drag.initialCrop,
         overlay: {
           ...drag.initialOverlay,
-          positionX: Math.abs(freeWidth) < 0.01
-            ? drag.initialOverlay.positionX
-            : Math.min(100, Math.max(0, drag.initialOverlay.positionX + deltaX / (drag.frameWidth * freeWidth) * 100)),
-          positionY: Math.abs(freeHeight) < 0.01
-            ? drag.initialOverlay.positionY
-            : Math.min(100, Math.max(0, drag.initialOverlay.positionY + deltaY / (drag.frameHeight * freeHeight) * 100)),
+          offsetX: snappedOffsetX ?? rawOffsetX,
+          offsetY: snappedOffsetY ?? rawOffsetY,
         },
+        guides: { x: snappedOffsetX !== null, y: snappedOffsetY !== null },
       });
     } else {
+      const rawPositionX = Math.min(100, Math.max(0, drag.initialCrop.positionX - deltaX / drag.frameWidth * 100));
+      const rawPositionY = Math.min(100, Math.max(0, drag.initialCrop.positionY - deltaY / drag.frameHeight * 100));
+      const snappedPositionX = snapEnabled
+        ? snapCropPositionToCenter(rawPositionX, drag.initialCrop.zoom, drag.frameWidth, PREVIEW_CENTER_SNAP_THRESHOLD_PX)
+        : null;
+      const snappedPositionY = snapEnabled
+        ? snapCropPositionToCenter(rawPositionY, drag.initialCrop.zoom, drag.frameHeight, PREVIEW_CENTER_SNAP_THRESHOLD_PX)
+        : null;
       setPreviewTransformDraft({
         clipId: clip.id,
         crop: {
           ...drag.initialCrop,
-          positionX: Math.min(100, Math.max(0, drag.initialCrop.positionX - deltaX / drag.frameWidth * 100)),
-          positionY: Math.min(100, Math.max(0, drag.initialCrop.positionY - deltaY / drag.frameHeight * 100)),
+          positionX: snappedPositionX ?? rawPositionX,
+          positionY: snappedPositionY ?? rawPositionY,
         },
         overlay: drag.initialOverlay,
+        guides: { x: snappedPositionX !== null, y: snappedPositionY !== null },
       });
     }
   }
@@ -1350,6 +1379,8 @@ export default function App() {
               overlayScale: clip.overlay?.scale ?? DEFAULT_IMAGE_OVERLAY.scale,
               overlayPositionX: clip.overlay?.positionX ?? DEFAULT_IMAGE_OVERLAY.positionX,
               overlayPositionY: clip.overlay?.positionY ?? DEFAULT_IMAGE_OVERLAY.positionY,
+              overlayOffsetX: clip.overlay?.offsetX ?? 0,
+              overlayOffsetY: clip.overlay?.offsetY ?? 0,
             };
           }),
           outputPath,
@@ -1440,6 +1471,7 @@ export default function App() {
                   const overlay = previewTransformDraft?.clipId === clip.id
                     ? previewTransformDraft.overlay
                     : clip.overlay ?? DEFAULT_IMAGE_OVERLAY;
+                  const overlayPosition = getImageOverlayPositionPercent(overlay);
                   return <img
                     key={clip.id}
                     className={`preview-layer image-overlay ${selectedClipId === clip.id ? "transformable" : ""}`}
@@ -1453,8 +1485,8 @@ export default function App() {
                     style={{
                       zIndex: trackOrder + 1,
                       display: isTrackVisible(clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) ? undefined : "none",
-                      left: `${(1 - overlay.scale) * overlay.positionX}%`,
-                      top: `${(1 - overlay.scale) * overlay.positionY}%`,
+                      left: `${overlayPosition.left}%`,
+                      top: `${overlayPosition.top}%`,
                       width: `${overlay.scale * 100}%`,
                       height: `${overlay.scale * 100}%`,
                       objectFit: "contain",
@@ -1511,8 +1543,8 @@ export default function App() {
                 className="preview-selection image-selection"
                 style={{
                   zIndex: 1000,
-                  left: `${(1 - selectedPreviewOverlay.scale) * selectedPreviewOverlay.positionX}%`,
-                  top: `${(1 - selectedPreviewOverlay.scale) * selectedPreviewOverlay.positionY}%`,
+                  left: `${selectedImagePosition.left}%`,
+                  top: `${selectedImagePosition.top}%`,
                   width: `${selectedPreviewOverlay.scale * 100}%`,
                   height: `${selectedPreviewOverlay.scale * 100}%`,
                   transform: getCropCssTransform(selectedPreviewCrop),
@@ -1544,6 +1576,12 @@ export default function App() {
                   onPointerCancel={(event) => finishPreviewTransform(event, selectedPreviewClip)}
                 />
               </div>}
+              {selectedPreviewClip && previewTransformDraft?.clipId === selectedPreviewClip.id &&
+                (previewTransformDraft.guides.x || previewTransformDraft.guides.y) && <div className="preview-center-guides" aria-hidden="true">
+                  {previewTransformDraft.guides.x && <span className="preview-center-guide vertical" />}
+                  {previewTransformDraft.guides.y && <span className="preview-center-guide horizontal" />}
+                  {previewTransformDraft.guides.x && previewTransformDraft.guides.y && <span className="preview-center-point" />}
+                </div>}
               {activeAudioClips.map((clip) => {
                 const item = media.find((source) => source.id === clip.mediaId);
                 if (!item) return null;
