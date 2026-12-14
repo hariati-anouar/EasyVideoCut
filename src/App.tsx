@@ -314,7 +314,7 @@ export default function App() {
   }
   function toggleTrackAudio(trackId: string) {
     const track = tracksRef.current.find((item) => item.id === trackId);
-    if (!track || track.kind === "overlay") return;
+    if (!track || (track.kind !== "video" && track.kind !== "audio")) return;
     const audioEnabled = track.audioEnabled === false;
     syncTracks(tracksRef.current.map((item) => item.id === trackId ? { ...item, audioEnabled } : item));
     setMessage(audioEnabled ? track.name + " audio enabled." : track.name + " audio muted.");
@@ -1481,12 +1481,12 @@ export default function App() {
                   const displayClips = pendingClip ? [...rowClips, { ...pendingClip, trackId: track.id }] : rowClips;
                   return <div className={`track-area ${isPendingTrack ? "track-area-pending" : ""}`} key={track.id} data-track-id={track.id}>
                     <div className="track-label">
-                      <span className="track-label-name">{isPendingTrack ? "NEW TRACK" : trackLabel(track)}</span>
+                      <span className="track-label-name">{isPendingTrack ? `NEW ${trackLabel(track)}` : trackLabel(track)}</span>
                       {isPendingTrack ? <span className="track-pending-mark">＋</span> : <div className="track-controls">
                         {track.kind !== "audio" && <button type="button" className={track.visible === false ? "track-control off" : "track-control"} title={track.visible === false ? "Show this track" : "Hide this track"} aria-label={track.visible === false ? "Show track" : "Hide track"} onClick={() => toggleTrackVisibility(track.id)}>
                           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" />{track.visible === false && <path d="M4 4l16 16" />}</svg>
                         </button>}
-                        {track.kind !== "overlay" && <button type="button" className={track.audioEnabled === false ? "track-control off" : "track-control"} title={track.audioEnabled === false ? "Enable track audio" : "Mute track audio"} aria-label={track.audioEnabled === false ? "Enable track audio" : "Mute track audio"} onClick={() => toggleTrackAudio(track.id)}>
+                        {(track.kind === "video" || track.kind === "audio") && <button type="button" className={track.audioEnabled === false ? "track-control off" : "track-control"} title={track.audioEnabled === false ? "Enable track audio" : "Mute track audio"} aria-label={track.audioEnabled === false ? "Enable track audio" : "Mute track audio"} onClick={() => toggleTrackAudio(track.id)}>
                           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9H3Z" />{track.audioEnabled === false ? <path d="m17 9 5 6m0-6-5 6" /> : <><path d="M16 9a4 4 0 0 1 0 6" /><path d="M18.5 6a8 8 0 0 1 0 12" /></>}</svg>
                         </button>}
                         <button type="button" className="track-control track-delete" title={`Delete ${track.name} and its clips`} aria-label={`Delete ${track.name}`} onClick={() => deleteTrack(track.id)}>
