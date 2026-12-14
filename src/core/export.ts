@@ -63,5 +63,5 @@ export function getExportDimensions(
 }
 
 export function isSupportedOriginalResolution(width: number, height: number): boolean {
-  return width >= 640 && height >= 360 && width <= 7680 && height <= 4320;
+  return Math.min(width, height) >= 360 && Math.max(width, height) <= 7680;
 }

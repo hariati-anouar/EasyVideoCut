@@ -31,5 +31,7 @@ test("Original uses the source dimensions and does not upscale", () => {
     { width: 640, height: 360 },
   );
   assert.equal(isSupportedOriginalResolution(1920, 1080), true);
+  assert.equal(isSupportedOriginalResolution(4320, 7680), true);
+  assert.equal(isSupportedOriginalResolution(480, 854), true);
   assert.equal(isSupportedOriginalResolution(320, 180), false);
 });
