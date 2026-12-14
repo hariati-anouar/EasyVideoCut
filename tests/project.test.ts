@@ -169,7 +169,7 @@ test("round-trips multiple source types and independent timeline tracks", () => 
   ];
   project.clips = [
     { id: "v1", mediaId: "video", trackId: "video-1", sourceStart: 0, sourceEnd: 12, timelineStart: 0, audioEnabled: false },
-    { id: "img1", mediaId: "image", trackId: "overlay-1", sourceStart: 0, sourceEnd: 5, timelineStart: 2, overlay: { scale: 0.25, positionX: 80, positionY: 15 } },
+    { id: "img1", mediaId: "image", trackId: "overlay-1", sourceStart: 0, sourceEnd: 5, timelineStart: 2, overlay: { scale: 0.25, positionX: 80, positionY: 15, offsetX: -12.5, offsetY: 24 } },
     { id: "aud1", mediaId: "audio", trackId: "audio-1", sourceStart: 0, sourceEnd: 40, timelineStart: 0 },
   ];
   project.settings.exportResolution = "2160p";
@@ -181,7 +181,7 @@ test("round-trips multiple source types and independent timeline tracks", () => 
   assert.deepEqual(parsed.tracks.map((track) => track.kind), ["video", "overlay", "audio"]);
   assert.equal(parsed.clips[0].audioEnabled, false);
   assert.equal(parsed.clips[1].timelineStart, 2);
-  assert.deepEqual(parsed.clips[1].overlay, { scale: 0.25, positionX: 80, positionY: 15 });
+  assert.deepEqual(parsed.clips[1].overlay, { scale: 0.25, positionX: 80, positionY: 15, offsetX: -12.5, offsetY: 24 });
   assert.equal(parsed.settings.exportResolution, "2160p");
   assert.equal(parsed.settings.customFps, 59.94);
   assert.equal(parsed.settings.exportFormat, "webm");
