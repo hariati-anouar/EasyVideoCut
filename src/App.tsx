@@ -170,12 +170,15 @@ export default function App() {
   const selectedClip = clips.find((item) => item.id === selectedClipId) ?? null;
   const selectedMedia = selectedClip ? media.find((item) => item.id === selectedClip.mediaId) ?? null : null;
   const crop = selectedClip?.crop ?? DEFAULT_CROP_TRANSFORM;
-  const orderedTracks = useMemo(() => [...tracks], [tracks]);
+  const orderedTracks = useMemo(() => [...tracks].sort((a, b) => {
+    const order: Record<TrackKind, number> = { video: 0, overlay: 1, audio: 2 };
+    return order[a.kind] - order[b.kind];
+  }), [tracks]);
   const activeClips = useMemo(() => clips
     .filter((clip) => playhead >= clip.timelineStart && playhead < getClipEnd(clip))
-    .sort((a, b) => (tracks.findIndex((track) => track.id === (a.trackId ?? DEFAULT_VIDEO_TRACK_ID)))
-      - (tracks.findIndex((track) => track.id === (b.trackId ?? DEFAULT_VIDEO_TRACK_ID)))),
-  [clips, playhead, tracks]);
+    .sort((a, b) => (orderedTracks.findIndex((track) => track.id === (a.trackId ?? DEFAULT_VIDEO_TRACK_ID)))
+      - (orderedTracks.findIndex((track) => track.id === (b.trackId ?? DEFAULT_VIDEO_TRACK_ID)))),
+  [clips, playhead, orderedTracks]);
   const activeVisualClips = activeClips.filter((clip) => {
     const item = media.find((candidate) => candidate.id === clip.mediaId);
     return item?.kind === "video" || item?.kind === "image";
@@ -747,7 +750,7 @@ export default function App() {
                 const item = media.find((source) => source.id === clip.mediaId);
                 if (!item) return null;
                 const clipCrop = clip.crop ?? DEFAULT_CROP_TRANSFORM;
-                const trackOrder = tracks.findIndex((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
+                const trackOrder = orderedTracks.findIndex((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
                 if (item.kind === "image") {
                   const overlay = clip.overlay ?? DEFAULT_IMAGE_OVERLAY;
                   return <img
