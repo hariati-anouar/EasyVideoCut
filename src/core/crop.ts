@@ -45,15 +45,16 @@ export function normalizeCropTransform(
   };
 }
 
-export function getCropObjectPosition(transform: CropTransform): string {
-  const normalized = normalizeCropTransform(transform);
-  return `${normalized.positionX}% ${normalized.positionY}%`;
+export function getCropObjectPosition(_transform: CropTransform): string {
+  // Position is applied to the entire frame transform, not a second time inside object-fit.
+  return "50% 50%";
 }
 
 export function getCropCssTransform(transform: CropTransform): string {
   const normalized = normalizeCropTransform(transform);
-  const translateX = (0.5 - normalized.positionX / 100) * (normalized.zoom - 1);
-  const translateY = (0.5 - normalized.positionY / 100) * (normalized.zoom - 1);
+  const panRange = Math.max(1, normalized.zoom - 1);
+  const translateX = (0.5 - normalized.positionX / 100) * panRange;
+  const translateY = (0.5 - normalized.positionY / 100) * panRange;
   const parts: string[] = [];
   if (Math.abs(translateX) > 0.0001 || Math.abs(translateY) > 0.0001) {
     parts.push(`translate(${(translateX * 100).toFixed(2)}%, ${(translateY * 100).toFixed(2)}%)`);
