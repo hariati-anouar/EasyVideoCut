@@ -4,9 +4,11 @@
 
 EasyVideoCut is an early-stage, local-first video editor. The goal is to make the most common editing tasks approachable without the complexity of a professional editing workstation.
 
-> **Project status:** the desktop prototype can import one local video, split, trim, reorder, and delete timeline segments, undo/redo edits, adjust per-segment crop/resize settings, choose 720p or 1080p output, save and reopen a single-source `.evc` project, and export the edited segments in sequence to MP4 through FFmpeg (including audio when present). FFmpeg and FFprobe must be installed and available on PATH. Multiple source files, media relinking, export progress/cancellation, and local speech recognition are not complete yet.
+> **Current prototype:** import multiple local videos, images, and audio files; arrange them on independent video, overlay, and audio layers; split, trim, move, and delete timeline clips; crop and resize clips; and save/reopen multi-source `.evc` projects. Export supports Original, 480p, 720p, 1080p, 2K, 4K, and 8K dimensions, Original/24/30/50/60/custom FPS, MP4, WebM, MKV, MOV, and audio-only MP3/WAV/AAC. FFmpeg and FFprobe must be installed and available on PATH.
 
-> **Project portability:** current project files store the absolute path to the original video. Keep the source video in the same location to reopen the project. Moving projects between computers or relocating the source media requires a future media-relinking feature.
+> **Project portability:** project files store absolute paths to imported media. Keep every source file in the same location to reopen the project. Media relinking and portable project folders are future work.
+
+> **Codec note:** the installed FFmpeg build must include the requested encoders (H.264, VP9, FFV1, ProRes, MP3, etc.). If an encoder is unavailable in that build, FFmpeg reports an export error. The application does not bundle FFmpeg yet.
 
 > **Name note:** EasyVideoCut is the current working name, not a cleared trademark. Similar names have been identified in the video-editing space. Recheck brand and domain availability before a public release.
 
@@ -18,23 +20,29 @@ EasyVideoCut is an early-stage, local-first video editor. The goal is to make th
 - **Cross-platform architecture, desktop-first delivery:** keep the core shareable while making Windows the first complete target.
 - **Small first release:** deliver a reliable core before adding transitions, effects, and advanced audio tools.
 
-## First release scope
+## Current editing workflow
 
-1. Import and preview a video.
-2. Trim, split, remove, and arrange clips on a simple timeline.
-3. Generate captions locally with selectable downloadable speech models.
-4. Crop and resize for common aspect ratios.
-5. Add basic text and subtitle styling.
-6. Export MP4 with common resolution and quality presets.
+1. Import multiple video, image, and audio files into the media library.
+2. Add them to the video, overlay, and audio layers. Drag clips horizontally to change their timeline position, or drag them to another layer.
+3. Split, trim, select, and delete individual clips. Use the Inspector for crop, fit/fill, zoom, and positioning.
+4. Save and reopen projects as `.evc` files. The original source files remain unchanged.
+5. Export video using MP4/H.264, WebM/VP9, MKV/FFV1, or MOV/ProRes 422, or export the timeline audio as MP3, WAV, or AAC.
 
-## Technology direction
+## Export behavior
+
+- **Resolution:** Original, 480p, 720p, 1080p, 1440p (2K), 2160p (4K), or 4320p (8K).
+- **Original:** uses the first source video's dimensions when available and does not upscale low-resolution sources automatically. If the first source is below the supported Original range, the initial preset falls back to 1080p.
+- **FPS:** Original is the default; FFprobe reads the source frame rate. Optional output rates are 24, 30, 50, 60, or a custom value from 1 to 240 FPS.
+- **Aspect ratio:** resolution changes preserve the selected canvas aspect ratio; media is fitted or cropped rather than stretched.
+- **Audio-only:** mixes audio from timeline audio clips and audio streams in video clips into MP3, WAV, or AAC.
+
+## Technology
 
 - **Desktop/mobile shell:** Tauri 2.
 - **Shared application backend:** Rust.
 - **Interface:** React, TypeScript, and Vite.
-- **Video processing:** FFmpeg, integrated behind a Rust media-service boundary.
-- **Local transcription:** a provider-neutral speech-engine adapter, initially targeting whisper.cpp-compatible models.
-- **Project data:** versioned JSON `.evc` project document referencing original media. Cloud accounts are not required for the core workflow.
+- **Media processing:** FFmpeg and FFprobe, called by the Rust media service.
+- **Project data:** versioned JSON `.evc` documents that reference original local media files.
 
 The Tauri application startup is shared through `src-tauri/src/lib.rs`, so future Android and iOS targets do not require a second application entry point. Platform-specific filesystem access, dialogs, packaging, and permissions stay behind adapters.
 
@@ -47,7 +55,7 @@ npm install
 npm run dev
 ```
 
-Open the local address printed by Vite. You can import one local video, preview it, split/trim/delete timeline segments, adjust per-segment crop preview settings, and save/open projects in the native desktop application.
+The browser-based importer is useful for UI development. Native project saving and FFmpeg export require the Tauri desktop application and media files selected through its native file picker.
 
 Run the platform-independent core tests:
 
@@ -64,7 +72,7 @@ npm install
 npm run tauri:dev
 ```
 
-For current MP4 export, install FFmpeg and FFprobe and make both commands available on PATH. Automatic provisioning/bundling is planned.
+Install FFmpeg and FFprobe and make both commands available on PATH. Automatic provisioning/bundling is planned.
 
 Run checks:
 
@@ -84,10 +92,10 @@ The repository includes a manual GitHub Actions workflow that builds a 64-bit Wi
 
 1. Open the repository's **Actions** tab.
 2. Select **Windows Setup**.
-3. Select **Run workflow** on the `main` branch.
+3. Select **Run workflow** on the branch you want to package.
 4. When the run succeeds, open the run page and download the `EasyVideoCut-Windows-Setup` artifact.
 
-This is a development installer, not a signed public release. The current setup does not bundle FFmpeg/FFprobe; MP4 export requires those tools to be installed and available on PATH.
+This is a development installer, not a signed public release. The setup does not bundle FFmpeg/FFprobe; install them separately and ensure the required encoders are available.
 
 ## License
 

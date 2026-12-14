@@ -1,18 +1,33 @@
 import type { TimelineClip } from "./timeline.ts";
 import type { CropTransform } from "./crop.ts";
-import type { ExportResolution } from "./export.ts";
+import type {
+  AudioFormat,
+  ExportFormat,
+  ExportFps,
+  ExportMode,
+  ExportResolution,
+} from "./export.ts";
 
 export const PROJECT_FORMAT = "easyvideocut-project";
 export const PROJECT_VERSION = 1 as const;
 
 export type AspectRatio = "16:9" | "9:16" | "1:1" | "4:5";
+export type MediaKind = "video" | "image" | "audio";
+export type TrackKind = "video" | "overlay" | "audio";
 
 export interface ProjectMedia {
   id: string;
   fileName: string;
   durationSeconds: number;
+  kind?: MediaKind;
   relativePath?: string;
   sourcePath?: string;
+}
+
+export interface ProjectTrack {
+  id: string;
+  name: string;
+  kind: TrackKind;
 }
 
 export interface ProjectDocument {
@@ -25,8 +40,14 @@ export interface ProjectDocument {
   settings: {
     aspectRatio: AspectRatio;
     exportResolution: ExportResolution;
+    exportFps: ExportFps;
+    customFps: number;
+    exportFormat: ExportFormat;
+    exportMode: ExportMode;
+    audioFormat: AudioFormat;
   };
   media: ProjectMedia[];
+  tracks: ProjectTrack[];
   clips: TimelineClip[];
 }
 
@@ -42,8 +63,17 @@ export function createEmptyProject(
     name,
     createdAt: now,
     updatedAt: now,
-    settings: { aspectRatio: "16:9", exportResolution: "1080p" },
+    settings: {
+      aspectRatio: "16:9",
+      exportResolution: "1080p",
+      exportFps: "original",
+      customFps: 30,
+      exportFormat: "mp4",
+      exportMode: "video",
+      audioFormat: "mp3",
+    },
     media: [],
+    tracks: [{ id: "track-video-main", name: "Video 1", kind: "video" }],
     clips: [],
   };
 }
@@ -54,29 +84,39 @@ export function serializeProjectDocument(project: ProjectDocument): string {
 
 export function parseProjectDocument(serialized: string): ProjectDocument {
   let value: unknown;
-
   try {
     value = JSON.parse(serialized);
   } catch {
     throw new Error("The project file is not valid JSON.");
   }
-
-  if (!isRecord(value)) {
-    throw new Error("The project file must contain a JSON object.");
-  }
-
-  if (value.format !== PROJECT_FORMAT) {
-    throw new Error("This file is not an EasyVideoCut project.");
-  }
-
+  if (!isRecord(value)) throw new Error("The project file must contain a JSON object.");
+  if (value.format !== PROJECT_FORMAT) throw new Error("This file is not an EasyVideoCut project.");
   if (value.version !== PROJECT_VERSION) {
-    throw new Error(
-      `Unsupported project version: ${String(value.version)}.`,
+    throw new Error(`Unsupported project version: ${String(value.version)}.`);
+  }
+
+  if (isRecord(value.settings)) {
+    if (value.settings.exportResolution === undefined) value.settings.exportResolution = "1080p";
+    if (value.settings.exportFps === undefined) value.settings.exportFps = "original";
+    if (value.settings.customFps === undefined) value.settings.customFps = 30;
+    if (value.settings.exportFormat === undefined) value.settings.exportFormat = "mp4";
+    if (value.settings.exportMode === undefined) value.settings.exportMode = "video";
+    if (value.settings.audioFormat === undefined) value.settings.audioFormat = "mp3";
+  }
+  if (!Array.isArray(value.tracks) || (value.tracks.length === 0 && Array.isArray(value.clips) && value.clips.length > 0)) {
+    value.tracks = [{ id: "track-video-main", name: "Video 1", kind: "video" }];
+  }
+  if (Array.isArray(value.media)) {
+    value.media = value.media.map((item) =>
+      isRecord(item) && item.kind === undefined ? { ...item, kind: "video" } : item,
     );
   }
-
-  if (isRecord(value.settings) && value.settings.exportResolution === undefined) {
-    value.settings.exportResolution = "1080p";
+  if (Array.isArray(value.clips)) {
+    value.clips = value.clips.map((clip) =>
+      isRecord(clip) && clip.trackId === undefined
+        ? { ...clip, trackId: "track-video-main" }
+        : clip,
+    );
   }
 
   if (
@@ -87,19 +127,32 @@ export function parseProjectDocument(serialized: string): ProjectDocument {
     !isRecord(value.settings) ||
     !isAspectRatio(value.settings.aspectRatio) ||
     !isExportResolution(value.settings.exportResolution) ||
+    !isExportFps(value.settings.exportFps) ||
+    typeof value.settings.customFps !== "number" ||
+    !Number.isFinite(value.settings.customFps) ||
+    value.settings.customFps < 1 ||
+    value.settings.customFps > 240 ||
+    !isExportFormat(value.settings.exportFormat) ||
+    !isExportMode(value.settings.exportMode) ||
+    !isAudioFormat(value.settings.audioFormat) ||
     !Array.isArray(value.media) ||
+    !Array.isArray(value.tracks) ||
     !Array.isArray(value.clips) ||
     !value.media.every(isProjectMedia) ||
+    !value.tracks.every(isProjectTrack) ||
     !value.clips.every(isTimelineClip)
-  ) {
-    throw new Error("The project file is missing required or valid fields.");
-  }
+  ) throw new Error("The project file is missing required or valid fields.");
 
   const media = value.media as ProjectMedia[];
+  const tracks = value.tracks as ProjectTrack[];
+  const clips = value.clips as TimelineClip[];
   const mediaIds = new Set(media.map((item) => item.id));
-  if (mediaIds.size !== media.length || !(value.clips as TimelineClip[]).every((clip) => mediaIds.has(clip.mediaId))) {
-    throw new Error("The project timeline references missing or duplicate media items.");
-  }
+  const trackIds = new Set(tracks.map((item) => item.id));
+  if (
+    mediaIds.size !== media.length ||
+    trackIds.size !== tracks.length ||
+    !clips.every((clip) => mediaIds.has(clip.mediaId) && trackIds.has(clip.trackId ?? "track-video-main"))
+  ) throw new Error("The project timeline references missing or duplicate media or tracks.");
 
   return value as unknown as ProjectDocument;
 }
@@ -107,15 +160,24 @@ export function parseProjectDocument(serialized: string): ProjectDocument {
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-
 function isExportResolution(value: unknown): value is ExportResolution {
-  return value === "1080p" || value === "720p";
+  return ["original", "480p", "720p", "1080p", "1440p", "2160p", "4320p"].includes(String(value));
 }
-
+function isExportFps(value: unknown): value is ExportFps {
+  return ["original", "24", "30", "50", "60", "custom"].includes(String(value));
+}
+function isExportFormat(value: unknown): value is ExportFormat {
+  return ["mp4", "webm", "mkv", "mov"].includes(String(value));
+}
+function isExportMode(value: unknown): value is ExportMode {
+  return value === "video" || value === "audio";
+}
+function isAudioFormat(value: unknown): value is AudioFormat {
+  return value === "mp3" || value === "wav" || value === "aac";
+}
 function isAspectRatio(value: unknown): value is AspectRatio {
   return value === "16:9" || value === "9:16" || value === "1:1" || value === "4:5";
 }
-
 function isProjectMedia(value: unknown): value is ProjectMedia {
   return (
     isRecord(value) &&
@@ -124,11 +186,19 @@ function isProjectMedia(value: unknown): value is ProjectMedia {
     typeof value.durationSeconds === "number" &&
     Number.isFinite(value.durationSeconds) &&
     value.durationSeconds >= 0 &&
+    (value.kind === undefined || value.kind === "video" || value.kind === "image" || value.kind === "audio") &&
     (value.relativePath === undefined || typeof value.relativePath === "string") &&
     (value.sourcePath === undefined || typeof value.sourcePath === "string")
   );
 }
-
+function isProjectTrack(value: unknown): value is ProjectTrack {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.name === "string" &&
+    (value.kind === "video" || value.kind === "overlay" || value.kind === "audio")
+  );
+}
 function isTimelineClip(value: unknown): value is TimelineClip {
   return (
     isRecord(value) &&
@@ -142,10 +212,10 @@ function isTimelineClip(value: unknown): value is TimelineClip {
     typeof value.timelineStart === "number" &&
     Number.isFinite(value.timelineStart) &&
     value.timelineStart >= 0 &&
+    (value.trackId === undefined || typeof value.trackId === "string") &&
     (value.crop === undefined || isCropTransform(value.crop))
   );
 }
-
 function isCropTransform(value: unknown): value is CropTransform {
   return (
     isRecord(value) &&
@@ -155,7 +225,6 @@ function isCropTransform(value: unknown): value is CropTransform {
     typeof value.positionY === "number" && Number.isFinite(value.positionY) && value.positionY >= 0 && value.positionY <= 100
   );
 }
-
 function createId(): string {
   return globalThis.crypto?.randomUUID?.() ?? `project-${Date.now()}`;
 }

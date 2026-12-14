@@ -8,7 +8,6 @@ fn get_runtime_platform() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
 }
 
-
 #[tauri::command]
 async fn get_media_tools_status() -> Result<media::MediaToolsStatus, String> {
     tauri::async_runtime::spawn_blocking(media::media_tools_status)
@@ -24,14 +23,11 @@ async fn get_ffmpeg_version() -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn export_crop_resize(
-    request: media::CropResizeRequest,
-) -> Result<media::ExportResult, String> {
-    tauri::async_runtime::spawn_blocking(move || media::export_crop_resize(request))
+async fn export_timeline(request: media::ExportRequest) -> Result<media::ExportResult, String> {
+    tauri::async_runtime::spawn_blocking(move || media::export_timeline(request))
         .await
-        .map_err(|error| format!("Video export task failed: {error}"))?
+        .map_err(|error| format!("Media export task failed: {error}"))?
 }
-
 
 #[tauri::command]
 async fn save_project_file(path: String, contents: String) -> Result<(), String> {
@@ -57,7 +53,7 @@ pub fn run() {
             get_runtime_platform,
             get_ffmpeg_version,
             get_media_tools_status,
-            export_crop_resize,
+            export_timeline,
             save_project_file,
             load_project_file
         ])

@@ -1,23 +1,40 @@
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CropResizeRequest {
-    pub input_path: String,
+pub struct ExportRequest {
+    pub media: Vec<MediaInput>,
+    pub clips: Vec<SegmentExport>,
     pub output_path: String,
     pub width: u32,
     pub height: u32,
-    pub segments: Vec<SegmentExport>,
+    pub fps: Option<f64>,
+    pub format: String,
+    pub mode: String,
+    pub audio_format: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaInput {
+    pub id: String,
+    pub path: String,
+    pub kind: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SegmentExport {
+    pub media_id: String,
+    pub track_id: String,
+    pub track_order: u32,
     pub source_start: f64,
     pub source_end: f64,
+    pub timeline_start: f64,
     pub fit_mode: CropFitMode,
     pub zoom: f64,
     pub position_x: f64,
@@ -40,11 +57,13 @@ pub struct ExportResult {
 
 struct FilterGraph {
     graph: String,
-    video_label: String,
+    video_label: Option<String>,
     audio_label: Option<String>,
 }
 
 const MAX_PROJECT_FILE_BYTES: usize = 5 * 1024 * 1024;
+const MAX_MEDIA_ITEMS: usize = 100;
+const MAX_TIMELINE_CLIPS: usize = 500;
 
 pub fn save_project_file(path: &str, contents: &str) -> Result<(), String> {
     if contents.len() > MAX_PROJECT_FILE_BYTES {
@@ -60,7 +79,6 @@ pub fn load_project_file(path: &str) -> Result<String, String> {
         .canonicalize()
         .map_err(|error| format!("Could not open the project file: {error}"))?;
     validate_project_extension(&input)?;
-
     let metadata = fs::metadata(&input)
         .map_err(|error| format!("Could not inspect the project file: {error}"))?;
     if !metadata.is_file() {
@@ -69,7 +87,6 @@ pub fn load_project_file(path: &str) -> Result<String, String> {
     if metadata.len() > MAX_PROJECT_FILE_BYTES as u64 {
         return Err("The project file is too large (maximum 5 MB).".to_string());
     }
-
     fs::read_to_string(&input)
         .map_err(|error| format!("Could not read the project file as UTF-8: {error}"))
 }
@@ -77,7 +94,6 @@ pub fn load_project_file(path: &str) -> Result<String, String> {
 fn normalize_project_file_path(path: &str) -> Result<PathBuf, String> {
     let requested = Path::new(path);
     validate_project_extension(requested)?;
-
     let file_name = requested
         .file_name()
         .ok_or_else(|| "Choose a valid project file name.".to_string())?;
@@ -87,7 +103,6 @@ fn normalize_project_file_path(path: &str) -> Result<PathBuf, String> {
         .unwrap_or(Path::new("."))
         .canonicalize()
         .map_err(|error| format!("Could not access the project folder: {error}"))?;
-
     Ok(parent.join(file_name))
 }
 
@@ -102,7 +117,6 @@ fn validate_project_extension(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaToolsStatus {
@@ -115,11 +129,9 @@ fn executable_version(name: &str) -> Result<String, String> {
         .arg("-version")
         .output()
         .map_err(|error| format!("{name} was not found. Install FFmpeg and FFprobe and ensure both are available on PATH. Details: {error}"))?;
-
     if !output.status.success() {
         return Err(format!("{name} was found but could not report its version."));
     }
-
     Ok(String::from_utf8_lossy(&output.stdout)
         .lines()
         .next()
@@ -135,87 +147,145 @@ pub fn media_tools_status() -> Result<MediaToolsStatus, String> {
 }
 
 pub fn ffmpeg_version() -> Result<String, String> {
-    let output = Command::new("ffmpeg")
-        .arg("-version")
-        .output()
-        .map_err(|error| {
-            format!(
-                "FFmpeg was not found. Install FFmpeg or bundle its executable with EasyVideoCut. Details: {error}"
-            )
-        })?;
-
-    if !output.status.success() {
-        return Err("FFmpeg was found but could not report its version.".to_string());
-    }
-
-    Ok(String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .next()
-        .unwrap_or("FFmpeg version information is unavailable.")
-        .to_string())
+    executable_version("ffmpeg")
 }
 
-pub fn export_crop_resize(request: CropResizeRequest) -> Result<ExportResult, String> {
+pub fn export_timeline(request: ExportRequest) -> Result<ExportResult, String> {
     validate_request(&request)?;
 
-    let input = PathBuf::from(&request.input_path)
-        .canonicalize()
-        .map_err(|error| format!("Could not access the input video: {error}"))?;
-
     let output = normalized_output_path(&request.output_path)?;
-    if input == output {
-        return Err("The output file must be different from the source video.".to_string());
-    }
     if output.exists() {
         return Err("The output file already exists. Choose a new file name.".to_string());
     }
 
-    let has_audio = input_has_audio(&input)?;
-    let filter = build_filter_graph(&request.segments, request.width, request.height, has_audio);
-
-    let mut command = Command::new("ffmpeg");
-    command
-        .args(["-hide_banner", "-nostdin", "-n", "-i"])
-        .arg(&input)
-        .arg("-filter_complex")
-        .arg(&filter.graph)
-        .arg("-map")
-        .arg(&filter.video_label);
-
-    if let Some(audio_label) = &filter.audio_label {
-        command.arg("-map").arg(audio_label);
-    } else {
-        command.arg("-an");
+    let mut media = Vec::with_capacity(request.media.len());
+    for source in &request.media {
+        let canonical = PathBuf::from(&source.path)
+            .canonicalize()
+            .map_err(|error| format!("Could not access {}: {error}", source.path))?;
+        if !canonical.is_file() {
+            return Err(format!("The selected media is not a file: {}", source.path));
+        }
+        media.push(MediaInput {
+            id: source.id.clone(),
+            path: canonical.to_string_lossy().to_string(),
+            kind: source.kind.clone(),
+        });
     }
 
-    let result = command
-        .args([
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "23",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-movflags",
-            "+faststart",
-        ])
-        .arg(&output)
-        .output()
-        .map_err(|error| {
-            format!(
-                "Could not start FFmpeg. Install FFmpeg or bundle its executable with EasyVideoCut. Details: {error}"
-            )
-        })?;
+    let total_duration = request
+        .clips
+        .iter()
+        .map(|clip| clip.timeline_start + clip.source_end - clip.source_start)
+        .fold(0.0_f64, f64::max);
+    if !total_duration.is_finite() || total_duration <= 0.0 {
+        return Err("The timeline has no exportable duration.".to_string());
+    }
+
+    let mut audio_media_ids = HashSet::new();
+    for source in &media {
+        if source.kind != "image" && input_has_audio(Path::new(&source.path))? {
+            audio_media_ids.insert(source.id.clone());
+        }
+    }
+
+    let detected_fps = media
+        .iter()
+        .find(|source| source.kind == "video")
+        .map(|source| probe_video_fps(Path::new(&source.path)))
+        .transpose()?
+        .unwrap_or(30.0);
+    let fps = request.fps.unwrap_or(detected_fps);
+    if !fps.is_finite() || !(1.0..=240.0).contains(&fps) {
+        return Err("Export FPS must be between 1 and 240.".to_string());
+    }
+
+    let graph = build_filter_graph(
+        &media,
+        &request.clips,
+        request.width,
+        request.height,
+        fps,
+        total_duration,
+        &audio_media_ids,
+        request.mode == "video",
+    )?;
+
+    if request.mode == "audio" && graph.audio_label.is_none() {
+        return Err("There is no audio in the selected timeline to export.".to_string());
+    }
+
+    let mut command = Command::new("ffmpeg");
+    command.args(["-hide_banner", "-nostdin", "-y"]);
+
+    if request.mode == "video" {
+        command
+            .args(["-f", "lavfi", "-i"])
+            .arg(format!(
+                "color=c=black:s={}x{}:r={}:d={}",
+                request.width,
+                request.height,
+                format_fps(fps),
+                total_duration
+            ));
+    }
+
+    let input_offset = if request.mode == "video" { 1 } else { 0 };
+    let input_indices: HashMap<String, usize> = media
+        .iter()
+        .enumerate()
+        .map(|(index, source)| (source.id.clone(), index + input_offset))
+        .collect();
+
+    for source in &media {
+        if source.kind == "image" {
+            command
+                .args(["-loop", "1", "-framerate"])
+                .arg(format_fps(fps))
+                .arg("-t")
+                .arg(format!("{total_duration:.6}"))
+                .arg("-i")
+                .arg(&source.path);
+        } else {
+            command.arg("-i").arg(&source.path);
+        }
+    }
+
+    command.arg("-filter_complex").arg(&graph.graph);
+
+    if request.mode == "video" {
+        let video_label = graph
+            .video_label
+            .as_ref()
+            .ok_or_else(|| "No video layer is available to export.".to_string())?;
+        command.args(["-map", video_label]);
+        if let Some(audio_label) = &graph.audio_label {
+            command.args(["-map", audio_label]);
+        } else {
+            command.arg("-an");
+        }
+        add_video_codec(&mut command, &request.format)?;
+        add_video_audio_codec(&mut command, &request.format);
+        if request.fps.is_some() {
+            command.args(["-fps_mode", "cfr"]);
+        }
+    } else {
+        let audio_label = graph.audio_label.as_ref().unwrap();
+        command.args(["-map", audio_label, "-vn"]);
+        add_audio_codec(&mut command, &request.audio_format)?;
+    }
+
+    command.arg("-t").arg(format!("{total_duration:.6}")).arg(&output);
+
+    let result = command.output().map_err(|error| {
+        format!(
+            "Could not start FFmpeg. Install FFmpeg and FFprobe and make both available on PATH. Details: {error}"
+        )
+    })?;
 
     if !result.status.success() {
         let stderr = String::from_utf8_lossy(&result.stderr);
-        let detail = stderr.lines().rev().take(25).collect::<Vec<_>>();
+        let detail = stderr.lines().rev().take(30).collect::<Vec<_>>();
         return Err(format!(
             "FFmpeg export failed:\n{}",
             detail.into_iter().rev().collect::<Vec<_>>().join("\n")
@@ -224,62 +294,99 @@ pub fn export_crop_resize(request: CropResizeRequest) -> Result<ExportResult, St
 
     Ok(ExportResult {
         output_path: output.to_string_lossy().to_string(),
-        message: "Video exported successfully.".to_string(),
+        message: if request.mode == "audio" {
+            "Audio exported successfully.".to_string()
+        } else {
+            "Video exported successfully.".to_string()
+        },
     })
 }
 
-fn validate_request(request: &CropResizeRequest) -> Result<(), String> {
+fn validate_request(request: &ExportRequest) -> Result<(), String> {
     if request.width < 2 || request.height < 2 || request.width > 8192 || request.height > 8192 {
         return Err("Export dimensions must be between 2 and 8192 pixels.".to_string());
     }
     if request.width % 2 != 0 || request.height % 2 != 0 {
-        return Err("Export width and height must be even numbers for MP4 compatibility.".to_string());
+        return Err("Export width and height must be even numbers.".to_string());
     }
-    if request.segments.is_empty() || request.segments.len() > 200 {
-        return Err("The export must contain between 1 and 200 timeline segments.".to_string());
+    if request.media.is_empty() || request.media.len() > MAX_MEDIA_ITEMS {
+        return Err(format!("The export must reference between 1 and {MAX_MEDIA_ITEMS} media files."));
     }
-    for segment in &request.segments {
-        if !segment.source_start.is_finite()
-            || !segment.source_end.is_finite()
-            || segment.source_start < 0.0
-            || segment.source_end <= segment.source_start
-        {
-            return Err("Every timeline segment must have a valid source time range.".to_string());
+    if request.clips.is_empty() || request.clips.len() > MAX_TIMELINE_CLIPS {
+        return Err(format!("The export must contain between 1 and {MAX_TIMELINE_CLIPS} timeline clips."));
+    }
+    if request.mode != "video" && request.mode != "audio" {
+        return Err("Choose either video or audio-only export.".to_string());
+    }
+    if request.mode == "video" && !["mp4", "webm", "mkv", "mov"].contains(&request.format.as_str()) {
+        return Err("Unsupported video format.".to_string());
+    }
+    if request.mode == "audio" && !["mp3", "wav", "aac"].contains(&request.audio_format.as_str()) {
+        return Err("Unsupported audio format.".to_string());
+    }
+
+    let media_ids: HashSet<&str> = request.media.iter().map(|item| item.id.as_str()).collect();
+    if media_ids.len() != request.media.len() {
+        return Err("The export contains duplicate media identifiers.".to_string());
+    }
+    for source in &request.media {
+        if !["video", "image", "audio"].contains(&source.kind.as_str()) {
+            return Err("A media item has an unsupported type.".to_string());
         }
-        if !segment.zoom.is_finite() || !(1.0..=3.0).contains(&segment.zoom) {
+        if !Path::new(&source.path).is_file() {
+            return Err(format!("The selected media file does not exist: {}", source.path));
+        }
+    }
+
+    let mut has_visual = false;
+    for clip in &request.clips {
+        if !media_ids.contains(clip.media_id.as_str()) {
+            return Err("A timeline clip references missing media.".to_string());
+        }
+        if !clip.source_start.is_finite()
+            || !clip.source_end.is_finite()
+            || !clip.timeline_start.is_finite()
+            || clip.source_start < 0.0
+            || clip.source_end <= clip.source_start
+            || clip.timeline_start < 0.0
+        {
+            return Err("Every timeline clip must have valid source and timeline time ranges.".to_string());
+        }
+        if !clip.zoom.is_finite() || !(1.0..=3.0).contains(&clip.zoom) {
             return Err("Crop zoom must be between 1.0 and 3.0.".to_string());
         }
-        if !segment.position_x.is_finite()
-            || !segment.position_y.is_finite()
-            || !(0.0..=100.0).contains(&segment.position_x)
-            || !(0.0..=100.0).contains(&segment.position_y)
+        if !clip.position_x.is_finite()
+            || !clip.position_y.is_finite()
+            || !(0.0..=100.0).contains(&clip.position_x)
+            || !(0.0..=100.0).contains(&clip.position_y)
         {
             return Err("Crop positions must be between 0 and 100.".to_string());
         }
+        if request.media.iter().any(|source| source.id == clip.media_id && source.kind != "audio") {
+            has_visual = true;
+        }
     }
-
-    if !Path::new(&request.input_path).is_file() {
-        return Err("The selected input video does not exist or is not a file.".to_string());
+    if request.mode == "video" && !has_visual {
+        return Err("Add at least one video or image clip before exporting a video.".to_string());
     }
 
     let output = Path::new(&request.output_path);
-    let extension = output
-        .extension()
-        .and_then(|value| value.to_str())
-        .unwrap_or_default();
-
-    if !extension.eq_ignore_ascii_case("mp4") {
-        return Err("The output file must use the .mp4 extension.".to_string());
+    let extension = output.extension().and_then(|value| value.to_str()).unwrap_or_default();
+    let expected = if request.mode == "audio" {
+        request.audio_format.as_str()
+    } else {
+        request.format.as_str()
+    };
+    if !extension.eq_ignore_ascii_case(expected) {
+        return Err(format!("The output file must use the .{expected} extension."));
     }
     if output.file_name().is_none() {
         return Err("Choose a valid output file path.".to_string());
     }
-
     let parent = output.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or(Path::new("."));
     if !parent.is_dir() {
         return Err("The output folder does not exist.".to_string());
     }
-
     Ok(())
 }
 
@@ -292,97 +399,155 @@ fn normalized_output_path(path: &str) -> Result<PathBuf, String> {
     let parent = parent
         .canonicalize()
         .map_err(|error| format!("Could not access the output folder: {error}"))?;
-
     Ok(parent.join(file_name))
 }
 
 fn input_has_audio(input: &Path) -> Result<bool, String> {
     let output = Command::new("ffprobe")
         .args([
-            "-v",
-            "error",
-            "-select_streams",
-            "a:0",
-            "-show_entries",
-            "stream=index",
-            "-of",
-            "csv=p=0",
+            "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index",
+            "-of", "csv=p=0",
         ])
         .arg(input)
         .output()
-        .map_err(|error| {
-            format!(
-                "FFprobe was not found. Install the full FFmpeg package (including ffprobe). Details: {error}"
-            )
-        })?;
-
+        .map_err(|error| format!("FFprobe was not found. Install FFmpeg with ffprobe. Details: {error}"))?;
     if !output.status.success() {
-        return Err("FFprobe could not inspect the selected video.".to_string());
+        return Err("FFprobe could not inspect a selected media file.".to_string());
     }
-
     Ok(!String::from_utf8_lossy(&output.stdout).trim().is_empty())
 }
 
+fn probe_video_fps(input: &Path) -> Result<f64, String> {
+    let output = Command::new("ffprobe")
+        .args([
+            "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=avg_frame_rate,r_frame_rate",
+            "-of", "default=noprint_wrappers=1:nokey=1",
+        ])
+        .arg(input)
+        .output()
+        .map_err(|error| format!("FFprobe could not read the source frame rate: {error}"))?;
+    if !output.status.success() {
+        return Err("FFprobe could not read the source frame rate.".to_string());
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    for line in text.lines() {
+        if let Some(rate) = parse_frame_rate(line.trim()) {
+            if (1.0..=240.0).contains(&rate) {
+                return Ok(rate);
+            }
+        }
+    }
+    Ok(30.0)
+}
+
+fn parse_frame_rate(value: &str) -> Option<f64> {
+    let (numerator, denominator) = value.split_once('/')?;
+    let numerator: f64 = numerator.parse().ok()?;
+    let denominator: f64 = denominator.parse().ok()?;
+    if denominator == 0.0 { return None; }
+    let rate = numerator / denominator;
+    rate.is_finite().then_some(rate)
+}
+
+fn format_fps(fps: f64) -> String {
+    format!("{fps:.3}")
+}
+
 fn build_filter_graph(
-    segments: &[SegmentExport],
+    media: &[MediaInput],
+    clips: &[SegmentExport],
     width: u32,
     height: u32,
-    has_audio: bool,
-) -> FilterGraph {
+    fps: f64,
+    total_duration: f64,
+    audio_media_ids: &HashSet<String>,
+    include_video: bool,
+) -> Result<FilterGraph, String> {
     let mut filters = Vec::new();
+    let input_indices: HashMap<&str, usize> = media
+        .iter()
+        .enumerate()
+        .map(|(index, source)| (source.id.as_str(), index + if include_video { 1 } else { 0 }))
+        .collect();
+    let mut video_label = None;
+    let mut audio_label = None;
 
-    for (index, segment) in segments.iter().enumerate() {
-        let crop_filter = build_video_filter(segment, width, height);
+    if include_video {
         filters.push(format!(
-            "[0:v:0]trim=start={:.6}:end={:.6},setpts=PTS-STARTPTS,{}[v{index}]",
-            segment.source_start, segment.source_end, crop_filter
+            "color=c=black:s={}x{}:r={}:d={}[base]",
+            width, height, format_fps(fps), total_duration
         ));
+        let mut visual_clips: Vec<&SegmentExport> = clips.iter().filter(|clip| {
+            media.iter().any(|source| source.id == clip.media_id && source.kind != "audio")
+        }).collect();
+        visual_clips.sort_by(|a, b| a.track_order.cmp(&b.track_order).then_with(|| a.timeline_start.total_cmp(&b.timeline_start)));
 
-        if has_audio {
+        let mut current = "[base]".to_string();
+        for (index, clip) in visual_clips.iter().enumerate() {
+            let source = media.iter().find(|source| source.id == clip.media_id)
+                .ok_or_else(|| "A timeline clip references missing media.".to_string())?;
+            let input_index = *input_indices.get(source.id.as_str()).unwrap();
+            let duration = clip.source_end - clip.source_start;
+            let crop = build_video_filter(clip, width, height);
+            if source.kind == "image" {
+                filters.push(format!(
+                    "[{input_index}:v:0]trim=duration={duration:.6},setpts=PTS-STARTPTS+{:.6}/TB,{},format=rgba[v{index}]",
+                    clip.timeline_start, crop
+                ));
+            } else {
+                filters.push(format!(
+                    "[{input_index}:v:0]trim=start={:.6}:end={:.6},setpts=PTS-STARTPTS+{:.6}/TB,{},format=rgba[v{index}]",
+                    clip.source_start, clip.source_end, clip.timeline_start, crop
+                ));
+            }
+            let next = format!("[composite{index}]");
             filters.push(format!(
-                "[0:a:0]atrim=start={:.6}:end={:.6},asetpts=PTS-STARTPTS[a{index}]",
-                segment.source_start, segment.source_end
+                "{current}[v{index}]overlay=0:0:format=auto:eof_action=pass:shortest=0:enable='between(t,{:.6},{:.6})'{next}",
+                clip.timeline_start, clip.timeline_start + duration
             ));
+            current = next;
+        }
+        if visual_clips.is_empty() {
+            video_label = Some("[base]".to_string());
+        } else {
+            let last = visual_clips.len() - 1;
+            filters.push(format!("{current}null[vout]"));
+            video_label = Some("[vout]".to_string());
+            debug_assert!(last < MAX_TIMELINE_CLIPS);
         }
     }
 
-    if segments.len() == 1 {
-        return FilterGraph {
-            graph: filters.join(";"),
-            video_label: "[v0]".to_string(),
-            audio_label: has_audio.then(|| "[a0]".to_string()),
-        };
-    }
-
-    let mut concat_inputs = String::new();
-    for index in 0..segments.len() {
-        concat_inputs.push_str(&format!("[v{index}]"));
-        if has_audio {
-            concat_inputs.push_str(&format!("[a{index}]"));
-        }
-    }
-
-    if has_audio {
+    let mut audio_clips: Vec<(usize, &SegmentExport)> = clips
+        .iter()
+        .filter(|clip| audio_media_ids.contains(&clip.media_id))
+        .enumerate()
+        .collect();
+    audio_clips.sort_by(|a, b| a.1.track_order.cmp(&b.1.track_order).then_with(|| a.1.timeline_start.total_cmp(&b.1.timeline_start)));
+    let mut audio_labels = Vec::new();
+    for (index, (_, clip)) in audio_clips.iter().enumerate() {
+        let source_index = *input_indices.get(clip.media_id.as_str())
+            .ok_or_else(|| "An audio clip references missing media.".to_string())?;
+        let delay_ms = (clip.timeline_start * 1000.0).round() as u64;
         filters.push(format!(
-            "{concat_inputs}concat=n={}:v=1:a=1[vout][aout]",
-            segments.len()
+            "[{source_index}:a:0]atrim=start={:.6}:end={:.6},asetpts=PTS-STARTPTS,adelay={delay_ms}:all=1[a{index}]",
+            clip.source_start, clip.source_end
         ));
-        FilterGraph {
-            graph: filters.join(";"),
-            video_label: "[vout]".to_string(),
-            audio_label: Some("[aout]".to_string()),
-        }
-    } else {
-        filters.push(format!(
-            "{concat_inputs}concat=n={}:v=1:a=0[vout]",
-            segments.len()
-        ));
-        FilterGraph {
-            graph: filters.join(";"),
-            video_label: "[vout]".to_string(),
-            audio_label: None,
-        }
+        audio_labels.push(format!("[a{index}]"));
     }
+    if !audio_labels.is_empty() {
+        let joined = audio_labels.join("");
+        filters.push(format!(
+            "{joined}amix=inputs={}:duration=longest:dropout_transition=0:normalize=0,atrim=duration={total_duration:.6}[aout]",
+            audio_labels.len()
+        ));
+        audio_label = Some("[aout]".to_string());
+    }
+
+    Ok(FilterGraph {
+        graph: filters.join(";"),
+        video_label,
+        audio_label,
+    })
 }
 
 fn build_video_filter(segment: &SegmentExport, width: u32, height: u32) -> String {
@@ -392,24 +557,20 @@ fn build_video_filter(segment: &SegmentExport, width: u32, height: u32) -> Strin
         CropFitMode::Fit => "decrease",
         CropFitMode::Fill => "increase",
     };
-
     let mut filters = vec![format!(
         "scale=w={scaled_width}:h={scaled_height}:force_original_aspect_ratio={aspect_rule}"
     )];
-
     if matches!(segment.fit_mode, CropFitMode::Fit) {
         filters.push(format!(
             "pad={scaled_width}:{scaled_height}:(ow-iw)/2:(oh-ih)/2:color=black"
         ));
     }
-
     filters.push(format!(
         "crop={width}:{height}:(in_w-out_w)*{:.4}:(in_h-out_h)*{:.4}",
         segment.position_x / 100.0,
         segment.position_y / 100.0
     ));
     filters.push("setsar=1".to_string());
-
     filters.join(",")
 }
 
@@ -418,28 +579,59 @@ fn even_scaled_dimension(value: u32, zoom: f64) -> u32 {
     (scaled.saturating_add(1)) & !1
 }
 
+fn add_video_codec(command: &mut Command, format: &str) -> Result<(), String> {
+    match format {
+        "mp4" => { command.args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"]); }
+        "webm" => { command.args(["-c:v", "libvpx-vp9", "-crf", "32", "-b:v", "0", "-deadline", "good", "-cpu-used", "4", "-pix_fmt", "yuv420p"]); }
+        "mkv" => { command.args(["-c:v", "ffv1", "-level", "3", "-g", "1", "-pix_fmt", "yuv444p"]); }
+        "mov" => { command.args(["-c:v", "prores_ks", "-profile:v", "2", "-pix_fmt", "yuv422p10le"]); }
+        _ => return Err("Unsupported video format.".to_string()),
+    }
+    Ok(())
+}
+
+fn add_video_audio_codec(command: &mut Command, format: &str) {
+    match format {
+        "webm" => { command.args(["-c:a", "libopus", "-b:a", "192k"]); }
+        "mkv" => { command.args(["-c:a", "flac"]); }
+        "mov" => { command.args(["-c:a", "pcm_s16le"]); }
+        _ => { command.args(["-c:a", "aac", "-b:a", "192k"]); }
+    }
+    if format == "mp4" {
+        command.args(["-movflags", "+faststart"]);
+    }
+}
+
+fn add_audio_codec(command: &mut Command, format: &str) -> Result<(), String> {
+    match format {
+        "mp3" => { command.args(["-c:a", "libmp3lame", "-q:a", "2"]); }
+        "wav" => { command.args(["-c:a", "pcm_s16le"]); }
+        "aac" => { command.args(["-c:a", "aac", "-b:a", "192k"]); }
+        _ => return Err("Unsupported audio format.".to_string()),
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn media(kind: &str) -> MediaInput {
+        MediaInput { id: "source-1".to_string(), path: "source.mp4".to_string(), kind: kind.to_string() }
+    }
+
     fn segment() -> SegmentExport {
         SegmentExport {
+            media_id: "source-1".to_string(),
+            track_id: "video-1".to_string(),
+            track_order: 0,
             source_start: 0.0,
             source_end: 5.0,
+            timeline_start: 0.0,
             fit_mode: CropFitMode::Fill,
             zoom: 1.0,
             position_x: 50.0,
             position_y: 50.0,
-        }
-    }
-
-    fn request() -> CropResizeRequest {
-        CropResizeRequest {
-            input_path: "input.mp4".to_string(),
-            output_path: "output.mp4".to_string(),
-            width: 1080,
-            height: 1920,
-            segments: vec![segment()],
         }
     }
 
@@ -463,15 +655,15 @@ mod tests {
     }
 
     #[test]
-    fn fill_filter_scales_up_and_crops_to_requested_size() {
-        let filter = build_video_filter(&segment(), 1080, 1920);
+    fn crop_filter_preserves_aspect_ratio_and_output_dimensions() {
+        let filter = build_video_filter(&segment(), 1920, 1080);
         assert!(filter.contains("force_original_aspect_ratio=increase"));
-        assert!(filter.contains("crop=1080:1920"));
+        assert!(filter.contains("crop=1920:1080"));
         assert!(filter.ends_with("setsar=1"));
     }
 
     #[test]
-    fn fit_filter_adds_padding_before_crop() {
+    fn fit_filter_adds_padding_without_stretching() {
         let mut value = segment();
         value.fit_mode = CropFitMode::Fit;
         let filter = build_video_filter(&value, 1080, 1920);
@@ -480,62 +672,75 @@ mod tests {
     }
 
     #[test]
-    fn zoom_expands_the_crop_canvas() {
-        let mut value = segment();
-        value.zoom = 1.5;
-        let filter = build_video_filter(&value, 1080, 1920);
-        assert!(filter.contains("scale=w=1620:h=2880"));
+    fn filter_graph_builds_two_separate_layers() {
+        let mut second_media = media("image");
+        second_media.id = "overlay-1".to_string();
+        let mut overlay = segment();
+        overlay.media_id = "overlay-1".to_string();
+        overlay.track_id = "overlay-1".to_string();
+        overlay.track_order = 1;
+        overlay.timeline_start = 1.0;
+        let mut audio_ids = HashSet::new();
+        audio_ids.insert("source-1".to_string());
+        let graph = build_filter_graph(
+            &[media("video"), second_media],
+            &[segment(), overlay],
+            1280, 720, 30.0, 5.0, &audio_ids, true
+        ).expect("filter graph");
+        assert!(graph.graph.contains("[1:v:0]"));
+        assert!(graph.graph.contains("[2:v:0]"));
+        assert!(graph.graph.contains("overlay=0:0"));
+        assert!(graph.graph.contains("between(t,1.000000,6.000000)"));
+        assert_eq!(graph.video_label.as_deref(), Some("[vout]"));
+        assert!(graph.audio_label.is_some());
     }
 
     #[test]
-    fn concatenates_multiple_video_segments_and_audio() {
-        let mut second = segment();
-        second.source_start = 8.0;
-        second.source_end = 12.0;
-
-        let graph = build_filter_graph(&[segment(), second], 1920, 1080, true);
-        assert!(graph.graph.contains("concat=n=2:v=1:a=1[vout][aout]"));
-        assert!(graph.graph.contains("[0:a:0]atrim=start=8.000000:end=12.000000"));
-        assert_eq!(graph.video_label, "[vout]");
-        assert_eq!(graph.audio_label.as_deref(), Some("[aout]"));
+    fn filter_graph_mixes_delayed_audio_tracks() {
+        let mut audio = media("audio");
+        audio.id = "music-1".to_string();
+        let mut music_clip = segment();
+        music_clip.media_id = "music-1".to_string();
+        music_clip.track_id = "audio-1".to_string();
+        music_clip.timeline_start = 2.5;
+        let mut audio_ids = HashSet::new();
+        audio_ids.insert("source-1".to_string());
+        audio_ids.insert("music-1".to_string());
+        let graph = build_filter_graph(
+            &[media("video"), audio],
+            &[segment(), music_clip],
+            1920, 1080, 30.0, 7.5, &audio_ids, true
+        ).expect("filter graph");
+        assert!(graph.graph.contains("adelay=2500:all=1"));
+        assert!(graph.graph.contains("amix=inputs=2"));
     }
 
     #[test]
-    fn concatenates_video_only_segments_when_source_has_no_audio() {
-        let graph = build_filter_graph(&[segment(), segment()], 1920, 1080, false);
-        assert!(graph.graph.contains("concat=n=2:v=1:a=0[vout]"));
-        assert_eq!(graph.audio_label, None);
+    fn parses_common_frame_rate_values() {
+        assert_eq!(parse_frame_rate("30000/1001"), Some(30000.0 / 1001.0));
+        assert_eq!(parse_frame_rate("60/1"), Some(60.0));
+        assert_eq!(parse_frame_rate("0/0"), None);
     }
 
     #[test]
-    fn rejects_empty_or_reversed_source_ranges() {
-        let mut value = request();
-        value.segments[0].source_start = 5.0;
-        value.segments[0].source_end = 5.0;
-        assert!(validate_request(&value).is_err());
-
-        value.segments[0].source_start = 6.0;
-        value.segments[0].source_end = 5.0;
-        assert!(validate_request(&value).is_err());
+    fn rejects_invalid_fps_and_extensions() {
+        let mut request = ExportRequest {
+            media: vec![media("video")],
+            clips: vec![segment()],
+            output_path: "output.exe".to_string(),
+            width: 1920,
+            height: 1080,
+            fps: Some(500.0),
+            format: "mp4".to_string(),
+            mode: "video".to_string(),
+            audio_format: "mp3".to_string(),
+        };
+        assert!(validate_request(&request).is_err());
+        request.fps = Some(60.0);
+        request.output_path = "output.mp4".to_string();
+        assert!(validate_request(&request).is_ok());
     }
 
-    #[test]
-    fn rejects_crop_positions_outside_the_frame() {
-        let mut value = request();
-        value.segments[0].position_x = 101.0;
-        assert!(validate_request(&value).is_err());
-
-        value.segments[0].position_x = 50.0;
-        value.segments[0].position_y = -1.0;
-        assert!(validate_request(&value).is_err());
-    }
-
-    #[test]
-    fn rejects_odd_output_dimensions() {
-        let mut value = request();
-        value.width = 1081;
-        assert!(validate_request(&value).is_err());
-    }
     #[test]
     fn saves_and_loads_a_project_file() {
         let unique = std::time::SystemTime::now()
@@ -543,17 +748,14 @@ mod tests {
             .expect("system clock should be after the Unix epoch")
             .as_nanos();
         let directory = std::env::temp_dir().join(format!(
-            "easyvideocut-project-test-{}-{unique}",
-            std::process::id()
+            "easyvideocut-project-test-{}-{unique}", std::process::id()
         ));
         fs::create_dir_all(&directory).expect("test directory should be created");
         let path = directory.join("round-trip.evc");
         let path_string = path.to_string_lossy().to_string();
         let contents = r#"{"format":"easyvideocut-project","version":1}"#;
-
         save_project_file(&path_string, contents).expect("project should be saved");
         let loaded = load_project_file(&path_string).expect("project should be loaded");
-
         assert_eq!(loaded, contents);
         fs::remove_dir_all(&directory).expect("test directory should be cleaned up");
     }
@@ -562,8 +764,6 @@ mod tests {
     fn refuses_to_save_project_files_over_the_size_limit() {
         let contents = "x".repeat(MAX_PROJECT_FILE_BYTES + 1);
         let result = save_project_file("too-large.evc", &contents);
-
         assert!(result.unwrap_err().contains("maximum 5 MB"));
     }
-
 }

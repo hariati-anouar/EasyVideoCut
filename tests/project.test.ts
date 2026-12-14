@@ -152,3 +152,42 @@ test("rejects unknown export resolution settings", () => {
 
   assert.throws(() => parseProjectDocument(JSON.stringify(invalid)), /missing required or valid fields/);
 });
+
+test("round-trips multiple source types and independent timeline tracks", () => {
+  const project = createEmptyProject("Layered edit", "layered-project");
+  project.media = [
+    { id: "video", fileName: "scene.mp4", durationSeconds: 12, kind: "video", sourcePath: "C:/media/scene.mp4" },
+    { id: "image", fileName: "logo.png", durationSeconds: 5, kind: "image", sourcePath: "C:/media/logo.png" },
+    { id: "audio", fileName: "music.wav", durationSeconds: 40, kind: "audio", sourcePath: "C:/media/music.wav" },
+  ];
+  project.tracks = [
+    { id: "video-1", name: "Video 1", kind: "video" },
+    { id: "overlay-1", name: "Overlay 1", kind: "overlay" },
+    { id: "audio-1", name: "Audio 1", kind: "audio" },
+  ];
+  project.clips = [
+    { id: "v1", mediaId: "video", trackId: "video-1", sourceStart: 0, sourceEnd: 12, timelineStart: 0 },
+    { id: "img1", mediaId: "image", trackId: "overlay-1", sourceStart: 0, sourceEnd: 5, timelineStart: 2 },
+    { id: "aud1", mediaId: "audio", trackId: "audio-1", sourceStart: 0, sourceEnd: 40, timelineStart: 0 },
+  ];
+  project.settings.exportResolution = "2160p";
+  project.settings.exportFps = "custom";
+  project.settings.customFps = 59.94;
+  project.settings.exportFormat = "webm";
+  const parsed = parseProjectDocument(serializeProjectDocument(project));
+  assert.deepEqual(parsed.media.map((item) => item.kind), ["video", "image", "audio"]);
+  assert.deepEqual(parsed.tracks.map((track) => track.kind), ["video", "overlay", "audio"]);
+  assert.equal(parsed.clips[1].timelineStart, 2);
+  assert.equal(parsed.settings.exportResolution, "2160p");
+  assert.equal(parsed.settings.customFps, 59.94);
+  assert.equal(parsed.settings.exportFormat, "webm");
+});
+
+test("defaults legacy projects to one video track", () => {
+  const project = createEmptyProject("Old project", "old-project");
+  const legacy = JSON.parse(serializeProjectDocument(project)) as Record<string, unknown>;
+  delete legacy.tracks;
+  const parsed = parseProjectDocument(JSON.stringify(legacy));
+  assert.equal(parsed.tracks.length, 1);
+  assert.equal(parsed.tracks[0].kind, "video");
+});

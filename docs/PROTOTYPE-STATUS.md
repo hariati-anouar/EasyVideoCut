@@ -1,35 +1,34 @@
 # Prototype status
 
-## Implemented in the current desktop prototype
-- Import and preview one local video through the native file picker.
-- Browser-based file import remains available for frontend development.
-- Play, pause, and seek through the edited timeline.
-- Split a clip into multiple timeline segments and select each segment.
-- Non-destructive trim-start and trim-end controls for the selected segment.
-- Delete a selected segment and ripple-reflow the remaining segments.
-- Reorder timeline segments by dragging them on the video track.
-- Undo/redo the last 50 timeline and crop changes, with Ctrl+Z and Ctrl+Y shortcuts.
-- Save/open project shortcuts: Ctrl+S and Ctrl+O.
-- Preview canvas ratios: 16:9, 9:16, 1:1, and 4:5.
-- Fit and Fill/Crop modes, plus per-segment zoom and horizontal/vertical crop positioning.
-- Crop settings are part of each timeline clip and project document.
-- Save and reopen single-source `.evc` project files through native dialogs.
-- Persist user-selected local media asset permissions across app restarts.
-- Project data preserves the project name, canvas ratio, export resolution, timeline segments, trim points, and per-segment crop settings.
-- Native MP4 export renders all timeline segments in order from the current single source video.
-- Segment source in/out points and per-segment crop settings are applied during export.
-- Audio is trimmed and concatenated when the source contains an audio stream; video-only sources export without audio.
+## Implemented in the current development branch
+- Import multiple local video, image, and audio files without replacing media already imported.
+- Keep imported assets in a media library.
+- Add video clips to a video track, images to an overlay track, and audio files to an audio track.
+- Add additional video, overlay, and audio layers.
+- Drag timeline clips horizontally and between tracks.
+- Split, trim, select, and delete individual clips.
+- Preview overlapping video and image layers, plus timeline audio clips.
+- Per-clip Fit/Fill, zoom, and horizontal/vertical positioning.
+- Multi-source `.evc` project save/open support, including media types, tracks, clips, trim points, and export settings.
+- Original, 480p, 720p, 1080p, 1440p (2K), 2160p (4K), and 4320p (8K) output resolution choices.
+- Original FPS by default, with 24, 30, 50, 60, and custom FPS choices.
+- MP4/H.264, WebM/VP9, MKV/FFV1, and MOV/ProRes 422 video output options.
+- Audio-only MP3, WAV, and AAC export.
+- FFmpeg export graph composes video/image layers and mixes available audio streams from video and audio clips.
 
-## Native project and export requirements and limits
-- Project files currently save the absolute path to the source video. The video must remain at that path to reopen the project; media relinking is not implemented yet.
-- Multiple source files and mixed media tracks are not implemented.
-- FFmpeg and FFprobe must be installed and available on the system PATH.
-- Export supports selectable 720p and 1080p output sizes for the selected aspect ratio. Original/custom sizes and quality controls are not implemented.
-- Export progress, cancellation, quality presets, and automatic FFmpeg/FFprobe packaging are not implemented.
+## Important requirements and limits
+- Project files store absolute paths to imported media. Every source file must remain at its saved path to reopen the project; media relinking is not implemented.
+- FFmpeg and FFprobe must be installed and available on PATH.
+- The installed FFmpeg build must include the selected encoder. Encoder availability varies by FFmpeg distribution.
+- Original resolution uses the first source video's dimensions when available. Sources below the supported Original range default to 1080p when first imported.
+- The browser importer is for frontend development; native project save/reopen and export require the desktop app and native file paths.
+- Export progress/cancellation and automatic FFmpeg/FFprobe packaging are not implemented.
+- The multi-layer preview/export pipeline still requires manual Windows validation with real mixed media and each output encoder. CI verifies TypeScript/Rust checks and unit tests but does not replace real-world media testing.
 
-## Other important limitations
-- Projects are currently limited to one imported source video, although that source can be split into multiple timeline segments.
-- Automatic captions, model catalogue/download, local transcription, subtitle editing, and caption styles are not implemented.
-- Drag-and-drop reordering, audio tracks, transitions, and effects are future work.
+## Not implemented yet
+- Automatic captions, model catalogue/download, local transcription, subtitle editing, and caption styles.
+- Media relinking and portable project folders.
+- Audio volume automation, mute/fade tools, and waveforms.
+- Transitions, visual effects, and keyframing.
 
-The current app remains an early editor prototype. Features are considered complete only when wired end-to-end and covered by suitable tests.
+The app remains an early editor prototype. New capabilities should be tested end-to-end before being described as production-ready.

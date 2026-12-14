@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   findClipAtTimelineTime,
   getTimelineDuration,
+  moveClip,
   removeClip,
   reflowClips,
   sourceTimeToTimelineTime,
@@ -16,6 +17,7 @@ import {
 const sampleClip: TimelineClip = {
   id: "clip-1",
   mediaId: "media-1",
+  trackId: "video-1",
   sourceStart: 2,
   sourceEnd: 12,
   timelineStart: 0,
@@ -23,13 +25,13 @@ const sampleClip: TimelineClip = {
 
 test("splits a clip into two matching source ranges", () => {
   const result = splitClip(sampleClip, 4);
-
   assert.ok(result);
   assert.equal(result[0].sourceStart, 2);
   assert.equal(result[0].sourceEnd, 6);
   assert.equal(result[1].sourceStart, 6);
   assert.equal(result[1].sourceEnd, 12);
   assert.equal(result[1].timelineStart, 4);
+  assert.equal(result[0].trackId, "video-1");
 });
 
 test("does not split too close to an edge", () => {
@@ -40,54 +42,58 @@ test("does not split too close to an edge", () => {
 test("trims the start and end without changing source media", () => {
   const startTrimmed = trimClipStartAtTime(sampleClip, 3);
   const endTrimmed = trimClipEndAtTime(sampleClip, 8);
-
   assert.equal(startTrimmed.sourceStart, 5);
   assert.equal(startTrimmed.sourceEnd, 12);
+  assert.equal(startTrimmed.timelineStart, 1);
   assert.equal(endTrimmed.sourceStart, 2);
   assert.equal(endTrimmed.sourceEnd, 10);
 });
 
-test("reflows clips after deleting a segment", () => {
+test("reflows clips independently on each track after deleting a segment", () => {
   const clips = reflowClips([
     sampleClip,
     { ...sampleClip, id: "clip-2", sourceStart: 12, sourceEnd: 15 },
-    { ...sampleClip, id: "clip-3", sourceStart: 20, sourceEnd: 22 },
+    { ...sampleClip, id: "clip-3", trackId: "overlay-1", sourceStart: 20, sourceEnd: 22 },
   ]);
-
   const next = removeClip(clips, "clip-2");
-
-  assert.deepEqual(next.map((clip) => clip.timelineStart), [0, 10]);
-  assert.equal(getTimelineDuration(next), 12);
+  assert.deepEqual(next.map((clip) => clip.timelineStart), [0, 0]);
+  assert.deepEqual(next.map((clip) => clip.trackId), ["video-1", "overlay-1"]);
+  assert.equal(getTimelineDuration(next), 10);
 });
 
-test("maps playhead time between the timeline and source", () => {
+test("maps playhead time between timeline and source on a selected track", () => {
   const clips = reflowClips([
     { ...sampleClip, sourceStart: 2, sourceEnd: 5 },
     { ...sampleClip, id: "clip-2", sourceStart: 9, sourceEnd: 12 },
   ]);
-
-  assert.equal(timelineTimeToSourceTime(clips, 4), 10);
-  assert.equal(sourceTimeToTimelineTime(clips, 10), 4);
-  assert.equal(findClipAtTimelineTime(clips, 3)?.id, "clip-2");
-  assert.equal(timelineTimeToSourceTime(clips, 3), 9);
+  assert.equal(timelineTimeToSourceTime(clips, 4, "video-1"), 10);
+  assert.equal(sourceTimeToTimelineTime(clips, 10, "media-1"), 4);
+  assert.equal(findClipAtTimelineTime(clips, 3, "video-1")?.id, "clip-2");
 });
 
-test("returns null for a playhead in an empty timeline gap", () => {
+test("returns null for a playhead in an empty timeline", () => {
   assert.equal(timelineTimeToSourceTime([], 1), null);
 });
 
-test("split keeps following segments aligned and preserves total duration", () => {
+test("moving a clip changes its track and timeline position without moving other layers", () => {
+  const overlay: TimelineClip = { ...sampleClip, id: "overlay", trackId: "overlay-1", timelineStart: 2 };
+  const moved = moveClip([sampleClip, overlay], "clip-1", "overlay-1", 5);
+  assert.equal(moved[0].trackId, "overlay-1");
+  assert.equal(moved[0].timelineStart, 5);
+  assert.equal(moved[1].timelineStart, 2);
+});
+
+test("split keeps following segments aligned and preserves duration", () => {
   const clips = reflowClips([
     sampleClip,
     { ...sampleClip, id: "clip-next", sourceStart: 20, sourceEnd: 23 },
   ]);
   const split = splitClip(clips[0], 4);
-
   assert.ok(split);
   const next = reflowClips([split[0], split[1], clips[1]]);
   assert.deepEqual(next.map((clip) => clip.timelineStart), [0, 4, 10]);
   assert.equal(getTimelineDuration(next), 13);
-  assert.equal(timelineTimeToSourceTime(next, 5), 7);
+  assert.equal(timelineTimeToSourceTime(next, 5, "video-1"), 7);
 });
 
 test("rejects trims that would leave a zero-length or tiny clip", () => {

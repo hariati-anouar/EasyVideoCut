@@ -6,29 +6,40 @@ export interface TimelineClip {
   sourceStart: number;
   sourceEnd: number;
   timelineStart: number;
+  trackId?: string;
   crop?: CropTransform;
 }
 
 export const MIN_CLIP_DURATION_SECONDS = 0.04;
+export const DEFAULT_VIDEO_TRACK_ID = "track-video-main";
 
 export function getClipDuration(clip: TimelineClip): number {
   return Math.max(0, clip.sourceEnd - clip.sourceStart);
 }
 
-export function getTimelineDuration(clips: readonly TimelineClip[]): number {
-  return clips.reduce(
-    (end, clip) => Math.max(end, clip.timelineStart + getClipDuration(clip)),
-    0,
-  );
+export function getClipEnd(clip: TimelineClip): number {
+  return clip.timelineStart + getClipDuration(clip);
 }
 
-export function reflowClips(clips: readonly TimelineClip[]): TimelineClip[] {
-  let cursor = 0;
+export function getTimelineDuration(clips: readonly TimelineClip[]): number {
+  return clips.reduce((end, clip) => Math.max(end, getClipEnd(clip)), 0);
+}
 
+export function getTrackDuration(clips: readonly TimelineClip[], trackId: string): number {
+  return clips
+    .filter((clip) => (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === trackId)
+    .reduce((end, clip) => Math.max(end, getClipEnd(clip)), 0);
+}
+
+/** Reflow sequential clips independently inside each track. */
+export function reflowClips(clips: readonly TimelineClip[]): TimelineClip[] {
+  const cursors = new Map<string, number>();
   return clips.map((clip) => {
     assertValidClip(clip);
-    const next = { ...clip, timelineStart: cursor };
-    cursor += getClipDuration(next);
+    const trackId = clip.trackId ?? DEFAULT_VIDEO_TRACK_ID;
+    const cursor = cursors.get(trackId) ?? 0;
+    const next = { ...clip, trackId, timelineStart: cursor };
+    cursors.set(trackId, cursor + getClipDuration(next));
     return next;
   });
 }
@@ -36,22 +47,23 @@ export function reflowClips(clips: readonly TimelineClip[]): TimelineClip[] {
 export function findClipAtTimelineTime(
   clips: readonly TimelineClip[],
   time: number,
+  trackId?: string,
 ): TimelineClip | null {
   if (!Number.isFinite(time) || time < 0) return null;
-
-  return (
-    clips.find((clip) => {
-      const end = clip.timelineStart + getClipDuration(clip);
-      return time >= clip.timelineStart && time < end;
-    }) ?? null
-  );
+  const candidates = clips.filter((clip) => {
+    if (trackId && (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) !== trackId) return false;
+    const end = getClipEnd(clip);
+    return time >= clip.timelineStart && time < end;
+  });
+  return candidates.sort((a, b) => b.timelineStart - a.timelineStart)[0] ?? null;
 }
 
 export function timelineTimeToSourceTime(
   clips: readonly TimelineClip[],
   timelineTime: number,
+  trackId?: string,
 ): number | null {
-  const clip = findClipAtTimelineTime(clips, timelineTime);
+  const clip = findClipAtTimelineTime(clips, timelineTime, trackId);
   if (!clip) return null;
   return clip.sourceStart + (timelineTime - clip.timelineStart);
 }
@@ -59,17 +71,15 @@ export function timelineTimeToSourceTime(
 export function sourceTimeToTimelineTime(
   clips: readonly TimelineClip[],
   sourceTime: number,
+  mediaId?: string,
 ): number | null {
   if (!Number.isFinite(sourceTime) || sourceTime < 0) return null;
-
-  const clip = clips.find(
-    (candidate) =>
-      sourceTime >= candidate.sourceStart && sourceTime < candidate.sourceEnd,
+  const clip = clips.find((candidate) =>
+    (!mediaId || candidate.mediaId === mediaId) &&
+    sourceTime >= candidate.sourceStart &&
+    sourceTime < candidate.sourceEnd,
   );
-
-  return clip
-    ? clip.timelineStart + (sourceTime - clip.sourceStart)
-    : null;
+  return clip ? clip.timelineStart + (sourceTime - clip.sourceStart) : null;
 }
 
 export function splitClip(
@@ -77,20 +87,15 @@ export function splitClip(
   timelineTime: number,
 ): [TimelineClip, TimelineClip] | null {
   assertValidClip(clip);
-
   const offset = timelineTime - clip.timelineStart;
   const duration = getClipDuration(clip);
-
   if (
     !Number.isFinite(offset) ||
     offset < MIN_CLIP_DURATION_SECONDS ||
     duration - offset < MIN_CLIP_DURATION_SECONDS
-  ) {
-    return null;
-  }
+  ) return null;
 
   const sourceSplit = clip.sourceStart + offset;
-
   return [
     { ...clip, id: `${clip.id}-left`, sourceEnd: sourceSplit },
     {
@@ -107,18 +112,12 @@ export function trimClipStartAtTime(
   timelineTime: number,
 ): TimelineClip {
   assertValidClip(clip);
-
-  const offset = Math.max(
-    0,
-    Math.min(timelineTime - clip.timelineStart, getClipDuration(clip)),
-  );
+  const offset = Math.max(0, Math.min(timelineTime - clip.timelineStart, getClipDuration(clip)));
   const sourceStart = clip.sourceStart + offset;
-
   if (clip.sourceEnd - sourceStart < MIN_CLIP_DURATION_SECONDS) {
     throw new RangeError("A clip must retain at least 0.04 seconds.");
   }
-
-  return { ...clip, sourceStart };
+  return { ...clip, sourceStart, timelineStart: clip.timelineStart + offset };
 }
 
 export function trimClipEndAtTime(
@@ -126,18 +125,27 @@ export function trimClipEndAtTime(
   timelineTime: number,
 ): TimelineClip {
   assertValidClip(clip);
-
-  const offset = Math.max(
-    0,
-    Math.min(timelineTime - clip.timelineStart, getClipDuration(clip)),
-  );
+  const offset = Math.max(0, Math.min(timelineTime - clip.timelineStart, getClipDuration(clip)));
   const sourceEnd = clip.sourceStart + offset;
-
   if (sourceEnd - clip.sourceStart < MIN_CLIP_DURATION_SECONDS) {
     throw new RangeError("A clip must retain at least 0.04 seconds.");
   }
-
   return { ...clip, sourceEnd };
+}
+
+export function moveClip(
+  clips: readonly TimelineClip[],
+  clipId: string,
+  trackId: string,
+  timelineStart: number,
+): TimelineClip[] {
+  if (!Number.isFinite(timelineStart) || timelineStart < 0) {
+    throw new RangeError("A clip must start at or after 00:00.");
+  }
+  if (!clips.some((clip) => clip.id === clipId)) return [...clips];
+  return clips.map((clip) =>
+    clip.id === clipId ? { ...clip, trackId, timelineStart } : clip,
+  );
 }
 
 export function removeClip(
@@ -148,18 +156,11 @@ export function removeClip(
 }
 
 function assertValidClip(clip: TimelineClip): void {
-  const values = [
-    clip.sourceStart,
-    clip.sourceEnd,
-    clip.timelineStart,
-  ];
-
+  const values = [clip.sourceStart, clip.sourceEnd, clip.timelineStart];
   if (
     values.some((value) => !Number.isFinite(value)) ||
     clip.sourceStart < 0 ||
     clip.sourceEnd - clip.sourceStart < MIN_CLIP_DURATION_SECONDS ||
     clip.timelineStart < 0
-  ) {
-    throw new RangeError("Invalid timeline clip.");
-  }
+  ) throw new RangeError("Invalid timeline clip.");
 }

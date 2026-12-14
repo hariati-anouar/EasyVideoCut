@@ -1,220 +1,383 @@
 import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   findClipAtTimelineTime,
   getClipDuration,
+  getClipEnd,
   getTimelineDuration,
-  reflowClips,
+  getTrackDuration,
+  moveClip,
   removeClip,
-  sourceTimeToTimelineTime,
   splitClip,
-  timelineTimeToSourceTime,
   trimClipEndAtTime,
   trimClipStartAtTime,
+  DEFAULT_VIDEO_TRACK_ID,
   type TimelineClip,
 } from "./core/timeline";
-import { createEmptyProject, parseProjectDocument, serializeProjectDocument, type AspectRatio, type ProjectDocument } from "./core/project";
-import { DEFAULT_CROP_TRANSFORM, getCropCssTransform, getCropObjectPosition, normalizeCropTransform, type CropTransform } from "./core/crop";
-import { getExportDimensions, type ExportResolution } from "./core/export";
+import {
+  createEmptyProject,
+  parseProjectDocument,
+  serializeProjectDocument,
+  type AspectRatio,
+  type MediaKind,
+  type ProjectDocument,
+  type ProjectMedia,
+  type ProjectTrack,
+  type TrackKind,
+} from "./core/project";
+import {
+  DEFAULT_CROP_TRANSFORM,
+  getCropCssTransform,
+  getCropObjectPosition,
+  normalizeCropTransform,
+  type CropTransform,
+} from "./core/crop";
+import {
+  getExportDimensions,
+  isSupportedOriginalResolution,
+  type AudioFormat,
+  type ExportFormat,
+  type ExportFps,
+  type ExportMode,
+  type ExportResolution,
+} from "./core/export";
 
-type MediaItem = { id: string; fileName: string; url: string; duration: number; path: string | null };
+type MediaItem = ProjectMedia & {
+  url: string;
+  path: string | null;
+  width: number;
+  height: number;
+};
 type ExportResponse = { outputPath: string; message: string };
 type MediaToolsStatus = { ffmpegVersion: string; ffprobeVersion: string };
-type PreviewFit = "contain" | "cover";
-const ratios: AspectRatio[] = ["16:9", "9:16", "1:1", "4:5"];
-const formatTime = (seconds: number) => {
-  if (!Number.isFinite(seconds)) return "00:00";
-  return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
+type ExportSettings = {
+  mode: ExportMode;
+  resolution: ExportResolution;
+  fps: ExportFps;
+  customFps: number;
+  format: ExportFormat;
+  audioFormat: AudioFormat;
 };
 
+const ratios: AspectRatio[] = ["16:9", "9:16", "1:1", "4:5"];
+const initialTrack: ProjectTrack = { id: DEFAULT_VIDEO_TRACK_ID, name: "Video 1", kind: "video" };
+const formatTime = (seconds: number) => {
+  if (!Number.isFinite(seconds)) return "00:00";
+  const safe = Math.max(0, seconds);
+  return `${String(Math.floor(safe / 60)).padStart(2, "0")}:${String(Math.floor(safe % 60)).padStart(2, "0")}`;
+};
+const makeId = () => crypto.randomUUID();
+
+function mediaKindFromFile(file: File): MediaKind | null {
+  if (file.type.startsWith("video/")) return "video";
+  if (file.type.startsWith("image/")) return "image";
+  if (file.type.startsWith("audio/")) return "audio";
+  return null;
+}
+function mediaKindFromName(name: string): MediaKind {
+  const extension = name.split(".").pop()?.toLowerCase() ?? "";
+  if (["png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff"].includes(extension)) return "image";
+  if (["mp3", "wav", "aac", "m4a", "ogg", "flac", "opus"].includes(extension)) return "audio";
+  return "video";
+}
+
+function probeMedia(
+  fileName: string,
+  url: string,
+  path: string | null,
+  kind: MediaKind,
+  id = makeId(),
+): Promise<MediaItem> {
+  return new Promise((resolve, reject) => {
+    const fail = () => reject(new Error(`Could not read ${fileName}.`));
+    if (kind === "image") {
+      const image = new Image();
+      image.onload = () => resolve({
+        id, fileName, url, path, kind, durationSeconds: 5,
+        width: image.naturalWidth, height: image.naturalHeight,
+      });
+      image.onerror = fail;
+      image.src = url;
+      return;
+    }
+    if (kind === "audio") {
+      const audio = document.createElement("audio");
+      audio.preload = "metadata";
+      audio.onloadedmetadata = () => {
+        if (!Number.isFinite(audio.duration) || audio.duration <= 0) return fail();
+        resolve({
+          id, fileName, url, path, kind, durationSeconds: audio.duration,
+          width: 0, height: 0,
+        });
+      };
+      audio.onerror = fail;
+      audio.src = url;
+      return;
+    }
+    const video = document.createElement("video");
+    video.preload = "metadata";
+    video.onloadedmetadata = () => {
+      if (!Number.isFinite(video.duration) || video.duration <= 0) return fail();
+      resolve({
+        id, fileName, url, path, kind, durationSeconds: video.duration,
+        width: video.videoWidth, height: video.videoHeight,
+      });
+    };
+    video.onerror = fail;
+    video.src = url;
+  });
+}
+
 export default function App() {
-  const inputRef = useRef<HTMLInputElement>(null);
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const [media, setMedia] = useState<MediaItem | null>(null);
-  const [clips, setClips] = useState<TimelineClip[]>([]);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const mediaRef = useRef<MediaItem[]>([]);
+  const clipsRef = useRef<TimelineClip[]>([]);
+  const tracksRef = useRef<ProjectTrack[]>([initialTrack]);
+  const videoRefs = useRef(new Map<string, HTMLVideoElement>());
+  const audioRefs = useRef(new Map<string, HTMLAudioElement>());
   const undoStackRef = useRef<TimelineClip[][]>([]);
   const redoStackRef = useRef<TimelineClip[][]>([]);
+  const [media, setMedia] = useState<MediaItem[]>([]);
+  const [clips, setClips] = useState<TimelineClip[]>([]);
+  const [tracks, setTracks] = useState<ProjectTrack[]>([initialTrack]);
   const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [draggedClipId, setDraggedClipId] = useState<string | null>(null);
   const [ratio, setRatio] = useState<AspectRatio>("16:9");
-  const [exportResolution, setExportResolution] = useState<ExportResolution>("1080p");
+  const [exportSettings, setExportSettings] = useState<ExportSettings>({
+    mode: "video",
+    resolution: "original",
+    fps: "original",
+    customFps: 30,
+    format: "mp4",
+    audioFormat: "mp3",
+  });
   const [playhead, setPlayhead] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const [message, setMessage] = useState("Import a video to start editing.");
+  const [message, setMessage] = useState("Import video, images, or audio to start editing.");
   const [mediaTools, setMediaTools] = useState({ ready: false, message: "Checking FFmpeg and FFprobe…" });
   const [projectName, setProjectName] = useState("Untitled project");
   const [projectId, setProjectId] = useState<string | null>(null);
   const [projectCreatedAt, setProjectCreatedAt] = useState<string | null>(null);
   const [projectPath, setProjectPath] = useState<string | null>(null);
+  const [exportDialogOpen, setExportDialogOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
+
   const duration = getTimelineDuration(clips);
   const selectedClip = clips.find((item) => item.id === selectedClipId) ?? null;
+  const selectedMedia = selectedClip ? media.find((item) => item.id === selectedClip.mediaId) ?? null : null;
   const crop = selectedClip?.crop ?? DEFAULT_CROP_TRANSFORM;
-  const fit: PreviewFit = crop.fitMode === "fit" ? "contain" : "cover";
+  const orderedTracks = useMemo(() => [...tracks], [tracks]);
+  const activeClips = useMemo(() => clips
+    .filter((clip) => playhead >= clip.timelineStart && playhead < getClipEnd(clip))
+    .sort((a, b) => (tracks.findIndex((track) => track.id === (a.trackId ?? DEFAULT_VIDEO_TRACK_ID)))
+      - (tracks.findIndex((track) => track.id === (b.trackId ?? DEFAULT_VIDEO_TRACK_ID)))),
+  [clips, playhead, tracks]);
+  const activeVisualClips = activeClips.filter((clip) => {
+    const item = media.find((candidate) => candidate.id === clip.mediaId);
+    return item?.kind === "video" || item?.kind === "image";
+  });
+  const activeAudioClips = activeClips.filter((clip) =>
+    media.some((item) => item.id === clip.mediaId && (item.kind ?? "video") !== "image") &&
+    tracks.find((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.kind === "audio",
+  );
+  const masterVideoClip = activeVisualClips.find((clip) =>
+    media.find((item) => item.id === clip.mediaId)?.kind === "video",
+  ) ?? null;
 
+  function syncMedia(next: MediaItem[]) {
+    mediaRef.current = next;
+    setMedia(next);
+  }
+  function syncTracks(next: ProjectTrack[]) {
+    tracksRef.current = next;
+    setTracks(next);
+  }
+  function syncClips(next: TimelineClip[]) {
+    clipsRef.current = next;
+    setClips(next);
+  }
   function syncHistoryState() {
     setHistoryState({
       canUndo: undoStackRef.current.length > 0,
       canRedo: redoStackRef.current.length > 0,
     });
   }
-
   function commitClips(next: TimelineClip[]) {
-    undoStackRef.current = [...undoStackRef.current, clips].slice(-50);
+    undoStackRef.current = [...undoStackRef.current, clipsRef.current].slice(-50);
     redoStackRef.current = [];
-    setClips(next);
+    syncClips(next);
     syncHistoryState();
   }
-
   function resetClips(next: TimelineClip[]) {
     undoStackRef.current = [];
     redoStackRef.current = [];
-    setClips(next);
+    syncClips(next);
     syncHistoryState();
+  }
+  function resetProjectState(nextMedia: MediaItem[], nextClips: TimelineClip[], nextTracks: ProjectTrack[]) {
+    syncMedia(nextMedia);
+    resetClips(nextClips);
+    syncTracks(nextTracks);
+    setSelectedClipId(nextClips[0]?.id ?? null);
+    setPlayhead(0);
+    setPlaying(false);
+  }
+
+  function addTrack(kind: TrackKind) {
+    const sameKind = tracksRef.current.filter((track) => track.kind === kind);
+    const track: ProjectTrack = {
+      id: makeId(),
+      name: kind === "video" ? `Video ${sameKind.length + 1}`
+        : kind === "overlay" ? `Overlay ${sameKind.length + 1}`
+          : `Audio ${sameKind.length + 1}`,
+      kind,
+    };
+    syncTracks([...tracksRef.current, track]);
+    setMessage(`${track.name} added.`);
+  }
+
+  async function addMediaSource(fileName: string, url: string, path: string | null, kind: MediaKind, restoredId?: string) {
+    try {
+      const item = await probeMedia(fileName, url, path, kind, restoredId);
+      const existingTrack = tracksRef.current.find((track) =>
+        kind === "video" ? track.kind === "video"
+          : kind === "image" ? track.kind === "overlay"
+            : track.kind === "audio",
+      );
+      let track = existingTrack;
+      if (!track) {
+        track = {
+          id: makeId(),
+          name: kind === "video" ? "Video 1" : kind === "image" ? "Overlay 1" : "Audio 1",
+          kind: kind === "video" ? "video" : kind === "image" ? "overlay" : "audio",
+        };
+        syncTracks([...tracksRef.current, track]);
+      }
+
+      const trackId = track.id;
+      const trackEnd = getTrackDuration(clipsRef.current, trackId);
+      const timelineStart = kind === "video" ? trackEnd : playhead;
+      const sourceEnd = kind === "image" ? 5 : item.durationSeconds;
+      const clip: TimelineClip = {
+        id: makeId(),
+        mediaId: item.id,
+        trackId,
+        sourceStart: 0,
+        sourceEnd,
+        timelineStart,
+        crop: DEFAULT_CROP_TRANSFORM,
+      };
+      syncMedia([...mediaRef.current, item]);
+      commitClips([...clipsRef.current, clip]);
+      setSelectedClipId(clip.id);
+      setMessage(`${fileName} added to ${track.name}.`);
+
+      if (kind === "video" && mediaRef.current.filter((source) => source.kind === "video").length === 1) {
+        const supported = isSupportedOriginalResolution(item.width, item.height);
+        setExportSettings((current) => ({
+          ...current,
+          resolution: supported ? "original" : "1080p",
+        }));
+      }
+    } catch (error) {
+      if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+      setMessage(error instanceof Error ? error.message : "Could not import this media file.");
+    }
+  }
+
+  async function importBrowserFiles(files: FileList | null) {
+    if (!files) return;
+    for (const file of Array.from(files)) {
+      const kind = mediaKindFromFile(file);
+      if (!kind) {
+        setMessage(`Unsupported media type: ${file.name}`);
+        continue;
+      }
+      await addMediaSource(file.name, URL.createObjectURL(file), null, kind);
+    }
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  }
+
+  async function chooseMedia() {
+    if (!isTauri()) {
+      fileInputRef.current?.click();
+      return;
+    }
+    try {
+      const selected = await open({
+        multiple: true,
+        directory: false,
+        filters: [
+          { name: "Media files", extensions: ["mp4", "mov", "m4v", "mkv", "webm", "avi", "png", "jpg", "jpeg", "webp", "bmp", "mp3", "wav", "aac", "m4a", "ogg", "flac"] },
+        ],
+      });
+      if (!selected) return;
+      const paths = Array.isArray(selected) ? selected : [selected];
+      for (const path of paths) {
+        const name = path.split(/[\\/]/).pop() || path;
+        await addMediaSource(name, convertFileSrc(path), path, mediaKindFromName(name));
+      }
+    } catch (error) {
+      setMessage("Could not open the media picker: " + String(error));
+    }
   }
 
   function updateCrop(patch: Partial<CropTransform>) {
     if (!selectedClip) return;
-    const next = clips.map((item) => item.id === selectedClip.id
+    commitClips(clipsRef.current.map((item) => item.id === selectedClip.id
       ? { ...item, crop: normalizeCropTransform({ ...(item.crop ?? DEFAULT_CROP_TRANSFORM), ...patch }) }
-      : item);
-    commitClips(next);
+      : item));
   }
 
   function undoTimeline() {
     const previous = undoStackRef.current.pop();
     if (!previous) return;
-    redoStackRef.current = [...redoStackRef.current, clips].slice(-50);
-    setClips(previous);
+    redoStackRef.current = [...redoStackRef.current, clipsRef.current].slice(-50);
+    syncClips(previous);
     if (selectedClipId && !previous.some((item) => item.id === selectedClipId)) {
       setSelectedClipId(previous[0]?.id ?? null);
     }
     setPlayhead((current) => Math.min(current, getTimelineDuration(previous)));
     setPlaying(false);
-    videoRef.current?.pause();
-    setMessage("Undo complete.");
     syncHistoryState();
+    setMessage("Undo complete.");
   }
-
   function redoTimeline() {
     const next = redoStackRef.current.pop();
     if (!next) return;
-    undoStackRef.current = [...undoStackRef.current, clips].slice(-50);
-    setClips(next);
+    undoStackRef.current = [...undoStackRef.current, clipsRef.current].slice(-50);
+    syncClips(next);
     if (selectedClipId && !next.some((item) => item.id === selectedClipId)) {
       setSelectedClipId(next[0]?.id ?? null);
     }
     setPlayhead((current) => Math.min(current, getTimelineDuration(next)));
     setPlaying(false);
-    videoRef.current?.pause();
-    setMessage("Redo complete.");
     syncHistoryState();
-  }
-
-  function loadVideoSource(fileName: string, url: string, path: string | null, restored?: { id: string; name: string; createdAt: string; projectPath: string; clips: TimelineClip[]; aspectRatio: AspectRatio; exportResolution: ExportResolution }) {
-    if (media?.url.startsWith("blob:")) URL.revokeObjectURL(media.url);
-    const probe = document.createElement("video");
-    probe.preload = "metadata";
-    probe.onloadedmetadata = () => {
-      const seconds = Number.isFinite(probe.duration) ? probe.duration : 0;
-      if (seconds <= 0) {
-        if (url.startsWith("blob:")) URL.revokeObjectURL(url);
-        setMessage("This video has no readable duration. The current project was left unchanged.");
-        return;
-      }
-      const item = { id: restored?.id ?? crypto.randomUUID(), fileName, url, duration: seconds, path };
-      const firstClip: TimelineClip = {
-        id: crypto.randomUUID(),
-        mediaId: item.id,
-        sourceStart: 0,
-        sourceEnd: seconds,
-        timelineStart: 0,
-        crop: DEFAULT_CROP_TRANSFORM,
-      };
-      const restoredClips = restored?.clips ?? [firstClip];
-      if (restoredClips.some((clip) => clip.mediaId !== item.id || clip.sourceEnd > seconds + 0.05)) {
-        if (url.startsWith("blob:")) URL.revokeObjectURL(url);
-        setMessage("The project timeline does not match the selected source video. The current project was left unchanged.");
-        return;
-      }
-      setMedia(item);
-      resetClips(restoredClips);
-      setSelectedClipId(restoredClips[0]?.id ?? null);
-      setPlayhead(0);
-      setPlaying(false);
-      if (restored) {
-        setProjectName(restored.name);
-        setProjectId(restored.id);
-        setProjectCreatedAt(restored.createdAt);
-        setProjectPath(restored.projectPath);
-        setRatio(restored.aspectRatio);
-        setExportResolution(restored.exportResolution);
-      } else {
-        setProjectName("Untitled project");
-        setRatio("16:9");
-        setExportResolution("1080p");
-        setProjectId(null);
-        setProjectCreatedAt(null);
-        setProjectPath(null);
-      }
-      setMessage(fileName);
-    };
-    probe.onerror = () => {
-      if (url.startsWith("blob:")) URL.revokeObjectURL(url);
-      setMessage("This video could not be opened by your device. The current project was left unchanged.");
-    };
-    probe.src = url;
-  }
-
-  function importVideo(file?: File) {
-    if (!file) return;
-    if (!file.type.startsWith("video/")) {
-      setMessage("Please choose a video file.");
-      return;
-    }
-    loadVideoSource(file.name, URL.createObjectURL(file), null);
-  }
-
-  async function chooseVideo() {
-    if (!isTauri()) {
-      inputRef.current?.click();
-      return;
-    }
-    try {
-      const selected = await open({
-        multiple: false,
-        directory: false,
-        filters: [{
-          name: "Video files",
-          extensions: ["mp4", "mov", "m4v", "mkv", "webm", "avi"],
-        }],
-      });
-      if (typeof selected !== "string") return;
-      const fileName = selected.split(/[\\/]/).pop() || selected;
-      loadVideoSource(fileName, convertFileSrc(selected), selected);
-    } catch (error) {
-      setMessage("Could not open the video picker: " + String(error));
-    }
+    setMessage("Redo complete.");
   }
 
   function buildProjectDocument(): ProjectDocument {
     const now = new Date().toISOString();
-    const project = createEmptyProject(
-      projectName,
-      projectId ?? undefined,
-      projectCreatedAt ?? now,
-    );
+    const project = createEmptyProject(projectName, projectId ?? undefined, projectCreatedAt ?? now);
     project.updatedAt = now;
     project.settings.aspectRatio = ratio;
-    project.settings.exportResolution = exportResolution;
-    project.media = media ? [{
-      id: media.id,
-      fileName: media.fileName,
-      durationSeconds: media.duration,
-      sourcePath: media.path ?? undefined,
-    }] : [];
-    project.clips = clips;
+    project.settings.exportResolution = exportSettings.resolution;
+    project.settings.exportFps = exportSettings.fps;
+    project.settings.customFps = exportSettings.customFps;
+    project.settings.exportFormat = exportSettings.format;
+    project.settings.exportMode = exportSettings.mode;
+    project.settings.audioFormat = exportSettings.audioFormat;
+    project.media = mediaRef.current.map((item) => ({
+      id: item.id,
+      fileName: item.fileName,
+      durationSeconds: item.durationSeconds,
+      kind: item.kind,
+      sourcePath: item.path ?? undefined,
+    }));
+    project.tracks = tracksRef.current;
+    project.clips = clipsRef.current;
     return project;
   }
 
@@ -223,8 +386,8 @@ export default function App() {
       setMessage("Project saving is available in the desktop app.");
       return;
     }
-    if (media && !media.path) {
-      setMessage("Re-import this video using the native file picker before saving the project.");
+    if (mediaRef.current.some((item) => !item.path)) {
+      setMessage("Re-import browser-only media using the desktop file picker before saving this project.");
       return;
     }
     try {
@@ -236,10 +399,7 @@ export default function App() {
       if (!selectedPath) return;
       const path = selectedPath.toLowerCase().endsWith(".evc") ? selectedPath : selectedPath + ".evc";
       const project = buildProjectDocument();
-      await invoke("save_project_file", {
-        path,
-        contents: serializeProjectDocument(project),
-      });
+      await invoke("save_project_file", { path, contents: serializeProjectDocument(project) });
       setProjectId(project.id);
       setProjectCreatedAt(project.createdAt);
       setProjectPath(path);
@@ -263,120 +423,55 @@ export default function App() {
       if (typeof selectedPath !== "string") return;
       const contents = await invoke<string>("load_project_file", { path: selectedPath });
       const project = parseProjectDocument(contents);
-      if (project.media.length > 1) {
-        setMessage("This project uses multiple source files, which are not supported yet.");
-        return;
+      const restoredMedia = await Promise.all(project.media.map(async (source) => {
+        if (!source.sourcePath) throw new Error(`Missing original file path for ${source.fileName}.`);
+        const kind = source.kind ?? "video";
+        const item = await probeMedia(
+          source.fileName,
+          convertFileSrc(source.sourcePath),
+          source.sourcePath,
+          kind,
+          source.id,
+        );
+        return { ...item, durationSeconds: source.durationSeconds };
+      }));
+      const restoredTracks = project.tracks.length ? project.tracks : [initialTrack];
+      const restoredClips = project.clips.map((clip) => ({
+        ...clip,
+        trackId: clip.trackId ?? DEFAULT_VIDEO_TRACK_ID,
+      }));
+      const mediaIds = new Set(restoredMedia.map((item) => item.id));
+      if (restoredClips.some((clip) => !mediaIds.has(clip.mediaId))) {
+        throw new Error("The project references media files that could not be restored.");
       }
-      if (project.media.length === 0) {
-        setProjectName(project.name);
-        setProjectId(project.id);
-        setProjectCreatedAt(project.createdAt);
-        setProjectPath(selectedPath);
-        setRatio(project.settings.aspectRatio);
-        setExportResolution(project.settings.exportResolution);
-        setMedia(null);
-        resetClips([]);
-        setSelectedClipId(null);
-        setPlayhead(0);
-        setPlaying(false);
-        setMessage("Empty project opened: " + project.name);
-        return;
-      }
-      const source = project.media[0];
-      if (!source.sourcePath) {
-        setMessage("This project has no saved source path. The current project was left unchanged.");
-        return;
-      }
-      loadVideoSource(
-        source.fileName,
-        convertFileSrc(source.sourcePath),
-        source.sourcePath,
-        {
-          id: source.id,
-          name: project.name,
-          createdAt: project.createdAt,
-          projectPath: selectedPath,
-          clips: project.clips,
-          aspectRatio: project.settings.aspectRatio,
-          exportResolution: project.settings.exportResolution,
-        },
-      );
+      resetProjectState(restoredMedia, restoredClips, restoredTracks);
+      setProjectName(project.name);
+      setProjectId(project.id);
+      setProjectCreatedAt(project.createdAt);
+      setProjectPath(selectedPath);
+      setRatio(project.settings.aspectRatio);
+      setExportSettings({
+        mode: project.settings.exportMode,
+        resolution: project.settings.exportResolution,
+        fps: project.settings.exportFps,
+        customFps: project.settings.customFps,
+        format: project.settings.exportFormat,
+        audioFormat: project.settings.audioFormat,
+      });
+      setMessage("Project opened: " + project.name);
     } catch (error) {
       setMessage("Could not open project: " + String(error));
     }
   }
 
-  async function exportCurrentClip() {
-    if (!mediaTools.ready) {
-      setMessage("Install FFmpeg and FFprobe and make them available on PATH before exporting.");
-      return;
-    }
-    if (!isTauri() || !media?.path || clips.length === 0) {
-      setMessage("MP4 export requires the desktop app and an imported source video.");
-      return;
-    }
-    try {
-      const selectedPath = await save({
-        defaultPath: media.fileName.replace(/\.[^.]+$/, "") + "_edited.mp4",
-        filters: [{ name: "MP4 video", extensions: ["mp4"] }],
-      });
-      if (!selectedPath) return;
-      const outputPath = selectedPath.toLowerCase().endsWith(".mp4")
-        ? selectedPath
-        : selectedPath + ".mp4";
-      const size = getExportDimensions(ratio, exportResolution);
-      setMessage("Exporting MP4 with FFmpeg...");
-      const result = await invoke<ExportResponse>("export_crop_resize", {
-        request: {
-          inputPath: media.path,
-          outputPath,
-          width: size.width,
-          height: size.height,
-          segments: clips.map((clip) => ({
-            sourceStart: clip.sourceStart,
-            sourceEnd: clip.sourceEnd,
-            fitMode: clip.crop?.fitMode ?? "fit",
-            zoom: clip.crop?.zoom ?? 1,
-            positionX: clip.crop?.positionX ?? 50,
-            positionY: clip.crop?.positionY ?? 50,
-          })),
-        },
-      });
-      setMessage("Export complete: " + result.outputPath);
-    } catch (error) {
-      setMessage("Export failed: " + String(error));
-    }
-  }
-
   function updatePlayhead(value: number) {
-    const next = Math.max(0, Math.min(value, duration));
-    setPlayhead(next);
-    const sourceTime = timelineTimeToSourceTime(clips, next);
-    if (videoRef.current && sourceTime !== null) {
-      videoRef.current.currentTime = sourceTime;
-      const active = findClipAtTimelineTime(clips, next);
-      if (active) setSelectedClipId(active.id);
-    } else if (videoRef.current && next >= duration) {
-      videoRef.current.pause();
-      setPlaying(false);
-    }
-  }
-
-  function togglePlayback() {
-    if (!videoRef.current || clips.length === 0) return;
-    if (playing) {
-      videoRef.current.pause();
-      setPlaying(false);
-    } else {
-      if (playhead >= duration) updatePlayhead(0);
-      void videoRef.current.play().catch(() => {
-        setMessage("The video could not start playing.");
-      });
-    }
+    setPlayhead(Math.max(0, Math.min(value, duration)));
   }
 
   function splitAtPlayhead() {
-    const target = findClipAtTimelineTime(clips, playhead);
+    const target = clipsRef.current.find((clip) =>
+      selectedClipId === clip.id && playhead > clip.timelineStart && playhead < getClipEnd(clip),
+    ) ?? findClipAtTimelineTime(clipsRef.current, playhead);
     if (!target) {
       setMessage("Move the playhead inside a clip before splitting.");
       return;
@@ -386,117 +481,98 @@ export default function App() {
       setMessage("Move the playhead further inside the clip before splitting.");
       return;
     }
-    const next = reflowClips(
-      clips.flatMap((item) => (item.id === target.id ? split : [item])),
-    );
-    commitClips(next);
+    commitClips(clipsRef.current.flatMap((item) => item.id === target.id ? split : [item]));
     setSelectedClipId(split[1].id);
-    setMessage("Clip split into two timeline segments.");
+    setMessage("Clip split into two separate segments.");
   }
 
   function trimStart() {
     if (!selectedClip) return;
     try {
       const updated = trimClipStartAtTime(selectedClip, playhead);
-      const next = reflowClips(clips.map((item) => item.id === updated.id ? updated : item));
-      commitClips(next);
+      commitClips(clipsRef.current.map((item) => item.id === updated.id ? updated : item));
       setPlayhead(updated.timelineStart);
-      setMessage("Selected clip start trimmed.");
+      setMessage("Clip start trimmed.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not trim clip.");
     }
   }
-
   function trimEnd() {
     if (!selectedClip) return;
     try {
       const updated = trimClipEndAtTime(selectedClip, playhead);
-      const next = reflowClips(clips.map((item) => item.id === updated.id ? updated : item));
-      commitClips(next);
-      setPlayhead(Math.min(playhead, getTimelineDuration(next)));
-      setMessage("Selected clip end trimmed.");
+      commitClips(clipsRef.current.map((item) => item.id === updated.id ? updated : item));
+      setPlayhead(Math.min(playhead, getTimelineDuration(clipsRef.current)));
+      setMessage("Clip end trimmed.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not trim clip.");
     }
   }
-
   function deleteSelectedClip() {
     if (!selectedClip) return;
-    const next = removeClip(clips, selectedClip.id);
+    const next = removeClip(clipsRef.current, selectedClip.id);
     commitClips(next);
     setSelectedClipId(next[0]?.id ?? null);
     setPlayhead(Math.min(playhead, getTimelineDuration(next)));
-    setPlaying(false);
-    videoRef.current?.pause();
-    setMessage("Selected clip removed from the timeline.");
+    setMessage("Clip removed from the timeline.");
   }
 
-  function reorderClipBefore(draggedId: string, targetId: string) {
-    if (draggedId === targetId) return;
-    const from = clips.findIndex((item) => item.id === draggedId);
-    const to = clips.findIndex((item) => item.id === targetId);
-    if (from < 0 || to < 0) return;
-
-    const next = [...clips];
-    const [moved] = next.splice(from, 1);
-    next.splice(to, 0, moved);
-    commitClips(reflowClips(next));
-    setSelectedClipId(draggedId);
-    setMessage("Timeline segment order updated.");
-  }
-
-  function selectClip(clip: TimelineClip) {
-    setSelectedClipId(clip.id);
-    updatePlayhead(clip.timelineStart);
-  }
-
-  function handleVideoTimeUpdate(currentSourceTime: number) {
-    const timelineTime = sourceTimeToTimelineTime(clips, currentSourceTime);
-    if (timelineTime !== null) {
-      setPlayhead(timelineTime);
-      const active = findClipAtTimelineTime(clips, timelineTime);
-      if (active) setSelectedClipId(active.id);
-      return;
+  function moveClipToTrack(clipId: string, trackId: string, timelineStart: number) {
+    try {
+      const next = moveClip(clipsRef.current, clipId, trackId, timelineStart);
+      commitClips(next);
+      setSelectedClipId(clipId);
+      setMessage("Clip moved to the selected layer.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not move clip.");
     }
-
-    if (!playing) return;
-
-    // When a segment is removed, skip its source range and continue with the
-    // next timeline segment instead of stopping at the removed footage.
-    const previous = findClipAtTimelineTime(clips, playhead);
-    const previousIndex = previous ? clips.findIndex((item) => item.id === previous.id) : -1;
-    const next = previousIndex >= 0 ? clips[previousIndex + 1] : undefined;
-
-    if (previous && next && currentSourceTime >= previous.sourceEnd) {
-      if (videoRef.current) videoRef.current.currentTime = next.sourceStart;
-      setPlayhead(next.timelineStart);
-      setSelectedClipId(next.id);
-      return;
-    }
-
-    videoRef.current?.pause();
-    setPlaying(false);
-    setMessage("Playback reached the end of the edited timeline.");
   }
+
+  function handleClipTimeUpdate(clip: TimelineClip, sourceTime: number, isMaster: boolean) {
+    if (!isMaster) return;
+    const localTime = Math.max(0, Math.min(sourceTime - clip.sourceStart, getClipDuration(clip)));
+    const next = clip.timelineStart + localTime;
+    setPlayhead(Math.min(next, duration));
+  }
+
+  useEffect(() => {
+    for (const clip of activeClips) {
+      const item = mediaRef.current.find((source) => source.id === clip.mediaId);
+      if (!item) continue;
+      const targetTime = clip.sourceStart + Math.max(0, playhead - clip.timelineStart);
+      if (item.kind === "video") {
+        const element = videoRefs.current.get(clip.id);
+        if (element && Math.abs(element.currentTime - targetTime) > 0.25) {
+          try { element.currentTime = targetTime; } catch { /* wait for metadata */ }
+        }
+        if (element) {
+          if (playing) void element.play().catch(() => setPlaying(false));
+          else element.pause();
+        }
+      } else if (item.kind === "audio") {
+        const element = audioRefs.current.get(clip.id);
+        if (element && Math.abs(element.currentTime - targetTime) > 0.25) {
+          try { element.currentTime = targetTime; } catch { /* wait for metadata */ }
+        }
+        if (element) {
+          if (playing && tracksRef.current.find((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.kind === "audio") {
+            void element.play().catch(() => setPlaying(false));
+          } else element.pause();
+        }
+      }
+    }
+  }, [activeClips, playhead, playing, media]);
 
   useEffect(() => {
     if (!isTauri()) {
       setMediaTools({ ready: false, message: "Desktop app required for export" });
       return;
     }
-
     let active = true;
     invoke<MediaToolsStatus>("get_media_tools_status")
-      .then(() => {
-        if (active) setMediaTools({ ready: true, message: "FFmpeg ready" });
-      })
-      .catch(() => {
-        if (active) setMediaTools({ ready: false, message: "Install FFmpeg + FFprobe for export" });
-      });
-
-    return () => {
-      active = false;
-    };
+      .then(() => { if (active) setMediaTools({ ready: true, message: "FFmpeg ready" }); })
+      .catch(() => { if (active) setMediaTools({ ready: false, message: "Install FFmpeg + FFprobe for export" }); });
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
@@ -504,17 +580,14 @@ export default function App() {
       const target = event.target as HTMLElement | null;
       if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
       if (!(event.ctrlKey || event.metaKey)) return;
-
       const key = event.key.toLowerCase();
       if (key === "z") {
         event.preventDefault();
-        if (event.shiftKey) redoTimeline();
-        else undoTimeline();
+        if (event.shiftKey) redoTimeline(); else undoTimeline();
       } else if (key === "y") {
         event.preventDefault();
         redoTimeline();
-      }
-      if (key === "s" && !event.shiftKey) {
+      } else if (key === "s" && !event.shiftKey) {
         event.preventDefault();
         void saveProject();
       } else if (key === "o") {
@@ -522,125 +595,389 @@ export default function App() {
         void openProject();
       }
     };
-
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, [historyState, projectName, projectId, projectCreatedAt, projectPath, media, clips, ratio, selectedClipId, playhead]);
+  }, [historyState, projectName, projectId, projectCreatedAt, projectPath, exportSettings]);
 
-  return <main className="app-shell">
-    <header className="topbar">
-      <a className="brand" href="#"><span className="brand-mark"><span /></span><span>EasyVideoCut</span></a>
-      <div className="project-name"><input aria-label="Project name" value={projectName} onChange={(event) => setProjectName(event.target.value)} /> <span className="save-state">• Local project</span></div>
-      <button className="project-action" onClick={openProject} disabled={!isTauri()}>Open</button>
-      <button className="project-action" onClick={saveProject} disabled={!isTauri()}>Save</button>
-      <button className="export-button" onClick={exportCurrentClip} disabled={!media?.path || clips.length === 0 || !mediaTools.ready} title="Export the edited timeline as MP4 using FFmpeg">Export MP4</button>
-    </header>
-    <div className="workspace">
-      <aside className="sidebar">
-        <div className="section-heading">WORKSPACE</div>
-        <button className="nav-item active"><span>▧</span> Media</button>
-        <button className="nav-item" disabled title="Coming in a future milestone"><span>◷</span> Captions <i>Soon</i></button>
-        <button className="nav-item" onClick={() => setMessage("Crop & Resize controls are available in the Inspector.")}><span>▣</span> Crop & Resize</button>
-        <button className="nav-item" disabled title="Coming in a future milestone"><span>T</span> Text <i>Soon</i></button>
-        <div className="sidebar-divider" />
-        <div className="section-heading">YOUR MEDIA</div>
-        {media ? <button className="media-card"><span className="media-thumb">▶</span><span className="media-name">{media.fileName}</span></button> : <div className="empty-media">Your imported videos will appear here.</div>}
-        <button className="import-button" onClick={chooseVideo}>＋ Import video</button>
-        <input ref={inputRef} type="file" accept="video/*" hidden onChange={(event) => importVideo(event.target.files?.[0])} />
-        <div className="sidebar-foot">LOCAL-FIRST EDITING<br /><span>Your media stays on your device.</span></div>
-      </aside>
-      <section className="editor">
-        <div className="preview-toolbar">
-          <div><span className="live-dot" /> PREVIEW</div>
-          <div className="preview-options">
-            <label>Canvas <select value={ratio} onChange={(event) => setRatio(event.target.value as AspectRatio)}>{ratios.map((item) => <option key={item}>{item}</option>)}</select></label>
-            <label>Frame <select value={crop.fitMode} onChange={(event) => updateCrop({ fitMode: event.target.value as CropTransform["fitMode"] })}><option value="fit">Fit</option><option value="fill">Fill / Crop</option></select></label>
-          </div>
+  async function startExport() {
+    if (!mediaTools.ready || !isTauri()) {
+      setMessage("Install FFmpeg and FFprobe and use the desktop app to export.");
+      return;
+    }
+    const usedMediaIds = new Set(clipsRef.current.map((clip) => clip.mediaId));
+    const usedMedia = mediaRef.current.filter((item) => usedMediaIds.has(item.id));
+    if (!usedMedia.length || clipsRef.current.length === 0) {
+      setMessage("Add media to the timeline before exporting.");
+      return;
+    }
+    if (usedMedia.some((item) => !item.path)) {
+      setMessage("Re-import browser-only media using the desktop file picker before exporting.");
+      return;
+    }
+    if (exportSettings.mode === "video" && !usedMedia.some((item) => item.kind === "video" || item.kind === "image")) {
+      setMessage("Video export needs at least one video or image clip.");
+      return;
+    }
+
+    const extension = exportSettings.mode === "audio" ? exportSettings.audioFormat : exportSettings.format;
+    const firstVideo = usedMedia.find((item) => item.kind === "video");
+    const defaultStem = (firstVideo?.fileName ?? projectName).replace(/\.[^.]+$/, "").replace(/[\\/:*?"<>|]/g, "_");
+    const filters = exportSettings.mode === "audio"
+      ? [{ name: `${extension.toUpperCase()} audio`, extensions: [extension] }]
+      : [{ name: `${extension.toUpperCase()} video`, extensions: [extension] }];
+    try {
+      const selectedPath = await save({ defaultPath: `${defaultStem}_edited.${extension}`, filters });
+      if (!selectedPath) return;
+      const outputPath = selectedPath.toLowerCase().endsWith(`.${extension}`) ? selectedPath : selectedPath + `.${extension}`;
+      const source = firstVideo ?? usedMedia.find((item) => item.kind === "image");
+      const size = getExportDimensions(
+        ratio,
+        exportSettings.resolution,
+        source ? { width: source.width, height: source.height } : undefined,
+      );
+      const fps = exportSettings.fps === "original"
+        ? null
+        : exportSettings.fps === "custom"
+          ? exportSettings.customFps
+          : Number(exportSettings.fps);
+      setExporting(true);
+      setExportDialogOpen(false);
+      setMessage("Exporting with FFmpeg…");
+      const result = await invoke<ExportResponse>("export_timeline", {
+        request: {
+          media: usedMedia.map((item) => ({
+            id: item.id,
+            path: item.path,
+            kind: item.kind,
+          })),
+          clips: clipsRef.current.map((clip) => ({
+            mediaId: clip.mediaId,
+            trackId: clip.trackId ?? DEFAULT_VIDEO_TRACK_ID,
+            trackOrder: Math.max(0, tracksRef.current.findIndex((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))),
+            sourceStart: clip.sourceStart,
+            sourceEnd: clip.sourceEnd,
+            timelineStart: clip.timelineStart,
+            fitMode: clip.crop?.fitMode ?? "fit",
+            zoom: clip.crop?.zoom ?? 1,
+            positionX: clip.crop?.positionX ?? 50,
+            positionY: clip.crop?.positionY ?? 50,
+          })),
+          outputPath,
+          width: size.width,
+          height: size.height,
+          fps,
+          format: exportSettings.format,
+          mode: exportSettings.mode,
+          audioFormat: exportSettings.audioFormat,
+        },
+      });
+      setMessage("Export complete: " + result.outputPath);
+    } catch (error) {
+      setMessage("Export failed: " + String(error));
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  function mediaIcon(kind?: MediaKind) {
+    return kind === "image" ? "▧" : kind === "audio" ? "♫" : "▤";
+  }
+  function trackLabel(kind: TrackKind) {
+    return kind === "video" ? "VIDEO" : kind === "overlay" ? "OVERLAY" : "AUDIO";
+  }
+
+  return (
+    <main className="app-shell">
+      <header className="topbar">
+        <a className="brand" href="#"><span className="brand-mark"><span /></span>EasyVideoCut</a>
+        <div className="project-name">
+          <input aria-label="Project name" value={projectName} onChange={(event) => setProjectName(event.target.value)} />
+          <span className="save-state">{projectPath ? "Saved project" : "Unsaved project"}</span>
         </div>
-        <div className="preview-stage">
-          <div className={`video-frame ratio-${ratio.replace(":", "-")}`}>
-            {media && clips.length > 0 ? <video
-              ref={videoRef}
-              src={media.url}
-              style={{ objectFit: fit, objectPosition: getCropObjectPosition(crop), transform: getCropCssTransform(crop) }}
-              onTimeUpdate={(event) => handleVideoTimeUpdate(event.currentTarget.currentTime)}
-              onPlay={() => setPlaying(true)}
-              onPause={() => setPlaying(false)}
-            /> : <div className="preview-empty"><div className="preview-icon">▶</div><strong>Your video preview</strong><span>Import a video to see it here</span><button onClick={chooseVideo}>Choose video</button></div>}
-          </div>
-        </div>
-        <div className="transport">
-          <div className="transport-left">
-            <button className="icon-button" onClick={() => updatePlayhead(0)} title="Go to start">|◀</button>
-            <button className="play-button" onClick={togglePlayback} disabled={clips.length === 0}>{playing ? "Ⅱ" : "▶"}</button>
-            <button className="icon-button" onClick={() => updatePlayhead(duration)} title="Go to end">▶|</button>
-          </div>
-          <div className="time-readout">{formatTime(playhead)} <span>/</span> {formatTime(duration)}</div>
-          <div className="transport-right"><span>Canvas</span><strong>{ratio}</strong></div>
-        </div>
-        <section className="timeline-panel">
-          <div className="timeline-header">
-            <div><strong>Timeline</strong><span className="timeline-subtitle">{clips.length} segment{clips.length === 1 ? "" : "s"}</span></div>
-            <div className="timeline-actions">
-              <button onClick={undoTimeline} disabled={!historyState.canUndo} title="Undo (Ctrl+Z)">Undo</button>
-              <button onClick={redoTimeline} disabled={!historyState.canRedo} title="Redo (Ctrl+Y)">Redo</button>
-              <button onClick={trimStart} disabled={!selectedClip}>Trim start</button>
-              <button onClick={splitAtPlayhead} disabled={!clips.length}>Split</button>
-              <button onClick={trimEnd} disabled={!selectedClip}>Trim end</button>
-              <button className="delete-action" onClick={deleteSelectedClip} disabled={!selectedClip}>Delete</button>
+        <button className="project-action" onClick={() => void openProject()} disabled={!isTauri()} title="Open project (Ctrl+O)">Open</button>
+        <button className="project-action" onClick={() => void saveProject()} disabled={!isTauri()} title="Save project (Ctrl+S)">Save</button>
+        <button className="export-button" onClick={() => setExportDialogOpen(true)} disabled={!clips.length || !mediaTools.ready || exporting}>
+          {exporting ? "Exporting…" : "Export"}
+        </button>
+      </header>
+
+      <div className="workspace">
+        <aside className="sidebar">
+          <div className="section-heading">WORKSPACE</div>
+          <button className="nav-item active"><span>▧</span> Media</button>
+          <button className="nav-item" disabled title="Coming in a future milestone"><span>◷</span> Captions <i>Soon</i></button>
+          <div className="sidebar-divider" />
+          <div className="section-heading">MEDIA LIBRARY <span className="media-count">{media.length}</span></div>
+          {media.length ? media.map((item) => (
+            <div className="media-card" key={item.id}>
+              <span className="media-thumb">{mediaIcon(item.kind)}</span>
+              <span className="media-name" title={item.fileName}>{item.fileName}</span>
+              <small>{item.kind === "image" ? "Image" : item.kind === "audio" ? "Audio" : "Video"}</small>
+            </div>
+          )) : <div className="empty-media">Imported video, images, and audio will appear here.</div>}
+          <button className="import-button" onClick={() => void chooseMedia()}>＋ Import media</button>
+          <input ref={fileInputRef} type="file" accept="video/*,image/*,audio/*" multiple hidden onChange={(event) => void importBrowserFiles(event.target.files)} />
+          <div className="sidebar-foot">LOCAL-FIRST EDITING<br /><span>Your media stays on your device.</span></div>
+        </aside>
+
+        <section className="editor">
+          <div className="preview-toolbar">
+            <div><span className="live-dot" /> PREVIEW</div>
+            <div className="preview-options">
+              <label>Canvas <select value={ratio} onChange={(event) => setRatio(event.target.value as AspectRatio)}>{ratios.map((item) => <option key={item}>{item}</option>)}</select></label>
             </div>
           </div>
-          <div className="timeline-ruler"><span>00:00</span><span>{formatTime(duration / 2)}</span><span>{formatTime(duration)}</span></div>
-          <div className="track-area">
-            <div className="track-label">VIDEO</div>
-            <div className="track-content">
-              {clips.length > 0 && media ? clips.map((item) => <button
-                key={item.id}
-                draggable
-                className={`clip-block ${selectedClipId === item.id ? "selected" : ""} ${draggedClipId === item.id ? "dragging" : ""}`}
-                style={{ width: `${duration > 0 ? getClipDuration(item) / duration * 100 : 0}%` }}
-                onClick={() => selectClip(item)}
-                onDragStart={(event) => {
-                  event.dataTransfer.effectAllowed = "move";
-                  event.dataTransfer.setData("text/plain", item.id);
-                  setDraggedClipId(item.id);
-                }}
-                onDragOver={(event) => {
-                  event.preventDefault();
-                  event.dataTransfer.dropEffect = "move";
-                }}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  const draggedId = event.dataTransfer.getData("text/plain");
-                  if (draggedId) reorderClipBefore(draggedId, item.id);
-                  setDraggedClipId(null);
-                }}
-                onDragEnd={() => setDraggedClipId(null)}
-                title={`Drag to reorder · Select segment · ${formatTime(getClipDuration(item))}`}
-              ><span className="clip-film">▥</span><span>{media.fileName}</span><small>{formatTime(getClipDuration(item))}</small></button>) : <div className="track-placeholder">Import a video to add it to the timeline</div>}
-              <div className="playhead" style={{ left: `${duration > 0 ? playhead / duration * 100 : 0}%` }} />
+
+          <div className="preview-stage">
+            <div className={`video-frame ratio-${ratio.replace(":", "-")}`}>
+              {activeVisualClips.length ? activeVisualClips.map((clip, index) => {
+                const item = media.find((source) => source.id === clip.mediaId);
+                if (!item) return null;
+                const clipCrop = clip.crop ?? DEFAULT_CROP_TRANSFORM;
+                const trackOrder = tracks.findIndex((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
+                if (item.kind === "image") {
+                  return <img
+                    key={clip.id}
+                    className="preview-layer"
+                    src={item.url}
+                    alt=""
+                    style={{
+                      zIndex: trackOrder + 1,
+                      objectFit: clipCrop.fitMode === "fit" ? "contain" : "cover",
+                      objectPosition: getCropObjectPosition(clipCrop),
+                      transform: getCropCssTransform(clipCrop),
+                    }}
+                  />;
+                }
+                const isMaster = masterVideoClip?.id === clip.id;
+                return <video
+                  key={clip.id}
+                  className="preview-layer"
+                  ref={(element) => {
+                    if (element) videoRefs.current.set(clip.id, element);
+                    else videoRefs.current.delete(clip.id);
+                  }}
+                  src={item.url}
+                  muted={!isMaster}
+                  playsInline
+                  preload="auto"
+                  style={{
+                    zIndex: trackOrder + 1,
+                    objectFit: clipCrop.fitMode === "fit" ? "contain" : "cover",
+                    objectPosition: getCropObjectPosition(clipCrop),
+                    transform: getCropCssTransform(clipCrop),
+                  }}
+                  onLoadedMetadata={(event) => {
+                    const target = clip.sourceStart + Math.max(0, playhead - clip.timelineStart);
+                    try { event.currentTarget.currentTime = target; } catch { /* metadata just loaded */ }
+                    if (playing) void event.currentTarget.play().catch(() => setPlaying(false));
+                  }}
+                  onTimeUpdate={(event) => handleClipTimeUpdate(clip, event.currentTarget.currentTime, isMaster)}
+                  onEnded={() => {
+                    if (!isMaster) return;
+                    const next = clipsRef.current
+                      .filter((candidate) => (candidate.trackId ?? DEFAULT_VIDEO_TRACK_ID) === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) && candidate.timelineStart >= getClipEnd(clip))
+                      .sort((a, b) => a.timelineStart - b.timelineStart)[0];
+                    if (next) setPlayhead(next.timelineStart);
+                    else setPlaying(false);
+                  }}
+                />;
+              }) : <div className="preview-empty">
+                <div className="preview-icon">▶</div><strong>Your preview</strong>
+                <span>Import video, images, or audio to see them here</span>
+                <button onClick={() => void chooseMedia()}>Import media</button>
+              </div>}
+              {activeAudioClips.map((clip) => {
+                const item = media.find((source) => source.id === clip.mediaId);
+                if (!item) return null;
+                return <audio
+                  key={clip.id}
+                  ref={(element) => {
+                    if (element) audioRefs.current.set(clip.id, element);
+                    else audioRefs.current.delete(clip.id);
+                  }}
+                  src={item.url}
+                  preload="auto"
+                  onLoadedMetadata={(event) => {
+                    const target = clip.sourceStart + Math.max(0, playhead - clip.timelineStart);
+                    try { event.currentTarget.currentTime = target; } catch { /* metadata just loaded */ }
+                    if (playing) void event.currentTarget.play().catch(() => setPlaying(false));
+                  }}
+                  onTimeUpdate={(event) => {
+                    if (!masterVideoClip) handleClipTimeUpdate(clip, event.currentTarget.currentTime, true);
+                  }}
+                />
+              })}
             </div>
           </div>
-          <div className="timeline-scrubber"><input aria-label="Timeline position" type="range" min="0" max={Math.max(duration, 0.01)} step="0.01" value={Math.min(playhead, duration)} disabled={!clips.length} onChange={(event) => updatePlayhead(Number(event.target.value))} /></div>
-          <div className="status-message" role="status">{message}</div>
+
+          <div className="transport">
+            <div className="transport-left">
+              <button className="icon-button" onClick={() => updatePlayhead(0)} title="Go to start" aria-label="Go to start">|◀</button>
+              <button className="play-button" onClick={() => setPlaying((value) => !value)} disabled={!clips.length} title={playing ? "Pause" : "Play"}>{playing ? "Ⅱ" : "▶"}</button>
+              <button className="icon-button" onClick={() => updatePlayhead(duration)} title="Go to end" aria-label="Go to end">▶|</button>
+            </div>
+            <div className="time-readout">{formatTime(playhead)} <span>/</span> {formatTime(duration)}</div>
+            <div className="transport-right"><span>Canvas</span><strong>{ratio}</strong></div>
+          </div>
+
+          <section className="timeline-panel">
+            <div className="timeline-header">
+              <div><strong>Timeline</strong><span className="timeline-subtitle">{clips.length} clips · {tracks.length} layers</span></div>
+              <div className="timeline-actions">
+                <button onClick={undoTimeline} disabled={!historyState.canUndo} title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
+                <button onClick={redoTimeline} disabled={!historyState.canRedo} title="Redo (Ctrl+Y)" aria-label="Redo">↷</button>
+                <button onClick={trimStart} disabled={!selectedClip} title="Trim start" aria-label="Trim start">◧</button>
+                <button onClick={splitAtPlayhead} disabled={!selectedClip} title="Split at playhead" aria-label="Split">✂</button>
+                <button onClick={trimEnd} disabled={!selectedClip} title="Trim end" aria-label="Trim end">◨</button>
+                <button className="delete-action" onClick={deleteSelectedClip} disabled={!selectedClip} title="Delete clip" aria-label="Delete">⌫</button>
+                <span className="toolbar-separator" />
+                <button onClick={() => addTrack("video")} title="Add video layer" aria-label="Add video layer">＋V</button>
+                <button onClick={() => addTrack("overlay")} title="Add overlay layer" aria-label="Add overlay layer">＋O</button>
+                <button onClick={() => addTrack("audio")} title="Add audio layer" aria-label="Add audio layer">＋A</button>
+              </div>
+            </div>
+            <div className="timeline-ruler"><span>00:00</span><span>{formatTime(duration / 2)}</span><span>{formatTime(duration)}</span></div>
+            <div className="track-list">
+              {orderedTracks.map((track) => (
+                <div className="track-area" key={track.id}>
+                  <div className="track-label">{trackLabel(track.kind)}</div>
+                  <div
+                    className={`track-content track-${track.kind}`}
+                    onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; }}
+                    onDrop={(event) => {
+                      event.preventDefault();
+                      const clipId = event.dataTransfer.getData("text/plain");
+                      if (!clipId) return;
+                      const bounds = event.currentTarget.getBoundingClientRect();
+                      const time = duration > 0 ? Math.max(0, Math.min(duration, (event.clientX - bounds.left) / bounds.width * duration)) : 0;
+                      moveClipToTrack(clipId, track.id, time);
+                      setDraggedClipId(null);
+                    }}
+                  >
+                    {clips.filter((clip) => (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === track.id).map((clip) => {
+                      const item = media.find((source) => source.id === clip.mediaId);
+                      if (!item) return null;
+                      const left = duration > 0 ? clip.timelineStart / duration * 100 : 0;
+                      const width = duration > 0 ? getClipDuration(clip) / duration * 100 : 0;
+                      return <button
+                        key={clip.id}
+                        draggable
+                        className={`clip-block clip-${item.kind} ${selectedClipId === clip.id ? "selected" : ""} ${draggedClipId === clip.id ? "dragging" : ""}`}
+                        style={{ left: `${left}%`, width: `${Math.max(width, 0.6)}%` }}
+                        onClick={() => { setSelectedClipId(clip.id); setPlayhead(clip.timelineStart); }}
+                        onDragStart={(event) => {
+                          event.dataTransfer.effectAllowed = "move";
+                          event.dataTransfer.setData("text/plain", clip.id);
+                          setDraggedClipId(clip.id);
+                        }}
+                        onDragEnd={() => setDraggedClipId(null)}
+                        title={`${item.fileName} · drag to move between layers or along the timeline · ${formatTime(getClipDuration(clip))}`}
+                      >
+                        <span className="clip-film">{mediaIcon(item.kind)}</span>
+                        <span>{item.fileName}</span>
+                        <small>{formatTime(getClipDuration(clip))}</small>
+                      </button>;
+                    })}
+                    <div className="playhead" style={{ left: `${duration > 0 ? playhead / duration * 100 : 0}%` }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="timeline-scrubber"><input aria-label="Timeline position" type="range" min="0" max={Math.max(duration, 0.01)} step="0.01" value={Math.min(playhead, duration)} disabled={!clips.length} onChange={(event) => updatePlayhead(Number(event.target.value))} /></div>
+            <div className="status-message" role="status">{message}</div>
+          </section>
         </section>
-      </section>
-      <aside className="inspector">
-        <div className="inspector-title">INSPECTOR</div>
-        {selectedClip && media ? <>
-          <div className="inspector-card"><div className="inspector-label">SELECTED SEGMENT</div><strong>{media.fileName}</strong><span>{formatTime(getClipDuration(selectedClip))} duration</span></div>
-          <div className="inspector-section"><div className="inspector-label">CLIP TIMING</div><div className="timing-row"><span>Source start</span><strong>{formatTime(selectedClip.sourceStart)}</strong></div><div className="timing-row"><span>Source end</span><strong>{formatTime(selectedClip.sourceEnd)}</strong></div><div className="timing-row"><span>On timeline</span><strong>{formatTime(selectedClip.timelineStart)}</strong></div></div>
-          <div className="inspector-section"><div className="inspector-label">CANVAS RATIO</div><div className="ratio-grid">{ratios.map((item) => <button key={item} className={ratio === item ? "selected" : ""} onClick={() => setRatio(item)}>{item}</button>)}</div></div>
-          <div className="inspector-section">
-            <div className="inspector-label">EXPORT RESOLUTION</div>
-            <div className="ratio-grid">
-              {(["720p", "1080p"] as ExportResolution[]).map((item) => <button key={item} className={exportResolution === item ? "selected" : ""} onClick={() => setExportResolution(item)}>{item}</button>)}
+
+        <aside className="inspector">
+          <div className="inspector-title">INSPECTOR</div>
+          {selectedClip && selectedMedia ? <>
+            <div className="inspector-card">
+              <div className="inspector-label">SELECTED CLIP</div>
+              <strong>{selectedMedia.fileName}</strong>
+              <span>{formatTime(getClipDuration(selectedClip))} duration · {selectedMedia.kind}</span>
             </div>
+            <div className="inspector-section">
+              <div className="inspector-label">CLIP TIMING</div>
+              <div className="timing-row"><span>Source start</span><strong>{formatTime(selectedClip.sourceStart)}</strong></div>
+              <div className="timing-row"><span>Source end</span><strong>{formatTime(selectedClip.sourceEnd)}</strong></div>
+              <div className="timing-row"><span>On timeline</span><strong>{formatTime(selectedClip.timelineStart)}</strong></div>
+            </div>
+            <div className="inspector-section">
+              <div className="inspector-label">CROP & RESIZE</div>
+              <label className="range-control"><span>Fit mode <select value={crop.fitMode} onChange={(event) => updateCrop({ fitMode: event.target.value as CropTransform["fitMode"] })}><option value="fit">Fit</option><option value="fill">Fill / Crop</option></select></span></label>
+              <label className="range-control"><span>Zoom <strong>{crop.zoom.toFixed(1)}×</strong></span><input type="range" min="1" max="3" step="0.1" value={crop.zoom} onChange={(event) => updateCrop({ zoom: Number(event.target.value) })} /></label>
+              <label className="range-control"><span>Horizontal <strong>{Math.round(crop.positionX)}%</strong></span><input type="range" min="0" max="100" value={crop.positionX} onChange={(event) => updateCrop({ positionX: Number(event.target.value) })} /></label>
+              <label className="range-control"><span>Vertical <strong>{Math.round(crop.positionY)}%</strong></span><input type="range" min="0" max="100" value={crop.positionY} onChange={(event) => updateCrop({ positionY: Number(event.target.value) })} /></label>
+            </div>
+            <div className="inspector-section">
+              <div className="inspector-label">CANVAS RATIO</div>
+              <div className="ratio-grid">{ratios.map((item) => <button key={item} className={ratio === item ? "selected" : ""} onClick={() => setRatio(item)}>{item}</button>)}</div>
+            </div>
+          </> : <div className="inspector-empty">Select a clip on any layer to edit its timing and transform.</div>}
+        </aside>
+      </div>
+
+      <footer className="app-footer">
+        <span>EasyVideoCut <b>0.1.0</b></span>
+        <span className={mediaTools.ready ? "tool-status ready" : "tool-status"}><span className="footer-dot">●</span>{mediaTools.message}</span>
+        <span>Multi-layer editing <span className="footer-dot">●</span> Local-first</span>
+      </footer>
+
+      {exportDialogOpen && <div className="modal-backdrop" role="presentation">
+        <section className="export-dialog" role="dialog" aria-modal="true" aria-labelledby="export-title">
+          <div className="export-dialog-header">
+            <div><div className="inspector-label">OUTPUT SETTINGS</div><h2 id="export-title">Export project</h2></div>
+            <button className="modal-close" onClick={() => setExportDialogOpen(false)} aria-label="Close">×</button>
           </div>
-          <div className="inspector-note">Crop, zoom, and canvas ratio are applied per segment during preview and MP4 export.</div>
-        </> : <div className="inspector-empty">Select or import a video to see its settings.</div>}
-      </aside>
-    </div>
-    <footer className="app-footer"><span>EasyVideoCut <b>0.1.0</b></span><span className={mediaTools.ready ? "tool-status ready" : "tool-status"}><span className="footer-dot">●</span>{mediaTools.message}</span><span>Built for simple editing <span className="footer-dot">●</span> Local-first</span></footer>
-  </main>;
+          <label className="export-field">Export type
+            <select value={exportSettings.mode} onChange={(event) => setExportSettings((current) => ({ ...current, mode: event.target.value as ExportMode }))}>
+              <option value="video">Video</option><option value="audio">Audio only</option>
+            </select>
+          </label>
+          {exportSettings.mode === "video" ? <>
+            <label className="export-field">Video format
+              <select value={exportSettings.format} onChange={(event) => setExportSettings((current) => ({ ...current, format: event.target.value as ExportFormat }))}>
+                <option value="mp4">MP4 · H.264 · compatible</option>
+                <option value="webm">WebM · VP9 · web</option>
+                <option value="mkv">MKV · FFV1 · lossless</option>
+                <option value="mov">MOV · ProRes 422 · editing</option>
+              </select>
+            </label>
+            <label className="export-field">Resolution
+              <select value={exportSettings.resolution} onChange={(event) => setExportSettings((current) => ({ ...current, resolution: event.target.value as ExportResolution }))}>
+                <option value="original">Original (default)</option>
+                <option value="480p">480p</option><option value="720p">720p</option>
+                <option value="1080p">1080p</option><option value="1440p">1440p (2K)</option>
+                <option value="2160p">2160p (4K)</option><option value="4320p">4320p (8K)</option>
+              </select>
+            </label>
+            <label className="export-field">Export FPS
+              <select value={exportSettings.fps} onChange={(event) => setExportSettings((current) => ({ ...current, fps: event.target.value as ExportFps }))}>
+                <option value="original">Original (recommended)</option>
+                <option value="24">24 FPS</option><option value="30">30 FPS</option>
+                <option value="50">50 FPS</option><option value="60">60 FPS</option>
+                <option value="custom">Custom FPS</option>
+              </select>
+            </label>
+            {exportSettings.fps === "custom" && <label className="export-field">Custom FPS
+              <input type="number" min="1" max="240" step="0.1" value={exportSettings.customFps} onChange={(event) => setExportSettings((current) => ({ ...current, customFps: Number(event.target.value) }))} />
+            </label>}
+            <p className="export-note">Original keeps the first source video's dimensions and frame rate when available. Other sizes preserve the selected canvas ratio.</p>
+          </> : <>
+            <label className="export-field">Audio format
+              <select value={exportSettings.audioFormat} onChange={(event) => setExportSettings((current) => ({ ...current, audioFormat: event.target.value as AudioFormat }))}>
+                <option value="mp3">MP3</option><option value="wav">WAV</option><option value="aac">AAC</option>
+              </select>
+            </label>
+            <p className="export-note">All enabled audio clips and the audio from video clips on the timeline are mixed into one file.</p>
+          </>}
+          <div className="export-dialog-actions">
+            <button className="project-action" onClick={() => setExportDialogOpen(false)}>Cancel</button>
+            <button className="export-button" onClick={() => void startExport()} disabled={exportSettings.fps === "custom" && (!Number.isFinite(exportSettings.customFps) || exportSettings.customFps < 1 || exportSettings.customFps > 240)}>Export {exportSettings.mode === "audio" ? exportSettings.audioFormat.toUpperCase() : exportSettings.format.toUpperCase()}</button>
+          </div>
+        </section>
+      </div>}
+    </main>
+  );
 }
