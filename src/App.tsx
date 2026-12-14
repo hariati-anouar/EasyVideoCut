@@ -92,6 +92,7 @@ type PreviewTransformDrag = {
   frameHeight: number;
   initialCrop: CropTransform;
   initialOverlay: ImageOverlayTransform;
+  moved: boolean;
 };
 
 const ratios: AspectRatio[] = ["16:9", "9:16", "1:1", "4:5"];
@@ -699,6 +700,7 @@ export default function App() {
       frameHeight: frame.getBoundingClientRect().height,
       initialCrop,
       initialOverlay,
+      moved: false,
     };
     setSelectedClipId(clip.id);
     setPreviewTransformDraft({ clipId: clip.id, crop: initialCrop, overlay: initialOverlay });
@@ -710,6 +712,8 @@ export default function App() {
     if (!drag || drag.clipId !== clip.id) return;
     const deltaX = event.clientX - drag.startX;
     const deltaY = event.clientY - drag.startY;
+    if (!drag.moved && Math.abs(deltaX) < 2 && Math.abs(deltaY) < 2) return;
+    drag.moved = true;
     if (drag.mode === "resize") {
       if (drag.mediaKind === "image") {
         const scale = Math.min(1, Math.max(0.1, drag.initialOverlay.scale + (deltaX + deltaY) / (2 * drag.frameWidth)));
@@ -764,7 +768,7 @@ export default function App() {
     const drag = previewDragRef.current;
     if (!drag || drag.clipId !== clip.id) return;
     const draft = previewTransformDraft;
-    if (draft?.clipId === clip.id) {
+    if (drag.moved && draft?.clipId === clip.id) {
       commitClips(clipsRef.current.map((item) => item.id === clip.id
         ? { ...item, crop: draft.crop, overlay: drag.mediaKind === "image" ? draft.overlay : item.overlay }
         : item));
