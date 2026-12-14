@@ -223,6 +223,10 @@ export default function App() {
   );
   const selectedClip = clips.find((item) => item.id === selectedClipId) ?? null;
   const selectedMedia = selectedClip ? media.find((item) => item.id === selectedClip.mediaId) ?? null : null;
+  const selectedTrackKind = selectedClip
+    ? tracks.find((track) => track.id === (selectedClip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.kind
+    : undefined;
+  const selectedTrackIsAudio = selectedTrackKind === "audio";
   const crop = selectedClip?.crop ?? DEFAULT_CROP_TRANSFORM;
   const orderedTracks = useMemo(() => [...tracks].sort((a, b) => {
     const order: Record<TrackKind, number> = { video: 0, overlay: 1, audio: 2 };
@@ -476,7 +480,7 @@ export default function App() {
   }
 
   function extractSelectedAudio() {
-    if (!selectedClip || selectedMedia?.kind !== "video") return;
+    if (!selectedClip || selectedMedia?.kind !== "video" || selectedTrackIsAudio) return;
     if (selectedClip.audioEnabled === false) {
       setMessage("Audio has already been separated from this video clip.");
       return;
@@ -903,8 +907,20 @@ export default function App() {
     for (const clip of activeClips) {
       const item = mediaRef.current.find((source) => source.id === clip.mediaId);
       if (!item) continue;
+      const trackKind = tracksRef.current.find((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.kind;
       const targetTime = clip.sourceStart + Math.max(0, playhead - clip.timelineStart);
-      if (item.kind === "video") {
+
+      if (trackKind === "audio" && item.kind !== "image") {
+        // Audio clips may reference either an audio file or a video's audio stream.
+        const element = audioRefs.current.get(clip.id);
+        if (element && Math.abs(element.currentTime - targetTime) > 0.25) {
+          try { element.currentTime = targetTime; } catch { /* wait for metadata */ }
+        }
+        if (element) {
+          if (playing) void element.play().catch(() => setPlaying(false));
+          else element.pause();
+        }
+      } else if (item.kind === "video") {
         const element = videoRefs.current.get(clip.id);
         if (element && Math.abs(element.currentTime - targetTime) > 0.25) {
           try { element.currentTime = targetTime; } catch { /* wait for metadata */ }
@@ -915,14 +931,7 @@ export default function App() {
         }
       } else if (item.kind === "audio") {
         const element = audioRefs.current.get(clip.id);
-        if (element && Math.abs(element.currentTime - targetTime) > 0.25) {
-          try { element.currentTime = targetTime; } catch { /* wait for metadata */ }
-        }
-        if (element) {
-          if (playing && tracksRef.current.find((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.kind === "audio") {
-            void element.play().catch(() => setPlaying(false));
-          } else element.pause();
-        }
+        if (element) element.pause();
       }
     }
   }, [activeClips, playhead, playing, media]);
@@ -1389,19 +1398,19 @@ export default function App() {
               <div className="timing-row"><span>Source end</span><strong>{formatTime(selectedClip.sourceEnd)}</strong></div>
               <div className="timing-row"><span>On timeline</span><strong>{formatTime(selectedClip.timelineStart)}</strong></div>
             </div>
-            {selectedMedia.kind === "image" && <div className="inspector-section">
+            {selectedMedia.kind === "image" && !selectedTrackIsAudio && <div className="inspector-section">
               <div className="inspector-label">IMAGE OVERLAY</div>
               <label className="range-control"><span>Size <strong>{Math.round((selectedClip.overlay?.scale ?? DEFAULT_IMAGE_OVERLAY.scale) * 100)}%</strong></span><input type="range" min="10" max="300" step="1" value={Math.round((selectedClip.overlay?.scale ?? DEFAULT_IMAGE_OVERLAY.scale) * 100)} onChange={(event) => updateImageOverlay({ scale: Number(event.target.value) / 100 })} /></label>
               <label className="range-control"><span>Horizontal position <strong>{Math.round(selectedClip.overlay?.positionX ?? 50)}%</strong></span><input type="range" min="0" max="100" value={selectedClip.overlay?.positionX ?? 50} onChange={(event) => updateImageOverlay({ positionX: Number(event.target.value) })} /></label>
               <label className="range-control"><span>Vertical position <strong>{Math.round(selectedClip.overlay?.positionY ?? 50)}%</strong></span><input type="range" min="0" max="100" value={selectedClip.overlay?.positionY ?? 50} onChange={(event) => updateImageOverlay({ positionY: Number(event.target.value) })} /></label>
             </div>}
-            {selectedMedia.kind === "video" && <div className="inspector-section">
+            {selectedMedia.kind === "video" && !selectedTrackIsAudio && <div className="inspector-section">
               <div className="inspector-label">AUDIO</div>
               {selectedClip.audioEnabled === false
                 ? <p className="control-hint">Audio is separated onto an audio track.</p>
                 : <button type="button" className="project-action" onClick={extractSelectedAudio}>Extract audio</button>}
             </div>}
-            {selectedMedia.kind === "video" && <div className="inspector-section">
+            {selectedMedia.kind === "video" && !selectedTrackIsAudio && <div className="inspector-section">
               <div className="inspector-label">FRAME TRANSFORM</div>
               <div className="inspector-tabs">
                 <button type="button" className={transformTab === "resize" ? "selected" : ""} onClick={() => setTransformTab("resize")}>Resize</button>
@@ -1423,7 +1432,7 @@ export default function App() {
                 <p className="control-hint">Position becomes visible when the frame is smaller or extends beyond the canvas.</p>
               </>}
             </div>}
-            {selectedMedia.kind !== "audio" && <div className="inspector-section">
+            {selectedMedia.kind !== "audio" && !selectedTrackIsAudio && <div className="inspector-section">
               <div className="inspector-label">ROTATION</div>
               <div className="rotation-controls">
                 <button type="button" onClick={() => rotateSelected(-90)} title="Rotate counterclockwise">↶ 90°</button>
