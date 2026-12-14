@@ -1,6 +1,6 @@
 import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 import {
   findClipAtTimelineTime,
   MIN_CLIP_DURATION_SECONDS,
@@ -189,6 +189,7 @@ function probeMedia(
 export default function App() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const timelineScrollRef = useRef<HTMLDivElement>(null);
+  const timelineZoomAnchorRef = useRef<{ timeSeconds: number; viewportX: number } | null>(null);
   const previewFrameRef = useRef<HTMLDivElement>(null);
   const clipDragRef = useRef<ClipDragState | null>(null);
   const clipResizeRef = useRef<ClipResizeDrag | null>(null);
@@ -710,6 +711,41 @@ export default function App() {
     if (!snapEnabled) return value;
     return snapTimeToPoints(value, getTimelineSnapPoints(excludeClipId), getSnapThresholdSeconds());
   }
+
+  function handleTimelineWheel(event: ReactWheelEvent<HTMLDivElement>) {
+    if (!event.ctrlKey) return;
+    event.preventDefault();
+    const direction = event.deltaY < 0 ? 1.15 : 1 / 1.15;
+    const nextZoom = Math.max(
+      MIN_TIMELINE_PIXELS_PER_SECOND,
+      Math.min(MAX_TIMELINE_PIXELS_PER_SECOND,
+        Math.round((timelinePixelsPerSecond * direction) * 2) / 2),
+    );
+    if (nextZoom === timelinePixelsPerSecond) return;
+
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const viewportX = event.clientX - bounds.left;
+    const timeSeconds = Math.max(
+      0,
+      (viewportX + event.currentTarget.scrollLeft - TIMELINE_LABEL_WIDTH) / timelinePixelsPerSecond,
+    );
+    // Keep the point under the mouse steady while zooming.
+    timelineZoomAnchorRef.current = { timeSeconds, viewportX };
+    setTimelinePixelsPerSecond(nextZoom);
+  }
+
+  useEffect(() => {
+    const anchor = timelineZoomAnchorRef.current;
+    if (!anchor) return;
+    const timeline = timelineScrollRef.current;
+    if (timeline) {
+      timeline.scrollLeft = Math.max(
+        0,
+        TIMELINE_LABEL_WIDTH + anchor.timeSeconds * timelinePixelsPerSecond - anchor.viewportX,
+      );
+    }
+    timelineZoomAnchorRef.current = null;
+  }, [timelinePixelsPerSecond]);
 
   function updatePlayhead(value: number) {
     setPlayhead(Math.max(0, Math.min(value, timelineCanvasDuration)));
@@ -1552,6 +1588,9 @@ export default function App() {
                 <button onClick={undoTimeline} disabled={!historyState.canUndo} title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
                 <button onClick={redoTimeline} disabled={!historyState.canRedo} title="Redo (Ctrl+Y)" aria-label="Redo">↷</button>
                 <button onClick={trimStart} disabled={!selectedClip} title="Trim start" aria-label="Trim start">◧</button>
+                <button onClick={splitAtPlayhead} disabled={!selectedClip} title="Split at playhead" aria-label="Split">✂</button>
+                <button onClick={trimEnd} disabled={!selectedClip} title="Trim end" aria-label="Trim end">◨</button>
+                <button className="delete-action" onClick={deleteSelectedClip} disabled={!selectedClip} title="Delete clip (Delete / Backspace)" aria-label="Delete clip">⌫</button>
                 <button
                   type="button"
                   className={snapEnabled ? "snap-toggle active" : "snap-toggle"}
@@ -1566,9 +1605,6 @@ export default function App() {
                     <path d="M4 6h3m10 0h3" />
                   </svg>
                 </button>
-                <button onClick={splitAtPlayhead} disabled={!selectedClip} title="Split at playhead" aria-label="Split">✂</button>
-                <button onClick={trimEnd} disabled={!selectedClip} title="Trim end" aria-label="Trim end">◨</button>
-                <button className="delete-action" onClick={deleteSelectedClip} disabled={!selectedClip} title="Delete clip (Delete / Backspace)" aria-label="Delete clip">⌫</button>
                 <span className="toolbar-separator" />
                 <div className="timeline-zoom-controls" aria-label="Timeline zoom controls">
                   <button type="button" onClick={() => setTimelinePixelsPerSecond((value) => Math.max(MIN_TIMELINE_PIXELS_PER_SECOND, Math.round((value / 1.25) * 2) / 2))} disabled={timelinePixelsPerSecond <= MIN_TIMELINE_PIXELS_PER_SECOND} title="Zoom out">−</button>
@@ -1586,7 +1622,7 @@ export default function App() {
                 </div>
               </div>
             </div>
-            <div className="timeline-scroll" ref={timelineScrollRef}>
+            <div className="timeline-scroll" ref={timelineScrollRef} onWheel={handleTimelineWheel}>
               <div className="timeline-ruler" style={{ width: `${timelineCanvasWidth + TIMELINE_LABEL_WIDTH}px` }}>
                 <div className="ruler-label-spacer">TIME</div>
                 <div
