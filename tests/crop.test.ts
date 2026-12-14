@@ -26,6 +26,7 @@ test("clamps zoom and crop position to safe ranges", () => {
     zoom: 3,
     positionX: 0,
     positionY: 100,
+    rotation: 0,
   });
 });
 
@@ -36,4 +37,30 @@ test("replaces non-finite crop values with defaults", () => {
     positionX: Number.POSITIVE_INFINITY,
     positionY: Number.NEGATIVE_INFINITY,
   }), DEFAULT_CROP_TRANSFORM);
+});
+
+
+test("supports reduced frame size and moves it within the canvas", () => {
+  const reduced = normalizeCropTransform({
+    fitMode: "fit",
+    zoom: 0.5,
+    positionX: 0,
+    positionY: 100,
+  });
+  assert.equal(reduced.zoom, 0.5);
+  assert.equal(getCropCssTransform(reduced), "translate(-25.00%, 25.00%) scale(0.5)");
+});
+
+test("supports four right-angle rotations", () => {
+  assert.equal(
+    getCropCssTransform({ fitMode: "fit", zoom: 1, positionX: 50, positionY: 50, rotation: 270 }),
+    "rotate(270deg) scale(1)",
+  );
+});
+
+test("keeps full-size crop positions centered without unnecessary translation", () => {
+  assert.equal(
+    getCropCssTransform({ fitMode: "fill", zoom: 1, positionX: 0, positionY: 100 }),
+    "scale(1)",
+  );
 });
