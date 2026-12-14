@@ -1040,19 +1040,28 @@ export default function App() {
           </div>
 
           <div className="preview-stage">
-            <div className={`video-frame ratio-${ratio.replace(":", "-")}`}>
+            <div ref={previewFrameRef} className={`video-frame ratio-${ratio.replace(":", "-")}`}>
               {activeVisualClips.length ? activeVisualClips.map((clip) => {
                 const item = media.find((source) => source.id === clip.mediaId);
                 if (!item) return null;
-                const clipCrop = clip.crop ?? DEFAULT_CROP_TRANSFORM;
+                const clipCrop = previewTransformDraft?.clipId === clip.id
+                  ? previewTransformDraft.crop
+                  : clip.crop ?? DEFAULT_CROP_TRANSFORM;
                 const trackOrder = orderedTracks.findIndex((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
                 if (item.kind === "image") {
-                  const overlay = clip.overlay ?? DEFAULT_IMAGE_OVERLAY;
+                  const overlay = previewTransformDraft?.clipId === clip.id
+                    ? previewTransformDraft.overlay
+                    : clip.overlay ?? DEFAULT_IMAGE_OVERLAY;
                   return <img
                     key={clip.id}
-                    className="preview-layer image-overlay"
+                    className={`preview-layer image-overlay ${selectedClipId === clip.id ? "transformable" : ""}`}
                     src={item.url}
                     alt=""
+                    onPointerDown={(event) => beginPreviewTransform(event, clip, "move")}
+                    onPointerMove={(event) => movePreviewTransform(event, clip)}
+                    onPointerUp={(event) => finishPreviewTransform(event, clip)}
+                    onPointerCancel={(event) => finishPreviewTransform(event, clip)}
+                    onClick={() => setSelectedClipId(clip.id)}
                     style={{
                       zIndex: trackOrder + 1,
                       left: `${(1 - overlay.scale) * overlay.positionX}%`,
@@ -1068,7 +1077,7 @@ export default function App() {
                 const isMaster = masterVideoClip?.id === clip.id;
                 return <video
                   key={clip.id}
-                  className="preview-layer"
+                  className={`preview-layer ${selectedClipId === clip.id ? "transformable" : ""}`}
                   ref={(element) => {
                     if (element) videoRefs.current.set(clip.id, element);
                     else videoRefs.current.delete(clip.id);
@@ -1083,6 +1092,11 @@ export default function App() {
                     objectPosition: getCropObjectPosition(clipCrop),
                     transform: getCropCssTransform(clipCrop),
                   }}
+                  onPointerDown={(event) => beginPreviewTransform(event, clip, "move")}
+                  onPointerMove={(event) => movePreviewTransform(event, clip)}
+                  onPointerUp={(event) => finishPreviewTransform(event, clip)}
+                  onPointerCancel={(event) => finishPreviewTransform(event, clip)}
+                  onClick={() => setSelectedClipId(clip.id)}
                   onLoadedMetadata={(event) => {
                     const target = clip.sourceStart + Math.max(0, playhead - clip.timelineStart);
                     try { event.currentTarget.currentTime = target; } catch { /* metadata just loaded */ }
@@ -1102,6 +1116,40 @@ export default function App() {
                 <div className="preview-icon">▶</div><strong>Your preview</strong>
                 <span>Import video, images, or audio to see them here</span>
                 <button onClick={() => void chooseMedia()}>Import media</button>
+              </div>}
+              {selectedPreviewClip && selectedMedia?.kind === "image" && <div
+                className="preview-selection image-selection"
+                style={{
+                  zIndex: 1000,
+                  left: `${(1 - selectedPreviewOverlay.scale) * selectedPreviewOverlay.positionX}%`,
+                  top: `${(1 - selectedPreviewOverlay.scale) * selectedPreviewOverlay.positionY}%`,
+                  width: `${selectedPreviewOverlay.scale * 100}%`,
+                  height: `${selectedPreviewOverlay.scale * 100}%`,
+                  transform: getCropCssTransform(selectedPreviewCrop),
+                }}
+              >
+                <button
+                  className="preview-resize-handle"
+                  type="button"
+                  aria-label="Resize selected image with mouse"
+                  title="Drag to resize"
+                  onPointerDown={(event) => beginPreviewTransform(event, selectedPreviewClip, "resize")}
+                  onPointerMove={(event) => movePreviewTransform(event, selectedPreviewClip)}
+                  onPointerUp={(event) => finishPreviewTransform(event, selectedPreviewClip)}
+                  onPointerCancel={(event) => finishPreviewTransform(event, selectedPreviewClip)}
+                />
+              </div>}
+              {selectedPreviewClip && selectedMedia?.kind === "video" && <div className="preview-selection video-selection">
+                <button
+                  className="preview-resize-handle"
+                  type="button"
+                  aria-label="Resize selected video frame with mouse"
+                  title="Drag to resize"
+                  onPointerDown={(event) => beginPreviewTransform(event, selectedPreviewClip, "resize")}
+                  onPointerMove={(event) => movePreviewTransform(event, selectedPreviewClip)}
+                  onPointerUp={(event) => finishPreviewTransform(event, selectedPreviewClip)}
+                  onPointerCancel={(event) => finishPreviewTransform(event, selectedPreviewClip)}
+                />
               </div>}
               {activeAudioClips.map((clip) => {
                 const item = media.find((source) => source.id === clip.mediaId);
