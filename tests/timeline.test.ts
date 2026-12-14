@@ -12,6 +12,9 @@ import {
   MAX_TIMELINE_PIXELS_PER_SECOND,
   moveClip,
   extractAudioFromClip,
+  getImageOverlayPositionPercent,
+  snapImageOverlayOffsetToCenter,
+  DEFAULT_IMAGE_OVERLAY,
   removeClip,
   reflowClips,
   sourceTimeToTimelineTime,
@@ -328,4 +331,16 @@ test("deleting a clip preserves the timeline positions and gaps of later clips",
     [{ id: "first", timelineStart: 0 }, { id: "later", timelineStart: 5 }],
   );
   assert.equal(getTimelineDuration(remaining), 9);
+});
+
+test("image overlays can move beyond the canvas without changing their legacy placement", () => {
+  assert.deepEqual(
+    getImageOverlayPositionPercent({ ...DEFAULT_IMAGE_OVERLAY, offsetX: -80, offsetY: 125 }),
+    { left: -47.5, top: 157.5 },
+  );
+});
+
+test("image overlay center snapping adjusts free offsets on each axis", () => {
+  assert.equal(snapImageOverlayOffsetToCenter(DEFAULT_IMAGE_OVERLAY, "x", -1, 1000, 12), 0);
+  assert.equal(snapImageOverlayOffsetToCenter(DEFAULT_IMAGE_OVERLAY, "y", -10, 1000, 12), null);
 });
