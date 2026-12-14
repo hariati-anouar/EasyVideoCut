@@ -389,7 +389,9 @@ export function removeClip(
   clips: readonly TimelineClip[],
   clipId: string,
 ): TimelineClip[] {
-  return reflowClips(clips.filter((clip) => clip.id !== clipId));
+  // Deletion must preserve the absolute timeline positions of every remaining
+  // clip. Reflowing here would silently close intentional gaps after a cut.
+  return clips.filter((clip) => clip.id !== clipId).map((clip) => ({ ...clip }));
 }
 
 function assertValidClip(clip: TimelineClip): void {
