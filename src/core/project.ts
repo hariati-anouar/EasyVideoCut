@@ -53,7 +53,7 @@ export interface ProjectDocument {
 
 export function createEmptyProject(
   name = "Untitled project",
-  id = createId(),
+  id: string = createId(),
   now = new Date().toISOString(),
 ): ProjectDocument {
   return {

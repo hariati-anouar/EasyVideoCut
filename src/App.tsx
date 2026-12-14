@@ -67,7 +67,7 @@ const formatTime = (seconds: number) => {
   const safe = Math.max(0, seconds);
   return `${String(Math.floor(safe / 60)).padStart(2, "0")}:${String(Math.floor(safe % 60)).padStart(2, "0")}`;
 };
-const makeId = () => crypto.randomUUID();
+const makeId = (): string => crypto.randomUUID();
 
 function mediaKindFromFile(file: File): MediaKind | null {
   if (file.type.startsWith("video/")) return "video";
@@ -87,7 +87,7 @@ function probeMedia(
   url: string,
   path: string | null,
   kind: MediaKind,
-  id = makeId(),
+  id: string = makeId(),
 ): Promise<MediaItem> {
   return new Promise((resolve, reject) => {
     const fail = () => reject(new Error(`Could not read ${fileName}.`));
@@ -730,7 +730,7 @@ export default function App() {
 
           <div className="preview-stage">
             <div className={`video-frame ratio-${ratio.replace(":", "-")}`}>
-              {activeVisualClips.length ? activeVisualClips.map((clip, index) => {
+              {activeVisualClips.length ? activeVisualClips.map((clip) => {
                 const item = media.find((source) => source.id === clip.mediaId);
                 if (!item) return null;
                 const clipCrop = clip.crop ?? DEFAULT_CROP_TRANSFORM;
