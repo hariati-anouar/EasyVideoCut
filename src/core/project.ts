@@ -1,5 +1,6 @@
 import { MAX_IMAGE_OVERLAY_SCALE, MIN_IMAGE_OVERLAY_SCALE } from "./timeline.ts";
 import type { TimelineClip } from "./timeline.ts";
+import { MAX_CROP_ZOOM } from "./crop.ts";
 import type { CropTransform } from "./crop.ts";
 import type {
   AudioFormat,
@@ -29,6 +30,10 @@ export interface ProjectTrack {
   id: string;
   name: string;
   kind: TrackKind;
+  /** Video visibility is independent from its embedded audio. Older projects default to visible. */
+  visible?: boolean;
+  /** Embedded audio state for video tracks. Older projects default to enabled. */
+  audioEnabled?: boolean;
 }
 
 export interface ProjectDocument {
@@ -197,7 +202,9 @@ function isProjectTrack(value: unknown): value is ProjectTrack {
     isRecord(value) &&
     typeof value.id === "string" &&
     typeof value.name === "string" &&
-    (value.kind === "video" || value.kind === "overlay" || value.kind === "audio")
+    (value.kind === "video" || value.kind === "overlay" || value.kind === "audio") &&
+    (value.visible === undefined || typeof value.visible === "boolean") &&
+    (value.audioEnabled === undefined || typeof value.audioEnabled === "boolean")
   );
 }
 function isTimelineClip(value: unknown): value is TimelineClip {
@@ -232,7 +239,7 @@ function isCropTransform(value: unknown): value is CropTransform {
   return (
     isRecord(value) &&
     (value.fitMode === "fit" || value.fitMode === "fill") &&
-    typeof value.zoom === "number" && Number.isFinite(value.zoom) && value.zoom >= 0.25 && value.zoom <= 3 &&
+    typeof value.zoom === "number" && Number.isFinite(value.zoom) && value.zoom >= 0.25 && value.zoom <= MAX_CROP_ZOOM &&
     typeof value.positionX === "number" && Number.isFinite(value.positionX) && value.positionX >= 0 && value.positionX <= 100 &&
     typeof value.positionY === "number" && Number.isFinite(value.positionY) && value.positionY >= 0 && value.positionY <= 100 &&
     (value.rotation === undefined || value.rotation === 0 || value.rotation === 90 || value.rotation === 180 || value.rotation === 270)
