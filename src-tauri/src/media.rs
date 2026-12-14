@@ -37,6 +37,7 @@ pub struct SegmentExport {
     pub timeline_start: f64,
     pub fit_mode: CropFitMode,
     pub zoom: f64,
+    pub rotation_degrees: u16,
     pub position_x: f64,
     pub position_y: f64,
     pub overlay_scale: f64,
@@ -343,8 +344,11 @@ fn validate_request(request: &ExportRequest) -> Result<(), String> {
         {
             return Err("Every timeline clip must have valid source and timeline time ranges.".to_string());
         }
-        if !clip.zoom.is_finite() || !(1.0..=3.0).contains(&clip.zoom) {
-            return Err("Crop zoom must be between 1.0 and 3.0.".to_string());
+        if !clip.zoom.is_finite() || !(0.25..=3.0).contains(&clip.zoom) {
+            return Err("Frame resize must be between 25% and 300%.".to_string());
+        }
+        if ![0, 90, 180, 270].contains(&clip.rotation_degrees) {
+            return Err("Rotation must be 0, 90, 180, or 270 degrees.".to_string());
         }
         if !clip.position_x.is_finite()
             || !clip.position_y.is_finite()
@@ -558,31 +562,62 @@ fn build_filter_graph(
     })
 }
 
-fn build_video_filter(segment: &SegmentExport, width: u32, height: u32) -> String {
-    let scaled_width = even_scaled_dimension(width, segment.zoom);
-    let scaled_height = even_scaled_dimension(height, segment.zoom);
-    let aspect_rule = match segment.fit_mode {
-        CropFitMode::Fit => "decrease",
-        CropFitMode::Fill => "increase",
-    };
-    let mut filters = vec![format!(
-        "scale=w={scaled_width}:h={scaled_height}:force_original_aspect_ratio={aspect_rule}"
-    )];
-    if matches!(segment.fit_mode, CropFitMode::Fit) {
-        filters.push(format!(
-            "pad={scaled_width}:{scaled_height}:(ow-iw)/2:(oh-ih)/2:color=black"
-        ));
+fn push_rotation_filter(filters: &mut Vec<String>, rotation_degrees: u16) {
+    match rotation_degrees {
+        90 => filters.push("transpose=clock".to_string()),
+        180 => {
+            filters.push("hflip".to_string());
+            filters.push("vflip".to_string());
+        }
+        270 => filters.push("transpose=cclock".to_string()),
+        _ => {}
     }
+}
+
+fn build_video_filter(segment: &SegmentExport, width: u32, height: u32) -> String {
+    let zoom = match segment.fit_mode {
+        CropFitMode::Fit => segment.zoom.min(1.0),
+        CropFitMode::Fill => segment.zoom.max(1.0),
+    };
+    let scaled_width = even_scaled_dimension(width, zoom);
+    let scaled_height = even_scaled_dimension(height, zoom);
+    let mut filters = Vec::new();
+    push_rotation_filter(&mut filters, segment.rotation_degrees);
     filters.push(format!(
-        "crop={width}:{height}:(in_w-out_w)*{:.4}:(in_h-out_h)*{:.4}",
-        segment.position_x / 100.0,
-        segment.position_y / 100.0
+        "scale=w={scaled_width}:h={scaled_height}:force_original_aspect_ratio={}",
+        match segment.fit_mode {
+            CropFitMode::Fit => "decrease",
+            CropFitMode::Fill => "increase",
+        }
     ));
+    match segment.fit_mode {
+        CropFitMode::Fit => filters.push(format!(
+            "pad={width}:{height}:(ow-iw)*{:.4}:(oh-ih)*{:.4}:color=black",
+            segment.position_x / 100.0,
+            segment.position_y / 100.0
+        )),
+        CropFitMode::Fill => filters.push(format!(
+            "crop={width}:{height}:(in_w-out_w)*{:.4}:(in_h-out_h)*{:.4}",
+            segment.position_x / 100.0,
+            segment.position_y / 100.0
+        )),
+    }
     filters.push("setsar=1".to_string());
     filters.join(",")
 }
 
 fn build_image_overlay_filter(segment: &SegmentExport, width: u32, height: u32) -> String {
+    let box_width = even_scaled_dimension(width, segment.overlay_scale);
+    let box_height = even_scaled_dimension(height, segment.overlay_scale);
+    let mut filters = Vec::new();
+    push_rotation_filter(&mut filters, segment.rotation_degrees);
+    filters.push(format!(
+        "scale=w={box_width}:h={box_height}:force_original_aspect_ratio=decrease,pad={box_width}:{box_height}:(ow-iw)/2:(oh-ih)/2:color=black@0,format=rgba"
+    ));
+    filters.join(",")
+}
+
+fn even_scaled_dimension(segment: &SegmentExport, width: u32, height: u32) -> String {
     let box_width = even_scaled_dimension(width, segment.overlay_scale);
     let box_height = even_scaled_dimension(height, segment.overlay_scale);
     format!(
@@ -646,6 +681,7 @@ mod tests {
             timeline_start: 0.0,
             fit_mode: CropFitMode::Fill,
             zoom: 1.0,
+            rotation_degrees: 0,
             position_x: 50.0,
             position_y: 50.0,
             overlay_scale: 0.35,
@@ -808,5 +844,81 @@ mod tests {
         let contents = "x".repeat(MAX_PROJECT_FILE_BYTES + 1);
         let result = save_project_file("too-large.evc", &contents);
         assert!(result.unwrap_err().contains("maximum 5 MB"));
+    }
+}
+
+
+#[cfg(test)]
+mod rotation_filter_tests {
+    use super::*;
+
+    #[test]
+    fn applies_clockwise_rotation_before_video_scaling() {
+        let mut value = SegmentExport {
+            media_id: "source-1".to_string(),
+            track_id: "video-1".to_string(),
+            track_order: 0,
+            source_start: 0.0,
+            source_end: 5.0,
+            timeline_start: 0.0,
+            fit_mode: CropFitMode::Fit,
+            zoom: 1.0,
+            rotation_degrees: 90,
+            position_x: 50.0,
+            position_y: 50.0,
+            overlay_scale: 0.35,
+            overlay_position_x: 50.0,
+            overlay_position_y: 50.0,
+        };
+        let filter = build_video_filter(&value, 1920, 1080);
+        assert!(filter.starts_with("transpose=clock,scale="));
+        value.rotation_degrees = 270;
+        assert!(build_video_filter(&value, 1920, 1080).starts_with("transpose=cclock,scale="));
+    }
+
+    #[test]
+    fn places_reduced_fit_frames_on_the_canvas_without_stretching() {
+        let mut value = SegmentExport {
+            media_id: "source-1".to_string(),
+            track_id: "video-1".to_string(),
+            track_order: 0,
+            source_start: 0.0,
+            source_end: 5.0,
+            timeline_start: 0.0,
+            fit_mode: CropFitMode::Fit,
+            zoom: 0.5,
+            rotation_degrees: 0,
+            position_x: 25.0,
+            position_y: 75.0,
+            overlay_scale: 0.35,
+            overlay_position_x: 50.0,
+            overlay_position_y: 50.0,
+        };
+        let filter = build_video_filter(&value, 1920, 1080);
+        assert!(filter.contains("scale=w=960:h=540:force_original_aspect_ratio=decrease"));
+        assert!(filter.contains("pad=1920:1080:(ow-iw)*0.2500:(oh-ih)*0.7500:color=black"));
+    }
+
+    #[test]
+    fn applies_rotation_to_transparent_image_overlays() {
+        let mut value = SegmentExport {
+            media_id: "source-1".to_string(),
+            track_id: "overlay-1".to_string(),
+            track_order: 1,
+            source_start: 0.0,
+            source_end: 5.0,
+            timeline_start: 0.0,
+            fit_mode: CropFitMode::Fit,
+            zoom: 1.0,
+            rotation_degrees: 180,
+            position_x: 50.0,
+            position_y: 50.0,
+            overlay_scale: 0.25,
+            overlay_position_x: 50.0,
+            overlay_position_y: 50.0,
+        };
+        let filter = build_image_overlay_filter(&value, 1920, 1080);
+        assert!(filter.starts_with("hflip,vflip,scale="));
+        assert!(filter.contains("color=black@0"));
     }
 }
