@@ -5,10 +5,13 @@
 - Keep imported assets in a media library.
 - Add video clips to a video track, images to an overlay track, and audio files to an audio track.
 - Add additional video, overlay, and audio layers.
-- Drag timeline clips horizontally and between tracks.
+- Drag timeline clips horizontally and between tracks; dropping onto an occupied segment inserts the clip and shifts later segments instead of stacking them.
 - Split, trim, select, and delete individual clips.
+- Adjustable horizontal timeline zoom with a horizontally scrollable canvas and empty space after the final clip.
+- A single aligned playhead handle and vertical line above the tracks; clicking or dragging it seeks to the same timeline position.
 - Preview overlapping video and image layers, plus timeline audio clips.
-- Per-clip Fit/Fill, zoom, and horizontal/vertical positioning.
+- Per-clip Fit/Fill, resize from the Inspector or preview resize handle, and horizontal/vertical positioning by Inspector controls or directly dragging the preview.
+- Click an existing Media Library item to place another instance on the timeline.
 - Multi-source `.evc` project save/open support, including media types, tracks, clips, trim points, and export settings.
 - Original, 480p, 720p, 1080p, 1440p (2K), 2160p (4K), and 4320p (8K) output resolution choices.
 - Original FPS by default, with 24, 30, 50, 60, and custom FPS choices.
