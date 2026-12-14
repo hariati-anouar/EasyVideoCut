@@ -2,18 +2,47 @@ import type { CropTransform } from "./crop.ts";
 
 export interface ImageOverlayTransform {
   scale: number;
+  /** Legacy placement within the unused space around the image. */
   positionX: number;
   positionY: number;
+  /** Free offsets, in canvas percentages, so images can extend beyond the canvas. */
+  offsetX?: number;
+  offsetY?: number;
 }
 
 export const MIN_IMAGE_OVERLAY_SCALE = 0.1;
 export const MAX_IMAGE_OVERLAY_SCALE = 10;
+export const MAX_IMAGE_OVERLAY_OFFSET_PERCENT = 10000;
 
 export const DEFAULT_IMAGE_OVERLAY: ImageOverlayTransform = {
   scale: 0.35,
   positionX: 50,
   positionY: 50,
+  offsetX: 0,
+  offsetY: 0,
 };
+
+export function getImageOverlayPositionPercent(
+  overlay: ImageOverlayTransform,
+): { left: number; top: number } {
+  return {
+    left: (1 - overlay.scale) * overlay.positionX + (overlay.offsetX ?? 0),
+    top: (1 - overlay.scale) * overlay.positionY + (overlay.offsetY ?? 0),
+  };
+}
+
+export function snapImageOverlayOffsetToCenter(
+  overlay: ImageOverlayTransform,
+  axis: "x" | "y",
+  candidateOffset: number,
+  frameSizePx: number,
+  thresholdPx: number,
+): number | null {
+  const position = axis === "x" ? overlay.positionX : overlay.positionY;
+  const center = (1 - overlay.scale) * position + candidateOffset + overlay.scale * 50;
+  if (Math.abs(center - 50) * frameSizePx / 100 > thresholdPx) return null;
+  return candidateOffset + 50 - center;
+}
 
 export interface TimelineClip {
   id: string;
