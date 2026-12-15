@@ -46,10 +46,12 @@ export interface ProjectTrack {
 export function pruneEmptyTracks(
   tracks: readonly ProjectTrack[],
   clips: readonly TimelineClip[],
+  captions: readonly CaptionCue[] = [],
 ): ProjectTrack[] {
-  const occupiedTrackIds = new Set(
-    clips.map((clip) => clip.trackId ?? "track-video-main"),
-  );
+  const occupiedTrackIds = new Set([
+    ...clips.map((clip) => clip.trackId ?? "track-video-main"),
+    ...captions.map((caption) => caption.trackId),
+  ]);
   const keptAnchorKinds = new Set<TrackKind>();
 
   return tracks.filter((track) => {
