@@ -252,6 +252,8 @@ export default function App() {
   const timelineZoomAnchorRef = useRef<{ timeSeconds: number; viewportX: number } | null>(null);
   const previewFrameRef = useRef<HTMLDivElement>(null);
   const timelineResizeRef = useRef<{ startY: number; startHeight: number } | null>(null);
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const panelResizeRef = useRef<{ panel: "media" | "inspector"; startX: number; startWidth: number } | null>(null);
   const clipDragRef = useRef<ClipDragState | null>(null);
   const clipResizeRef = useRef<ClipResizeDrag | null>(null);
   const previewDragRef = useRef<PreviewTransformDrag | null>(null);
@@ -278,6 +280,8 @@ export default function App() {
   const [previewTransformDraft, setPreviewTransformDraft] = useState<PreviewTransformDraft | null>(null);
   const [timelinePixelsPerSecond, setTimelinePixelsPerSecond] = useState(TIMELINE_PIXELS_PER_SECOND);
   const [timelinePanelHeight, setTimelinePanelHeight] = useState(300);
+  const [mediaPanelWidth, setMediaPanelWidth] = useState(220);
+  const [inspectorPanelWidth, setInspectorPanelWidth] = useState(240);
   const [transformTab, setTransformTab] = useState<"resize" | "crop">("resize");
   const [ratio, setRatio] = useState<AspectRatio>("16:9");
   const [exportSettings, setExportSettings] = useState<ExportSettings>({
@@ -407,6 +411,58 @@ export default function App() {
     }
   }
 
+  function beginPanelResize(panel: "media" | "inspector", event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const panelElement = panel === "media"
+      ? event.currentTarget.previousElementSibling
+      : event.currentTarget.nextElementSibling;
+    const startWidth = panelElement instanceof HTMLElement ? panelElement.getBoundingClientRect().width
+      : panel === "media" ? mediaPanelWidth : inspectorPanelWidth;
+    panelResizeRef.current = { panel, startX: event.clientX, startWidth };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function movePanelResize(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = panelResizeRef.current;
+    const workspaceWidth = workspaceRef.current?.getBoundingClientRect().width ?? window.innerWidth;
+    if (!drag) return;
+    const delta = event.clientX - drag.startX;
+    const maximum = Math.max(drag.panel === "media" ? 155 : 170, Math.min(420, workspaceWidth * 0.36));
+    const nextWidth = Math.max(
+      drag.panel === "media" ? 155 : 170,
+      Math.min(maximum, drag.startWidth + (drag.panel === "media" ? delta : -delta)),
+    );
+    if (drag.panel === "media") setMediaPanelWidth(nextWidth);
+    else setInspectorPanelWidth(nextWidth);
+  }
+
+  function finishPanelResize(event: ReactPointerEvent<HTMLDivElement>) {
+    panelResizeRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  }
+
+  function handlePanelResizeKeyDown(panel: "media" | "inspector", event: ReactKeyboardEvent<HTMLDivElement>) {
+    const step = event.shiftKey ? 40 : 16;
+    const workspaceWidth = workspaceRef.current?.getBoundingClientRect().width ?? window.innerWidth;
+    const maximum = Math.max(panel === "media" ? 155 : 170, Math.min(420, workspaceWidth * 0.36));
+    const update = (current: number, change: number) => Math.max(panel === "media" ? 155 : 170, Math.min(maximum, current + change));
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      event.preventDefault();
+      const direction = event.key === "ArrowRight" ? 1 : -1;
+      const panelDirection = panel === "media" ? direction : -direction;
+      if (panel === "media") setMediaPanelWidth((width) => update(width, panelDirection * step));
+      else setInspectorPanelWidth((width) => update(width, panelDirection * step));
+    } else if (event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      const width = event.key === "Home" ? (panel === "media" ? 155 : 170) : maximum;
+      if (panel === "media") setMediaPanelWidth(width);
+      else setInspectorPanelWidth(width);
+    }
+  }
+
   function syncMedia(next: MediaItem[]) {
     mediaRef.current = next;
     setMedia(next);
@@ -441,6 +497,35 @@ export default function App() {
       ...(kind !== "overlay" ? { audioEnabled: true } : {}),
     };
   }
+  function deleteMediaSource(mediaId: string) {
+    const source = mediaRef.current.find((item) => item.id === mediaId);
+    if (!source) return;
+    const sourceClips = clipsRef.current.filter((clip) => clip.mediaId === mediaId);
+    if (sourceClips.length && !window.confirm(
+      `Remove "${source.fileName}" from the Media Library and delete its ${sourceClips.length} timeline clip(s)? The original file on your device will not be deleted.`,
+    )) return;
+
+    const removedClipIds = new Set(sourceClips.map((clip) => clip.id));
+    for (const clipId of removedClipIds) {
+      videoRefs.current.get(clipId)?.pause();
+      audioRefs.current.get(clipId)?.pause();
+      videoRefs.current.delete(clipId);
+      audioRefs.current.delete(clipId);
+    }
+    const nextClips = clipsRef.current.filter((clip) => clip.mediaId !== mediaId);
+    const nextTracks = pruneEmptyTracks(tracksRef.current, nextClips);
+    syncMedia(mediaRef.current.filter((item) => item.id !== mediaId));
+    syncTracks(nextTracks);
+    resetClips(nextClips);
+    if (selectedClipId && removedClipIds.has(selectedClipId)) {
+      setSelectedClipId(nextClips[0]?.id ?? null);
+    }
+    setPlayhead(Math.min(playhead, getTimelineDuration(nextClips)));
+    if (source.url.startsWith("blob:")) URL.revokeObjectURL(source.url);
+    if (sourceClips.length) setPlaying(false);
+    setMessage(`Removed ${source.fileName} from the Media Library. The original file was kept.`);
+  }
+
   function deleteTrack(trackId: string) {
     const track = tracksRef.current.find((item) => item.id === trackId);
     if (!track) return;
@@ -1531,6 +1616,20 @@ export default function App() {
     <main className="app-shell">
       <header className="topbar">
         <a className="brand" href="#"><span className="brand-mark"><span /></span>EasyVideoCut</a>
+        <nav className="workspace-nav" aria-label="Workspace tools">
+          <button type="button" className="workspace-tab active" aria-current="page">
+            <span className="workspace-tab-icon">▧</span> Media
+          </button>
+          <button type="button" className="workspace-tab" disabled title="Captions are planned for a future update">
+            <span className="workspace-tab-icon">◷</span> Captions <small>Soon</small>
+          </button>
+          <button type="button" className="workspace-tab" disabled title="Transitions are planned for a future update">
+            <span className="workspace-tab-icon">⇄</span> Transitions <small>Soon</small>
+          </button>
+          <button type="button" className="workspace-tab" disabled title="Effects are planned for a future update">
+            <span className="workspace-tab-icon">✧</span> Effects <small>Soon</small>
+          </button>
+        </nav>
         <div className="project-name">
           <input aria-label="Project name" value={projectName} onChange={(event) => setProjectName(event.target.value)} />
           <span className="save-state">{projectPath ? "Saved project" : "Unsaved project"}</span>
@@ -1542,38 +1641,73 @@ export default function App() {
         </button>
       </header>
 
-      <div className="workspace">
+      <div
+        ref={workspaceRef}
+        className="workspace"
+        style={{ gridTemplateColumns: `minmax(155px, min(${mediaPanelWidth}px, 28vw)) 7px minmax(230px, 1fr) 7px minmax(170px, min(${inspectorPanelWidth}px, 28vw))` }}
+      >
         <aside className="sidebar">
-          <div className="section-heading">WORKSPACE</div>
-          <button className="nav-item active"><span>▧</span> Media</button>
-          <button className="nav-item" disabled title="Coming in a future milestone"><span>◷</span> Captions <i>Soon</i></button>
-          <div className="sidebar-divider" />
-          <div className="section-heading">MEDIA LIBRARY <span className="media-count">{media.length}</span></div>
-          {media.length ? media.map((item) => (
-            <button
-              type="button"
-              className="media-card"
-              key={item.id}
-              onClick={() => addExistingMediaToTimeline(item)}
-              title={`Click to add another ${item.kind} clip to the timeline`}
-            >
-              <span className={`media-thumb media-thumb-${item.kind}`}>
-                {item.kind === "image" ? <img src={item.url} alt="" loading="lazy" draggable={false} />
-                  : item.kind === "video" && item.thumbnailUrl ? <img src={item.thumbnailUrl} alt="" loading="lazy" draggable={false} />
-                  : item.kind === "audio" ? <svg viewBox="0 0 40 28" aria-hidden="true"><path d="M2 14h2m3-6v12m4-16v20m4-13v6m4-10v14m4-18v22m4-13v6m4-9v12m4-7v2m3-5v8" /></svg>
-                  : <span className="media-thumb-fallback">{mediaIcon(item.kind)}</span>}
-                {item.kind === "video" && item.thumbnailUrl && <span className="media-thumb-play">▶</span>}
-              </span>
-              <span className="media-info">
-                <span className="media-name" title={item.fileName}>{item.fileName}</span>
-                <small>{item.kind === "image" ? "IMAGE" : item.kind === "audio" ? "AUDIO" : "VIDEO"}</small>
-              </span>
-            </button>
-          )) : <div className="empty-media">Imported video, images, and audio will appear here.</div>}
-          <button className="import-button" onClick={() => void chooseMedia()}>＋ Import media</button>
-          <input ref={fileInputRef} type="file" accept="video/*,image/*,audio/*" multiple hidden onChange={(event) => void importBrowserFiles(event.target.files)} />
-          <div className="sidebar-foot">LOCAL-FIRST EDITING<br /><span>Your media stays on your device.</span></div>
+          <div className="media-library-heading">
+            <div>
+              <div className="section-heading">MEDIA LIBRARY</div>
+              <span className="media-library-subtitle">{media.length} items · Click to add to timeline</span>
+            </div>
+            <span className="media-count">{media.length}</span>
+          </div>
+          <div className="media-library-list">
+            {media.length ? media.map((item) => (
+              <div className="media-card" key={item.id}>
+                <button
+                  type="button"
+                  className="media-card-open"
+                  onClick={() => addExistingMediaToTimeline(item)}
+                  title={`Click to add another ${item.kind} clip to the timeline`}
+                >
+                  <span className={`media-thumb media-thumb-${item.kind}`}>
+                    {item.kind === "image" ? <img src={item.url} alt="" loading="lazy" draggable={false} />
+                      : item.kind === "video" && item.thumbnailUrl ? <img src={item.thumbnailUrl} alt="" loading="lazy" draggable={false} />
+                      : item.kind === "audio" ? <svg viewBox="0 0 40 28" aria-hidden="true"><path d="M2 14h2m3-6v12m4-16v20m4-13v6m4-10v14m4-18v22m4-13v6m4-9v12m4-7v2m3-5v8" /></svg>
+                      : <span className="media-thumb-fallback">{mediaIcon(item.kind)}</span>}
+                    {item.kind === "video" && item.thumbnailUrl && <span className="media-thumb-play">▶</span>}
+                  </span>
+                  <span className="media-info">
+                    <span className="media-name" title={item.fileName}>{item.fileName}</span>
+                    <small>{item.kind === "image" ? "IMAGE" : item.kind === "audio" ? "AUDIO" : "VIDEO"}</small>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="media-remove"
+                  onClick={() => deleteMediaSource(item.id)}
+                  title={`Remove ${item.fileName} from the Media Library`}
+                  aria-label={`Remove ${item.fileName}`}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m3 3v7m6-7v7" /></svg>
+                </button>
+              </div>
+            )) : <div className="empty-media"><span className="empty-media-icon">▧</span><strong>Your media library is empty</strong><span>Import videos, images, or audio to get started.</span></div>}
+          </div>
+          <div className="sidebar-import-area">
+            <button className="import-button" onClick={() => void chooseMedia()}><span>＋</span> Import media</button>
+            <input ref={fileInputRef} type="file" accept="video/*,image/*,audio/*" multiple hidden onChange={(event) => void importBrowserFiles(event.target.files)} />
+          </div>
         </aside>
+        <div
+          className="panel-resize-handle"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize Media Library panel"
+          aria-valuemin={155}
+          aria-valuemax={420}
+          aria-valuenow={mediaPanelWidth}
+          title="Drag to resize Media Library"
+          tabIndex={0}
+          onPointerDown={(event) => beginPanelResize("media", event)}
+          onPointerMove={movePanelResize}
+          onPointerUp={finishPanelResize}
+          onPointerCancel={finishPanelResize}
+          onKeyDown={(event) => handlePanelResizeKeyDown("media", event)}
+        />
 
         <section className="editor">
           <div className="preview-toolbar">
@@ -1746,6 +1880,22 @@ export default function App() {
 
         </section>
 
+        <div
+          className="panel-resize-handle"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize Inspector panel"
+          aria-valuemin={170}
+          aria-valuemax={420}
+          aria-valuenow={inspectorPanelWidth}
+          title="Drag to resize Inspector"
+          tabIndex={0}
+          onPointerDown={(event) => beginPanelResize("inspector", event)}
+          onPointerMove={movePanelResize}
+          onPointerUp={finishPanelResize}
+          onPointerCancel={finishPanelResize}
+          onKeyDown={(event) => handlePanelResizeKeyDown("inspector", event)}
+        />
         <aside className="inspector">
           <div className="inspector-title">INSPECTOR</div>
           {selectedClip && selectedMedia ? <>
@@ -1983,7 +2133,7 @@ export default function App() {
       <footer className="app-footer">
         <span>EasyVideoCut <b>0.1.0</b></span>
         <span className={mediaTools.ready ? "tool-status ready" : "tool-status"}><span className="footer-dot">●</span>{mediaTools.message}</span>
-        <span>Multi-layer editing <span className="footer-dot">●</span> Local-first</span>
+        <span>Multi-layer editing</span>
       </footer>
 
       {exportDialogOpen && <div className="modal-backdrop" role="presentation">
