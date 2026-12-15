@@ -349,3 +349,82 @@ test("keeps every occupied track and the only empty track for a media type", () 
   assert.deepEqual(pruneEmptyTracks(tracks, clips).map((track) => track.id), ["overlay-1", "overlay-2"]);
   assert.deepEqual(pruneEmptyTracks(tracks, []).map((track) => track.id), ["overlay-1"]);
 });
+
+
+test("round-trips caption cues, caption tracks, styles, and the default style", () => {
+  const project = createEmptyProject("Caption project", "caption-project");
+  project.tracks.push({ id: "caption-1", name: "Captions 1", kind: "caption", visible: true });
+  project.captions = [{
+    id: "cue-1",
+    trackId: "caption-1",
+    start: 1.25,
+    end: 3.75,
+    text: "Hello there",
+    styleId: "bold",
+  }];
+  project.captionStyles[1].fontSize = 54;
+  project.defaultCaptionStyleId = "bold";
+
+  const parsed = parseProjectDocument(serializeProjectDocument(project));
+  assert.deepEqual(parsed.captions, project.captions);
+  assert.equal(parsed.defaultCaptionStyleId, "bold");
+  assert.equal(parsed.captionStyles.find((style) => style.id === "bold")?.fontSize, 54);
+  assert.equal(parsed.tracks.find((track) => track.kind === "caption")?.id, "caption-1");
+});
+
+test("migrates older project files that have no caption fields", () => {
+  const project = createEmptyProject("Older project", "older-caption-project");
+  const legacy = JSON.parse(serializeProjectDocument(project)) as Record<string, unknown>;
+  delete legacy.captions;
+  delete legacy.captionStyles;
+  delete legacy.defaultCaptionStyleId;
+
+  const parsed = parseProjectDocument(JSON.stringify(legacy));
+  assert.deepEqual(parsed.captions, []);
+  assert.equal(parsed.defaultCaptionStyleId, "classic");
+  assert.deepEqual(parsed.captionStyles.map((style) => style.id), ["classic", "bold", "minimal", "highlight"]);
+});
+
+test("replaces an unknown caption style reference with the project's default style", () => {
+  const project = createEmptyProject("Caption migration", "caption-style-migration");
+  project.tracks.push({ id: "caption-1", name: "Captions 1", kind: "caption" });
+  project.captions = [{
+    id: "cue-1",
+    trackId: "caption-1",
+    start: 0,
+    end: 2,
+    text: "A subtitle",
+    styleId: "removed-preset",
+  }];
+  project.defaultCaptionStyleId = "minimal";
+
+  const parsed = parseProjectDocument(serializeProjectDocument(project));
+  assert.equal(parsed.captions[0].styleId, "minimal");
+});
+
+test("rejects duplicate caption style identifiers", () => {
+  const project = createEmptyProject("Duplicate styles", "duplicate-caption-styles");
+  project.captionStyles[1].id = project.captionStyles[0].id;
+
+  assert.throws(
+    () => parseProjectDocument(serializeProjectDocument(project)),
+    /duplicate media, caption, style, or track data/,
+  );
+});
+
+test("rejects captions assigned to a non-caption track", () => {
+  const project = createEmptyProject("Caption track validation", "caption-track-validation");
+  project.captions = [{
+    id: "cue-1",
+    trackId: "track-video-main",
+    start: 0,
+    end: 2,
+    text: "Wrong lane",
+    styleId: "classic",
+  }];
+
+  assert.throws(
+    () => parseProjectDocument(serializeProjectDocument(project)),
+    /missing or duplicate media, caption, style, or track data/,
+  );
+});
