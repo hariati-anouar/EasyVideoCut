@@ -1502,42 +1502,108 @@ export default function App() {
   }
 
   function beginCaptionDrag(event: ReactPointerEvent<HTMLButtonElement>, caption: CaptionCue) {
-    if (event.button !== 0) return;
+    // Ctrl/Cmd/Shift-click is reserved for multi-select; it should not start a drag.
+    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
-    setSelectedCaptionId(caption.id);
+    if (!selectedCaptionIds.includes(caption.id)) selectCaption(caption);
+    const row = event.currentTarget.closest<HTMLElement>(".track-area");
+    const rowBounds = row?.getBoundingClientRect();
+    const sourceTrackId = caption.trackId;
+    captionDragRef.current = {
+      captionId: caption.id,
+      startX: event.clientX,
+      startY: event.clientY,
+      sourceRowCenterY: rowBounds ? rowBounds.top + rowBounds.height / 2 : event.clientY,
+      sourceTrackId,
+      targetTrackId: sourceTrackId,
+      newTrack: null,
+      insertBefore: false,
+      initialCaption: caption,
+      nextCaption: caption,
+      moved: false,
+    };
     setWorkspaceTab("captions");
     setCaptionSection("captions");
-    captionDragRef.current = { captionId: caption.id, startX: event.clientX, initialCaption: caption, nextCaption: caption, moved: false };
-    suppressCaptionClickRef.current = false;
     setCaptionTimelinePreview(caption);
+    setCaptionDragPreview(null);
+    suppressCaptionClickRef.current = false;
   }
   function moveCaptionDragPointer(event: ReactPointerEvent<HTMLButtonElement>, caption: CaptionCue) {
     const drag = captionDragRef.current;
     if (!drag || drag.captionId !== caption.id) return;
-    const delta = event.clientX - drag.startX;
-    if (!drag.moved && Math.abs(delta) < 3) return;
+    const deltaX = event.clientX - drag.startX;
+    const deltaY = event.clientY - drag.startY;
+    if (!drag.moved && Math.abs(deltaX) < 3 && Math.abs(deltaY) < 3) return;
     drag.moved = true;
+
+    const hoveredRow = document.elementFromPoint(event.clientX, event.clientY)
+      ?.closest(".track-area[data-track-id]") as HTMLElement | null;
+    const hoveredTrackId = hoveredRow?.dataset.trackId;
+    const hoveredTrack = hoveredTrackId
+      ? tracksRef.current.find((track) => track.id === hoveredTrackId)
+      : undefined;
+    const verticalOffset = event.clientY - drag.sourceRowCenterY;
+
+    if (hoveredTrack?.kind === "caption") {
+      drag.newTrack = null;
+      drag.targetTrackId = hoveredTrack.id;
+      drag.insertBefore = false;
+    } else if (Math.abs(verticalOffset) >= 24) {
+      if (!drag.newTrack || drag.newTrack.kind !== "caption") drag.newTrack = createTrack("caption");
+      drag.targetTrackId = drag.newTrack.id;
+      drag.insertBefore = verticalOffset < 0;
+    } else {
+      drag.newTrack = null;
+      drag.targetTrackId = drag.sourceTrackId;
+      drag.insertBefore = false;
+    }
+
     const duration = drag.initialCaption.end - drag.initialCaption.start;
-    const raw = Math.max(0, drag.initialCaption.start + timelineDeltaPixelsToTime(delta, timelinePixelsPerSecond));
+    const raw = Math.max(0, drag.initialCaption.start + timelineDeltaPixelsToTime(deltaX, timelinePixelsPerSecond));
     const start = Math.max(0, snapCaptionStartTime(raw, duration, drag.captionId));
-    drag.nextCaption = { ...drag.initialCaption, start, end: start + duration };
+    drag.nextCaption = { ...drag.initialCaption, trackId: drag.targetTrackId, start, end: start + duration };
     setCaptionTimelinePreview(drag.nextCaption);
+    setCaptionDragPreview({
+      captionId: drag.captionId,
+      sourceTrackId: drag.sourceTrackId,
+      targetTrackId: drag.targetTrackId,
+      newTrack: drag.newTrack,
+      insertBefore: drag.insertBefore,
+    });
   }
   function finishCaptionDrag(event: ReactPointerEvent<HTMLButtonElement>, caption: CaptionCue) {
     const drag = captionDragRef.current;
     if (!drag || drag.captionId !== caption.id) return;
     if (drag.moved) {
-      commitCaptions(captionsRef.current.map((item) => item.id === drag.captionId ? drag.nextCaption : item));
-      setPlayhead(drag.nextCaption.start);
+      let targetTrackId = drag.targetTrackId;
+      if (drag.newTrack) {
+        const nextTracks = [...tracksRef.current].sort((a, b) => {
+          const order: Record<TrackKind, number> = { video: 0, overlay: 1, caption: 2, audio: 3 };
+          return order[a.kind] - order[b.kind];
+        });
+        const sourceIndex = nextTracks.findIndex((track) => track.id === drag.sourceTrackId);
+        const insertAt = sourceIndex < 0 ? nextTracks.length : sourceIndex + (drag.insertBefore ? 0 : 1);
+        nextTracks.splice(insertAt, 0, drag.newTrack);
+        syncTracks(nextTracks);
+        targetTrackId = drag.newTrack.id;
+      }
+      const movedCaption = { ...drag.nextCaption, trackId: targetTrackId };
+      commitCaptions(captionsRef.current.map((item) => item.id === drag.captionId ? movedCaption : item));
+      setSelectedCaptionId(caption.id);
+      setSelectedCaptionIds([caption.id]);
+      setPlayhead(movedCaption.start);
       suppressCaptionClickRef.current = true;
       window.setTimeout(() => { suppressCaptionClickRef.current = false; }, 0);
-      setMessage(`Caption moved to ${formatTime(drag.nextCaption.start)}.`);
+      setMessage(drag.newTrack
+        ? `Created ${drag.newTrack.name} and moved the subtitle.`
+        : `Subtitle moved to ${tracksRef.current.find((track) => track.id === targetTrackId)?.name ?? "caption track"}.`);
     } else {
       setPlayhead(drag.initialCaption.start);
     }
     captionDragRef.current = null;
     setCaptionTimelinePreview(null);
+    setCaptionDragPreview(null);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   }
   function beginCaptionResize(event: ReactPointerEvent<HTMLSpanElement>, caption: CaptionCue, edge: "start" | "end") {
@@ -1546,6 +1612,8 @@ export default function App() {
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
     setSelectedCaptionId(caption.id);
+    setSelectedCaptionIds([caption.id]);
+    setSelectedClipId(null);
     setWorkspaceTab("captions");
     setCaptionSection("captions");
     captionResizeRef.current = { captionId: caption.id, edge, startX: event.clientX, initialCaption: caption, nextCaption: caption, moved: false };
@@ -1592,11 +1660,61 @@ export default function App() {
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   }
 
+
+  function beginCaptionFontSizeResize(event: ReactPointerEvent<HTMLButtonElement>, caption: CaptionCue) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const selectedIds = styleEditingScope === "selected" && selectedCaptionIds.length
+      ? selectedCaptionIds
+      : [caption.id];
+    const styleIds = [...new Set(captionsRef.current
+      .filter((item) => selectedIds.includes(item.id))
+      .map((item) => item.styleId))];
+    if (!styleIds.includes(caption.styleId)) styleIds.push(caption.styleId);
+    const initialSizes = Object.fromEntries(styleIds.map((id) => [
+      id,
+      getCaptionStyle(captionStyles, id).fontSize,
+    ]));
+    pushTimelineHistory();
+    syncHistoryState();
+    captionFontSizeDragRef.current = { startY: event.clientY, styleIds, initialSizes, moved: false };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+  function moveCaptionFontSizeResize(event: ReactPointerEvent<HTMLButtonElement>) {
+    const drag = captionFontSizeDragRef.current;
+    if (!drag) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const anchorSize = drag.initialSizes[drag.styleIds[0]] ?? 36;
+    const size = Math.max(8, Math.min(160, Math.round(anchorSize + (drag.startY - event.clientY) * 0.35)));
+    drag.moved = drag.moved || drag.styleIds.some((id) => drag.initialSizes[id] !== size);
+    setCaptionStyles((styles) => styles.map((style) =>
+      drag.styleIds.includes(style.id) ? { ...style, fontSize: size } : style,
+    ));
+  }
+  function finishCaptionFontSizeResize(event: ReactPointerEvent<HTMLButtonElement>) {
+    const drag = captionFontSizeDragRef.current;
+    if (!drag) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (drag.moved) {
+      const size = drag.styleIds[0]
+        ? getCaptionStyle(captionStyles, drag.styleIds[0]).fontSize
+        : 36;
+      setMessage(`Subtitle font size: ${size}px.`);
+    }
+    captionFontSizeDragRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  }
+
   function beginClipDrag(event: ReactPointerEvent<HTMLButtonElement>, clip: TimelineClip) {
     if (event.button !== 0) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     setSelectedClipId(clip.id);
+    setSelectedCaptionId(null);
+    setSelectedCaptionIds([]);
     const row = event.currentTarget.closest<HTMLElement>(".track-area");
     const rowBounds = row?.getBoundingClientRect();
     clipDragRef.current = {
