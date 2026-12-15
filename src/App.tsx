@@ -2369,7 +2369,7 @@ export default function App() {
             <span className="workspace-tab-icon">▧</span> Media
           </button>
           <button type="button" className={workspaceTab === "captions" ? "workspace-tab active" : "workspace-tab"} aria-current={workspaceTab === "captions" ? "page" : undefined} onClick={() => setWorkspaceTab("captions")}>
-            <span className="workspace-tab-icon">T</span> Text
+            <span className="workspace-tab-icon">◷</span> Captions
           </button>
           <button type="button" className="workspace-tab" disabled title="Transitions are planned for a future update">
             <span className="workspace-tab-icon">⇄</span> Transitions <small>Soon</small>
