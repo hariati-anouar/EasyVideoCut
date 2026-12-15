@@ -428,7 +428,7 @@ export default function App() {
     const workspaceWidth = workspaceRef.current?.getBoundingClientRect().width ?? window.innerWidth;
     if (!drag) return;
     const delta = event.clientX - drag.startX;
-    const maximum = Math.max(drag.panel === "media" ? 155 : 170, Math.min(420, workspaceWidth * 0.36));
+    const maximum = Math.max(drag.panel === "media" ? 155 : 170, Math.min(420, workspaceWidth * 0.28));
     const nextWidth = Math.max(
       drag.panel === "media" ? 155 : 170,
       Math.min(maximum, drag.startWidth + (drag.panel === "media" ? delta : -delta)),
@@ -447,7 +447,7 @@ export default function App() {
   function handlePanelResizeKeyDown(panel: "media" | "inspector", event: ReactKeyboardEvent<HTMLDivElement>) {
     const step = event.shiftKey ? 40 : 16;
     const workspaceWidth = workspaceRef.current?.getBoundingClientRect().width ?? window.innerWidth;
-    const maximum = Math.max(panel === "media" ? 155 : 170, Math.min(420, workspaceWidth * 0.36));
+    const maximum = Math.max(panel === "media" ? 155 : 170, Math.min(420, workspaceWidth * 0.28));
     const update = (current: number, change: number) => Math.max(panel === "media" ? 155 : 170, Math.min(maximum, current + change));
     if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
       event.preventDefault();
