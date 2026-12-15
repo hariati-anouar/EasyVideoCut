@@ -573,7 +573,9 @@ export default function App() {
     setMessage(audioEnabled ? track.name + " audio enabled." : track.name + " audio muted.");
   }
   function createTrack(kind: TrackKind): ProjectTrack {
-    const prefix = kind === "video" ? "Video" : kind === "overlay" ? "Overlay" : "Audio";
+    const prefix = kind === "video" ? "Video"
+      : kind === "overlay" ? "Overlay"
+        : kind === "audio" ? "Audio" : "Captions";
     let number = 1;
     while (tracksRef.current.some((track) => track.name === `${prefix} ${number}`)) number += 1;
     return {
@@ -581,7 +583,7 @@ export default function App() {
       name: `${prefix} ${number}`,
       kind,
       ...(kind !== "audio" ? { visible: true } : {}),
-      ...(kind !== "overlay" ? { audioEnabled: true } : {}),
+      ...((kind === "video" || kind === "audio") ? { audioEnabled: true } : {}),
     };
   }
   function deleteMediaSource(mediaId: string) {
@@ -617,18 +619,82 @@ export default function App() {
     const track = tracksRef.current.find((item) => item.id === trackId);
     if (!track) return;
     const trackClips = clipsRef.current.filter((clip) => (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === trackId);
-    if (trackClips.length && !window.confirm(`Delete ${track.name} and its ${trackClips.length} clip(s)? Source files will remain in the Media Library.`)) return;
+    const trackCaptions = captionsRef.current.filter((caption) => caption.trackId === trackId);
+    const itemCount = trackClips.length + trackCaptions.length;
+    if (itemCount && !window.confirm(`Delete ${track.name} and its ${itemCount} item(s)? Source files will remain in the Media Library.`)) return;
     const nextTracks = tracksRef.current.filter((item) => item.id !== trackId);
     const nextClips = clipsRef.current.filter((clip) => (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) !== trackId);
+    const nextCaptions = captionsRef.current.filter((caption) => caption.trackId !== trackId);
     syncTracks(nextTracks);
     if (trackClips.length) resetClips(nextClips);
+    if (trackCaptions.length) syncCaptions(nextCaptions);
     if (selectedClipId && trackClips.some((clip) => clip.id === selectedClipId)) setSelectedClipId(nextClips[0]?.id ?? null);
-    setPlayhead(Math.min(playhead, getTimelineDuration(nextClips)));
+    if (selectedCaptionId && trackCaptions.some((caption) => caption.id === selectedCaptionId)) setSelectedCaptionId(null);
+    setPlayhead(Math.min(playhead, Math.max(
+      getTimelineDuration(nextClips),
+      nextCaptions.reduce((end, caption) => Math.max(end, caption.end), 0),
+    )));
     setMessage(`${track.name} deleted.`);
   }
   function syncClips(next: TimelineClip[]) {
     clipsRef.current = next;
     setClips(next);
+  }
+  function syncCaptions(next: CaptionCue[]) {
+    captionsRef.current = next;
+    setCaptions(next);
+  }
+  function ensureCaptionTrack(): ProjectTrack {
+    const existing = tracksRef.current.find((track) => track.kind === "caption");
+    if (existing) return existing;
+    const created = createTrack("caption");
+    syncTracks([...tracksRef.current, created]);
+    return created;
+  }
+  function addCaptionAtPlayhead() {
+    const track = ensureCaptionTrack();
+    const cue = {
+      ...createCaptionCue(track.id, playhead, ""),
+      styleId: defaultCaptionStyleId,
+    };
+    syncCaptions([...captionsRef.current, cue]);
+    setSelectedCaptionId(cue.id);
+    setSelectedClipId(null);
+    setWorkspaceTab("captions");
+    setCaptionSection("captions");
+    setMessage("Caption added. Edit its text and timing in the Inspector.");
+  }
+  function selectCaption(caption: CaptionCue) {
+    setSelectedCaptionId(caption.id);
+    setSelectedClipId(null);
+    setPlayhead(caption.start);
+    setWorkspaceTab("captions");
+    setCaptionSection("captions");
+  }
+  function updateCaption(captionId: string, patch: Partial<CaptionCue>) {
+    syncCaptions(captionsRef.current.map((caption) => {
+      if (caption.id !== captionId) return caption;
+      const next = { ...caption, ...patch };
+      if (next.end <= next.start) {
+        if (patch.start !== undefined) next.end = next.start + 0.1;
+        else next.start = Math.max(0, next.end - 0.1);
+      }
+      return next;
+    }));
+  }
+  function deleteSelectedCaption() {
+    if (!selectedCaptionId) return;
+    syncCaptions(captionsRef.current.filter((caption) => caption.id !== selectedCaptionId));
+    setSelectedCaptionId(null);
+    setMessage("Caption deleted.");
+  }
+  function chooseCaptionStyle(styleId: string) {
+    setDefaultCaptionStyleId(styleId);
+    if (selectedCaptionId) updateCaption(selectedCaptionId, { styleId });
+  }
+  function applyCaptionStyleToAll(styleId: string) {
+    setDefaultCaptionStyleId(styleId);
+    syncCaptions(captionsRef.current.map((caption) => ({ ...caption, styleId })));
   }
   function syncHistoryState() {
     setHistoryState({
@@ -650,11 +716,18 @@ export default function App() {
     syncClips(next);
     syncHistoryState();
   }
-  function resetProjectState(nextMedia: MediaItem[], nextClips: TimelineClip[], nextTracks: ProjectTrack[]) {
+  function resetProjectState(
+    nextMedia: MediaItem[],
+    nextClips: TimelineClip[],
+    nextTracks: ProjectTrack[],
+    nextCaptions: CaptionCue[] = [],
+  ) {
     syncMedia(nextMedia);
     resetClips(nextClips);
+    syncCaptions(nextCaptions);
     syncTracks(nextTracks);
     setSelectedClipId(nextClips[0]?.id ?? null);
+    setSelectedCaptionId(null);
     setPlayhead(0);
     setPlaying(false);
   }
@@ -908,7 +981,11 @@ export default function App() {
     for (const item of mediaRef.current) {
       if (item.url.startsWith("blob:")) URL.revokeObjectURL(item.url);
     }
-    resetProjectState([], [], [initialTrack]);
+    resetProjectState([], [], [initialTrack], []);
+    setCaptionStyles(CAPTION_STYLE_PRESETS.map((style) => ({ ...style })));
+    setDefaultCaptionStyleId(DEFAULT_CAPTION_STYLE_ID);
+    setWorkspaceTab("media");
+    setCaptionSection("captions");
     setProjectName("Untitled project");
     setProjectId(null);
     setProjectCreatedAt(null);
@@ -948,6 +1025,8 @@ export default function App() {
     }));
     project.tracks = tracksRef.current;
     project.clips = clipsRef.current;
+    project.captions = captionsRef.current;
+    project.captionStyles = captionStyles;
     return project;
   }
 
@@ -1006,7 +1085,11 @@ export default function App() {
       if (restoredClips.some((clip) => !mediaIds.has(clip.mediaId))) {
         throw new Error("The project references media files that could not be restored.");
       }
-      resetProjectState(restoredMedia, restoredClips, restoredTracks);
+      resetProjectState(restoredMedia, restoredClips, restoredTracks, project.captions);
+      setCaptionStyles(project.captionStyles);
+      setDefaultCaptionStyleId(project.captionStyles.some((style) => style.id === defaultCaptionStyleId)
+        ? defaultCaptionStyleId
+        : DEFAULT_CAPTION_STYLE_ID);
       for (const item of restoredMedia) {
         if (item.kind !== "video") continue;
         void createVideoThumbnail(item.url).then((thumbnailUrl) => {
