@@ -345,6 +345,16 @@ export default function App() {
   const suppressCaptionClickRef = useRef(false);
   const previewDragRef = useRef<PreviewTransformDrag | null>(null);
   const playheadDragRef = useRef(false);
+  const captionMarqueeRef = useRef<{
+    pointerId: number;
+    listElement: HTMLDivElement;
+    startClientX: number;
+    startClientY: number;
+    startX: number;
+    startY: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressTimelineClickRef = useRef(false);
   const mediaRef = useRef<MediaItem[]>([]);
   const clipsRef = useRef<TimelineClip[]>([]);
   const captionsRef = useRef<CaptionCue[]>([]);
@@ -379,6 +389,7 @@ export default function App() {
   const [captionTimelinePreview, setCaptionTimelinePreview] = useState<CaptionCue | null>(null);
   const [previewTransformDraft, setPreviewTransformDraft] = useState<PreviewTransformDraft | null>(null);
   const [timelinePixelsPerSecond, setTimelinePixelsPerSecond] = useState(TIMELINE_PIXELS_PER_SECOND);
+  const [captionMarqueeRect, setCaptionMarqueeRect] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const [timelinePanelHeight, setTimelinePanelHeight] = useState(300);
   const [mediaPanelWidth, setMediaPanelWidth] = useState(320);
   const [inspectorPanelWidth, setInspectorPanelWidth] = useState(240);
@@ -763,8 +774,6 @@ export default function App() {
       const primaryCue = captionsRef.current.find((item) => item.id === primaryId);
       if (primaryCue) setDefaultCaptionStyleId(primaryCue.styleId);
     }
-    const primaryCue = captionsRef.current.find((item) => item.id === primaryId);
-    if (primaryCue) setPlayhead(primaryCue.start);
     setWorkspaceTab("captions");
     setCaptionSection("captions");
   }
@@ -1407,6 +1416,95 @@ export default function App() {
     updatePlayhead(snapTimelineTime(rawTime));
   }
 
+  function beginCaptionMarquee(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return;
+    const target = event.target as HTMLElement;
+    if (target.closest(".clip-block, .caption-timeline-block, .clip-resize-handle, .caption-resize-handle")) return;
+    const listElement = event.currentTarget.closest(".track-list") as HTMLDivElement | null;
+    if (!listElement) return;
+    const bounds = listElement.getBoundingClientRect();
+    captionMarqueeRef.current = {
+      pointerId: event.pointerId,
+      listElement,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      startX: event.clientX - bounds.left,
+      startY: event.clientY - bounds.top,
+      moved: false,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function moveCaptionMarquee(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = captionMarqueeRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const deltaX = event.clientX - drag.startClientX;
+    const deltaY = event.clientY - drag.startClientY;
+    if (!drag.moved && Math.abs(deltaX) < 4 && Math.abs(deltaY) < 4) return;
+    drag.moved = true;
+    event.preventDefault();
+    const bounds = drag.listElement.getBoundingClientRect();
+    const currentX = event.clientX - bounds.left;
+    const currentY = event.clientY - bounds.top;
+    setCaptionMarqueeRect({
+      left: Math.min(drag.startX, currentX),
+      top: Math.min(drag.startY, currentY),
+      width: Math.abs(currentX - drag.startX),
+      height: Math.abs(currentY - drag.startY),
+    });
+  }
+
+  function finishCaptionMarquee(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = captionMarqueeRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (drag.moved) {
+      event.preventDefault();
+      const left = Math.min(drag.startClientX, event.clientX);
+      const right = Math.max(drag.startClientX, event.clientX);
+      const top = Math.min(drag.startClientY, event.clientY);
+      const bottom = Math.max(drag.startClientY, event.clientY);
+      const selectedIds = Array.from(drag.listElement.querySelectorAll<HTMLElement>(".caption-timeline-block"))
+        .filter((element) => {
+          const bounds = element.getBoundingClientRect();
+          return bounds.right >= left && bounds.left <= right
+            && bounds.bottom >= top && bounds.top <= bottom;
+        })
+        .map((element) => element.dataset.captionId)
+        .filter((id): id is string => Boolean(id));
+      const primaryId = selectedIds[selectedIds.length - 1] ?? null;
+      setSelectedCaptionIds(selectedIds);
+      setSelectedCaptionId(primaryId);
+      setSelectedClipId(null);
+      if (primaryId) {
+        const primaryCue = captionsRef.current.find((caption) => caption.id === primaryId);
+        if (primaryCue) setDefaultCaptionStyleId(primaryCue.styleId);
+        setWorkspaceTab("captions");
+        setCaptionSection("captions");
+        if (styleEditingScope === "selected") isolateCaptionStylesForSelection(selectedIds);
+      }
+      setMessage(selectedIds.length
+        ? `${selectedIds.length} subtitles selected.`
+        : "Selection cleared.");
+      suppressTimelineClickRef.current = true;
+      window.setTimeout(() => { suppressTimelineClickRef.current = false; }, 0);
+    }
+    captionMarqueeRef.current = null;
+    setCaptionMarqueeRect(null);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  }
+
+  function cancelCaptionMarquee(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = captionMarqueeRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    captionMarqueeRef.current = null;
+    setCaptionMarqueeRect(null);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  }
+
   function startPlayheadDrag(event: ReactPointerEvent<HTMLButtonElement>) {
     event.preventDefault();
     event.stopPropagation();
@@ -1604,14 +1702,11 @@ export default function App() {
       commitCaptions(captionsRef.current.map((item) => item.id === drag.captionId ? movedCaption : item));
       setSelectedCaptionId(caption.id);
       setSelectedCaptionIds([caption.id]);
-      setPlayhead(movedCaption.start);
       suppressCaptionClickRef.current = true;
       window.setTimeout(() => { suppressCaptionClickRef.current = false; }, 0);
       setMessage(drag.newTrack
         ? `Created ${drag.newTrack.name} and moved the subtitle.`
         : `Subtitle moved to ${tracksRef.current.find((track) => track.id === targetTrackId)?.name ?? "caption track"}.`);
-    } else {
-      setPlayhead(drag.initialCaption.start);
     }
     captionDragRef.current = null;
     setCaptionTimelinePreview(null);
@@ -1823,7 +1918,6 @@ export default function App() {
       }
       moveClipToTrack(drag.clipId, targetTrackId, drag.nextTimelineStart);
     } else {
-      setPlayhead(clip.timelineStart);
       setSelectedClipId(clip.id);
       setSelectedCaptionId(null);
       setSelectedCaptionIds([]);
@@ -1973,6 +2067,8 @@ export default function App() {
       const second: CaptionCue = { ...selectedCaption, id: makeId(), start: playhead };
       commitCaptions(captionsRef.current.flatMap((item) => item.id === selectedCaption.id ? [first, second] : [item]));
       setSelectedCaptionId(second.id);
+      setSelectedCaptionIds([second.id]);
+      setSelectedClipId(null);
       setMessage("Caption split into two editable subtitles.");
       return;
     }
@@ -1990,6 +2086,8 @@ export default function App() {
     }
     commitClips(clipsRef.current.flatMap((item) => item.id === target.id ? split : [item]));
     setSelectedClipId(split[1].id);
+    setSelectedCaptionId(null);
+    setSelectedCaptionIds([]);
     setMessage("Clip split into two separate segments.");
   }
 
@@ -3032,7 +3130,7 @@ export default function App() {
                   <option value="selected" disabled={!selectedCaptionCount}>Selected captions only ({selectedCaptionCount})</option>
                 </select>
               </label>
-              <p className="control-hint">Drag the corner handle on the preview to resize the subtitle. Ctrl/⌘-click subtitles on the timeline to select several.</p>
+              <p className="control-hint">Drag the corner handle on the preview to resize the subtitle. Drag across empty timeline space to box-select several subtitles, or Ctrl/⌘-click them.</p>
             </div>
             <div className="inspector-section">
               <button type="button" className="caption-delete-button" onClick={deleteSelectedCaption}>Delete {selectedCaptionCount > 1 ? `${selectedCaptionCount} subtitles` : "caption"}</button>
@@ -3209,7 +3307,18 @@ export default function App() {
                 className={`track-content track-${track.kind} ${isPendingTrack ? "track-content-pending" : ""}`}
                 data-track-id={track.id}
                 style={{ width: `${timelineCanvasWidth}px` }}
-                onClick={(event) => updatePlayheadFromTrackPointer(event.clientX, event.currentTarget.getBoundingClientRect().left)}
+                onPointerDown={beginCaptionMarquee}
+                onPointerMove={moveCaptionMarquee}
+                onPointerUp={finishCaptionMarquee}
+                onPointerCancel={cancelCaptionMarquee}
+                onClick={(event) => {
+                  if (suppressTimelineClickRef.current) {
+                    suppressTimelineClickRef.current = false;
+                    event.stopPropagation();
+                    return;
+                  }
+                  updatePlayheadFromTrackPointer(event.clientX, event.currentTarget.getBoundingClientRect().left);
+                }}
               >
                 {track.kind === "caption" ? <>
                 {track.kind === "caption" && captionDragPreview
@@ -3232,6 +3341,7 @@ export default function App() {
                   const dragging = captionTimelinePreview?.id === caption.id;
                   return <button
                     key={caption.id}
+                    data-caption-id={caption.id}
                     type="button"
                     className={`caption-timeline-block ${selectedCaptionIds.includes(caption.id) ? "selected" : ""} ${dragging ? "dragging" : ""}`}
                     style={{ left: `${left}px`, width: `${Math.max(width, 24)}px` }}
@@ -3299,6 +3409,16 @@ export default function App() {
               </div>
               </div>;
             })}
+            {captionMarqueeRect && <div
+              className="timeline-selection-marquee"
+              style={{
+                left: `${captionMarqueeRect.left}px`,
+                top: `${captionMarqueeRect.top}px`,
+                width: `${captionMarqueeRect.width}px`,
+                height: `${captionMarqueeRect.height}px`,
+              }}
+              aria-hidden="true"
+            />}
             </div>
             <div
             className="timeline-playhead"
