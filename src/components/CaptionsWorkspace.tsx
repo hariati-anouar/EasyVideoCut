@@ -219,7 +219,7 @@ export default function CaptionsWorkspace(props: Props) {
               <option value="selected" disabled={!props.selectedCaptionCount}>Selected captions only ({props.selectedCaptionCount})</option>
             </select>
           </label>
-          <small>{props.selectedCaptionCount ? `${props.selectedCaptionCount} subtitle(s) selected · Ctrl/⌘-click more on the timeline` : "Select subtitles on the timeline to edit only those."}</small>
+          <small>{props.selectedCaptionCount ? `${props.selectedCaptionCount} subtitle(s) selected · drag a box or Ctrl/⌘-click more on the timeline` : "Select subtitles on the timeline to edit only those."}</small>
         </div>
         <div className="caption-style-list">
           {props.styles.map((style) => (
