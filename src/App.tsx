@@ -1721,8 +1721,66 @@ export default function App() {
 
   return (
     <main className="app-shell">
+      {showHome ? (
+        <section className="welcome-screen">
+          <header className="welcome-topbar">
+            <div className="brand"><span className="brand-mark"><span /></span>EasyVideoCut</div>
+            <div className="welcome-topbar-meta"><span>DESKTOP VIDEO EDITOR</span><span>0.1.0</span></div>
+          </header>
+          <div className="welcome-content">
+            <div className="welcome-hero">
+              <div className="welcome-intro">
+                <div className="welcome-eyebrow"><span /> YOUR EDITING WORKSPACE</div>
+                <h1>Ready for your next cut?</h1>
+                <p>Pick up where you left off, or start with a fresh timeline.</p>
+              </div>
+              <div className="welcome-actions">
+                <button type="button" className="welcome-action-card welcome-action-primary" onClick={startNewProject}>
+                  <span className="welcome-action-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg></span>
+                  <span className="welcome-action-copy"><strong>New Project</strong><small>Start with an empty timeline</small></span>
+                  <span className="welcome-action-arrow">↗</span>
+                </button>
+                <button type="button" className="welcome-action-card" onClick={() => void openProject()} disabled={!isTauri()}>
+                  <span className="welcome-action-icon folder"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H10l2 2h6.5A2.5 2.5 0 0 1 21 9.5v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z" /><path d="M3.5 10h17" /></svg></span>
+                  <span className="welcome-action-copy"><strong>Open Project</strong><small>Open an existing .evc file</small></span>
+                  <span className="welcome-action-arrow">↗</span>
+                </button>
+                {hasActiveProject && <button type="button" className="welcome-continue" onClick={() => setShowHome(false)}>
+                  <span>Continue editing</span><strong>{projectName}</strong><span className="welcome-action-arrow">→</span>
+                </button>}
+              </div>
+            </div>
+
+            <section className="welcome-recent">
+              <div className="welcome-section-heading">
+                <div><span className="welcome-eyebrow">YOUR WORK</span><h2>Recent Projects</h2></div>
+                <span className="welcome-recent-count">{recentProjects.length}</span>
+              </div>
+              {recentProjects.length ? (
+                <div className="recent-projects-list">
+                  {recentProjects.map((project) => (
+                    <button type="button" className="recent-project-card" key={project.path} onClick={() => void openRecentProject(project.path)}>
+                      <span className="recent-project-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4.5h10l6 6v9H4z" /><path d="M14 4.5v6h6M7.5 15h9M7.5 18h6" /></svg></span>
+                      <span className="recent-project-details"><strong>{project.name}</strong><small>{getRecentProjectLocation(project.path)}</small></span>
+                      <span className="recent-project-date">{formatRecentProjectDate(project.lastOpenedAt)}</span>
+                      <span className="recent-project-arrow">↗</span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="recent-projects-empty">
+                  <span className="recent-empty-icon">◷</span>
+                  <div><strong>No recent projects yet</strong><span>Projects you open or save will appear here for quick access.</span></div>
+                </div>
+              )}
+            </section>
+            <div className="welcome-footnote"><span>EasyVideoCut</span><i /> Your projects stay on your device.</div>
+          </div>
+        </section>
+      ) : (
+      <>
       <header className="topbar">
-        <a className="brand" href="#"><span className="brand-mark"><span /></span>EasyVideoCut</a>
+        <button type="button" className="brand brand-home" onClick={() => { setPlaying(false); setShowHome(true); }} title="Back to start screen"><span className="brand-mark"><span /></span>EasyVideoCut</button>
         <nav className="workspace-nav" aria-label="Workspace tools">
           <button type="button" className="workspace-tab active" aria-current="page">
             <span className="workspace-tab-icon">▧</span> Media
@@ -2085,43 +2143,42 @@ export default function App() {
       />
       <section className="timeline-panel" style={{ height: `${timelinePanelHeight}px` }}>
           <div className="timeline-header">
-            <div><strong>Timeline</strong><span className="timeline-subtitle">{clips.length} clips · {tracks.length} layers</span></div>
-            <div className="timeline-actions">
-            <button onClick={undoTimeline} disabled={!historyState.canUndo} title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
-            <button onClick={redoTimeline} disabled={!historyState.canRedo} title="Redo (Ctrl+Y)" aria-label="Redo">↷</button>
-            <button onClick={trimStart} disabled={!selectedClip} title="Trim start" aria-label="Trim start">◧</button>
-            <button onClick={splitAtPlayhead} disabled={!selectedClip} title="Split at playhead" aria-label="Split">✂</button>
-            <button onClick={trimEnd} disabled={!selectedClip} title="Trim end" aria-label="Trim end">◨</button>
-            <button
-              type="button"
-              className={snapEnabled ? "snap-toggle active" : "snap-toggle"}
-              aria-pressed={snapEnabled}
-              title={snapEnabled ? "Snapping is on · click to turn off" : "Snapping is off · click to turn on"}
-              aria-label={snapEnabled ? "Turn snapping off" : "Turn snapping on"}
-              onClick={() => setSnapEnabled((enabled) => !enabled)}
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M7 3v7a5 5 0 0 0 10 0V3" />
-              <path d="M7 3H4v7a8 8 0 0 0 16 0V3h-3" />
-              <path d="M4 6h3m10 0h3" />
-              </svg>
-            </button>
-            <button className="delete-action" onClick={deleteSelectedClip} disabled={!selectedClip} title="Delete clip (Delete / Backspace)" aria-label="Delete clip">⌫</button>
-            <span className="toolbar-separator" />
+            <div className="timeline-heading"><strong>Timeline</strong><span className="timeline-subtitle">{clips.length} clips · {tracks.length} layers</span></div>
+            <div className="timeline-edit-actions" aria-label="Timeline editing tools">
+              <button type="button" onClick={undoTimeline} disabled={!historyState.canUndo} title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
+              <button type="button" onClick={redoTimeline} disabled={!historyState.canRedo} title="Redo (Ctrl+Y)" aria-label="Redo">↷</button>
+              <button type="button" onClick={trimStart} disabled={!selectedClip} title="Trim start" aria-label="Trim start">◧</button>
+              <button type="button" onClick={splitAtPlayhead} disabled={!selectedClip} title="Split at playhead" aria-label="Split">✂</button>
+              <button type="button" onClick={trimEnd} disabled={!selectedClip} title="Trim end" aria-label="Trim end">◨</button>
+              <button
+                type="button"
+                className={snapEnabled ? "snap-toggle active" : "snap-toggle"}
+                aria-pressed={snapEnabled}
+                title={snapEnabled ? "Snapping is on · click to turn off" : "Snapping is off · click to turn on"}
+                aria-label={snapEnabled ? "Turn snapping off" : "Turn snapping on"}
+                onClick={() => setSnapEnabled((enabled) => !enabled)}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M7 3v7a5 5 0 0 0 10 0V3" />
+                  <path d="M7 3H4v7a8 8 0 0 0 16 0V3h-3" />
+                  <path d="M4 6h3m10 0h3" />
+                </svg>
+              </button>
+              <button type="button" className="delete-action" onClick={deleteSelectedClip} disabled={!selectedClip} title="Delete clip (Delete / Backspace)" aria-label="Delete clip">⌫</button>
+            </div>
             <div className="timeline-zoom-controls" aria-label="Timeline zoom controls">
               <button type="button" onClick={() => setTimelinePixelsPerSecond((value) => Math.max(MIN_TIMELINE_PIXELS_PER_SECOND, Math.round((value / 1.25) * 2) / 2))} disabled={timelinePixelsPerSecond <= MIN_TIMELINE_PIXELS_PER_SECOND} title="Zoom out">−</button>
               <input
-              aria-label="Timeline zoom"
-              title="Timeline zoom"
-              type="range"
-              min={MIN_TIMELINE_PIXELS_PER_SECOND}
-              max={MAX_TIMELINE_PIXELS_PER_SECOND}
-              step="0.5"
-              value={timelinePixelsPerSecond}
-              onChange={(event) => setTimelinePixelsPerSecond(Number(event.target.value))}
+                aria-label="Timeline zoom"
+                title="Timeline zoom"
+                type="range"
+                min={MIN_TIMELINE_PIXELS_PER_SECOND}
+                max={MAX_TIMELINE_PIXELS_PER_SECOND}
+                step="0.5"
+                value={timelinePixelsPerSecond}
+                onChange={(event) => setTimelinePixelsPerSecond(Number(event.target.value))}
               />
               <button type="button" onClick={() => setTimelinePixelsPerSecond((value) => Math.min(MAX_TIMELINE_PIXELS_PER_SECOND, Math.round((value * 1.25) * 2) / 2))} disabled={timelinePixelsPerSecond >= MAX_TIMELINE_PIXELS_PER_SECOND} title="Zoom in">＋</button>
-            </div>
             </div>
           </div>
           <div className="timeline-scroll" ref={timelineScrollRef} onWheel={handleTimelineWheel}>
@@ -2297,6 +2354,8 @@ export default function App() {
           </div>
         </section>
       </div>}
+      </>
+      )}
     </main>
   );
 }
