@@ -127,6 +127,9 @@ type ClipResizeDrag = {
   nextClip: TimelineClip;
   moved: boolean;
 };
+type CaptionDragState = { captionId: string; startX: number; initialCaption: CaptionCue; nextCaption: CaptionCue; moved: boolean };
+type CaptionResizeDrag = { captionId: string; edge: "start" | "end"; startX: number; initialCaption: CaptionCue; nextCaption: CaptionCue; moved: boolean };
+type TimelineHistorySnapshot = { clips: TimelineClip[]; captions: CaptionCue[] };
 type PreviewTransformDraft = {
   clipId: string;
   crop: CropTransform;
@@ -151,6 +154,7 @@ const RECENT_PROJECTS_STORAGE_KEY = "easyvideocut.recent-projects.v1";
 const MAX_RECENT_PROJECTS = 12;
 const TIMELINE_LABEL_WIDTH = 140;
 const PREVIEW_CENTER_SNAP_THRESHOLD_PX = 8;
+const MIN_CAPTION_DURATION_SECONDS = 0.05;
 const initialTrack: ProjectTrack = { id: DEFAULT_VIDEO_TRACK_ID, name: "Video 1", kind: "video", visible: true, audioEnabled: true };
 const formatTime = (seconds: number) => {
   if (!Number.isFinite(seconds)) return "00:00";
@@ -321,6 +325,9 @@ export default function App() {
   const panelResizeRef = useRef<{ panel: "media" | "inspector"; startX: number; startWidth: number } | null>(null);
   const clipDragRef = useRef<ClipDragState | null>(null);
   const clipResizeRef = useRef<ClipResizeDrag | null>(null);
+  const captionDragRef = useRef<CaptionDragState | null>(null);
+  const captionResizeRef = useRef<CaptionResizeDrag | null>(null);
+  const suppressCaptionClickRef = useRef(false);
   const previewDragRef = useRef<PreviewTransformDrag | null>(null);
   const playheadDragRef = useRef(false);
   const mediaRef = useRef<MediaItem[]>([]);
@@ -329,8 +336,8 @@ export default function App() {
   const tracksRef = useRef<ProjectTrack[]>([initialTrack]);
   const videoRefs = useRef(new Map<string, HTMLVideoElement>());
   const audioRefs = useRef(new Map<string, HTMLAudioElement>());
-  const undoStackRef = useRef<TimelineClip[][]>([]);
-  const redoStackRef = useRef<TimelineClip[][]>([]);
+  const undoStackRef = useRef<TimelineHistorySnapshot[]>([]);
+  const redoStackRef = useRef<TimelineHistorySnapshot[]>([]);
   const [media, setMedia] = useState<MediaItem[]>([]);
   const [clips, setClips] = useState<TimelineClip[]>([]);
   const [captions, setCaptions] = useState<CaptionCue[]>([]);
@@ -349,6 +356,7 @@ export default function App() {
     newTrack: ProjectTrack | null; insertBefore: boolean;
   } | null>(null);
   const [clipResizePreview, setClipResizePreview] = useState<{ clipId: string; clip: TimelineClip } | null>(null);
+  const [captionTimelinePreview, setCaptionTimelinePreview] = useState<CaptionCue | null>(null);
   const [previewTransformDraft, setPreviewTransformDraft] = useState<PreviewTransformDraft | null>(null);
   const [timelinePixelsPerSecond, setTimelinePixelsPerSecond] = useState(TIMELINE_PIXELS_PER_SECOND);
   const [timelinePanelHeight, setTimelinePanelHeight] = useState(300);
@@ -668,7 +676,7 @@ export default function App() {
       ...createCaptionCue(track.id, playhead, ""),
       styleId: defaultCaptionStyleId,
     };
-    syncCaptions([...captionsRef.current, cue]);
+    commitCaptions([...captionsRef.current, cue]);
     setSelectedCaptionId(cue.id);
     setWorkspaceTab("captions");
     setCaptionSection("captions");
@@ -693,7 +701,7 @@ export default function App() {
   }
   function deleteSelectedCaption() {
     if (!selectedCaptionId) return;
-    syncCaptions(captionsRef.current.filter((caption) => caption.id !== selectedCaptionId));
+    commitCaptions(captionsRef.current.filter((caption) => caption.id !== selectedCaptionId));
     setSelectedCaptionId(null);
     setMessage("Caption deleted.");
   }
@@ -742,12 +750,25 @@ export default function App() {
       canRedo: redoStackRef.current.length > 0,
     });
   }
-  function commitClips(next: TimelineClip[]) {
-    undoStackRef.current = [...undoStackRef.current, clipsRef.current].slice(-50);
+  function pushTimelineHistory() {
+    undoStackRef.current = [...undoStackRef.current, {
+      clips: clipsRef.current,
+      captions: captionsRef.current,
+    }].slice(-50);
     redoStackRef.current = [];
+  }
+  function commitClips(next: TimelineClip[]) {
+    pushTimelineHistory();
     const compactTracks = pruneEmptyTracks(tracksRef.current, next, captionsRef.current);
     if (compactTracks.length !== tracksRef.current.length) syncTracks(compactTracks);
     syncClips(next);
+    syncHistoryState();
+  }
+  function commitCaptions(next: CaptionCue[]) {
+    pushTimelineHistory();
+    const compactTracks = pruneEmptyTracks(tracksRef.current, clipsRef.current, next);
+    if (compactTracks.length !== tracksRef.current.length) syncTracks(compactTracks);
+    syncCaptions(next);
     syncHistoryState();
   }
   function resetClips(next: TimelineClip[]) {
@@ -966,12 +987,13 @@ export default function App() {
   function undoTimeline() {
     const previous = undoStackRef.current.pop();
     if (!previous) return;
-    redoStackRef.current = [...redoStackRef.current, clipsRef.current].slice(-50);
-    syncClips(previous);
-    if (selectedClipId && !previous.some((item) => item.id === selectedClipId)) {
-      setSelectedClipId(previous[0]?.id ?? null);
-    }
-    setPlayhead((current) => Math.min(current, getTimelineDuration(previous)));
+    redoStackRef.current = [...redoStackRef.current, { clips: clipsRef.current, captions: captionsRef.current }].slice(-50);
+    syncClips(previous.clips);
+    syncCaptions(previous.captions);
+    if (selectedClipId && !previous.clips.some((item) => item.id === selectedClipId)) setSelectedClipId(previous.clips[0]?.id ?? null);
+    if (selectedCaptionId && !previous.captions.some((item) => item.id === selectedCaptionId)) setSelectedCaptionId(null);
+    const end = Math.max(getTimelineDuration(previous.clips), previous.captions.reduce((max, item) => Math.max(max, item.end), 0));
+    setPlayhead((current) => Math.min(current, end));
     setPlaying(false);
     syncHistoryState();
     setMessage("Undo complete.");
@@ -979,12 +1001,13 @@ export default function App() {
   function redoTimeline() {
     const next = redoStackRef.current.pop();
     if (!next) return;
-    undoStackRef.current = [...undoStackRef.current, clipsRef.current].slice(-50);
-    syncClips(next);
-    if (selectedClipId && !next.some((item) => item.id === selectedClipId)) {
-      setSelectedClipId(next[0]?.id ?? null);
-    }
-    setPlayhead((current) => Math.min(current, getTimelineDuration(next)));
+    undoStackRef.current = [...undoStackRef.current, { clips: clipsRef.current, captions: captionsRef.current }].slice(-50);
+    syncClips(next.clips);
+    syncCaptions(next.captions);
+    if (selectedClipId && !next.clips.some((item) => item.id === selectedClipId)) setSelectedClipId(next.clips[0]?.id ?? null);
+    if (selectedCaptionId && !next.captions.some((item) => item.id === selectedCaptionId)) setSelectedCaptionId(null);
+    const end = Math.max(getTimelineDuration(next.clips), next.captions.reduce((max, item) => Math.max(max, item.end), 0));
+    setPlayhead((current) => Math.min(current, end));
     setPlaying(false);
     syncHistoryState();
     setMessage("Redo complete.");
@@ -1197,6 +1220,23 @@ export default function App() {
       .flatMap((clip) => [clip.timelineStart, getClipEnd(clip)]);
   }
 
+  function getCaptionSnapPoints(excludeCaptionId: string) {
+    const excluded = captionsRef.current.find((item) => item.id === excludeCaptionId);
+    const playheadIsOwnEdge = excluded && (Math.abs(playhead - excluded.start) < 0.01 || Math.abs(playhead - excluded.end) < 0.01);
+    return [
+      ...(playheadIsOwnEdge ? [] : [playhead]),
+      ...getTimelineSnapPoints(),
+      ...captionsRef.current.filter((item) => item.id !== excludeCaptionId).flatMap((item) => [item.start, item.end]),
+    ];
+  }
+  function snapCaptionEdgeTime(value: number, captionId: string) {
+    return snapEnabled ? snapTimeToPoints(value, getCaptionSnapPoints(captionId), getSnapThresholdSeconds()) : value;
+  }
+  function snapCaptionStartTime(value: number, duration: number, captionId: string) {
+    if (!snapEnabled) return value;
+    return snapTimeToPoints(value, getCaptionSnapPoints(captionId).flatMap((point) => [point, point - duration]), getSnapThresholdSeconds());
+  }
+
   function snapTimelineTime(value: number, excludeClipId?: string) {
     if (!snapEnabled) return value;
     return snapTimeToPoints(value, getTimelineSnapPoints(excludeClipId), getSnapThresholdSeconds());
@@ -1354,6 +1394,98 @@ export default function App() {
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
+  }
+
+  function beginCaptionDrag(event: ReactPointerEvent<HTMLButtonElement>, caption: CaptionCue) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setSelectedCaptionId(caption.id);
+    setWorkspaceTab("captions");
+    setCaptionSection("captions");
+    captionDragRef.current = { captionId: caption.id, startX: event.clientX, initialCaption: caption, nextCaption: caption, moved: false };
+    suppressCaptionClickRef.current = false;
+    setCaptionTimelinePreview(caption);
+  }
+  function moveCaptionDragPointer(event: ReactPointerEvent<HTMLButtonElement>, caption: CaptionCue) {
+    const drag = captionDragRef.current;
+    if (!drag || drag.captionId !== caption.id) return;
+    const delta = event.clientX - drag.startX;
+    if (!drag.moved && Math.abs(delta) < 3) return;
+    drag.moved = true;
+    const duration = drag.initialCaption.end - drag.initialCaption.start;
+    const raw = Math.max(0, drag.initialCaption.start + timelineDeltaPixelsToTime(delta, timelinePixelsPerSecond));
+    const start = Math.max(0, snapCaptionStartTime(raw, duration, drag.captionId));
+    drag.nextCaption = { ...drag.initialCaption, start, end: start + duration };
+    setCaptionTimelinePreview(drag.nextCaption);
+  }
+  function finishCaptionDrag(event: ReactPointerEvent<HTMLButtonElement>, caption: CaptionCue) {
+    const drag = captionDragRef.current;
+    if (!drag || drag.captionId !== caption.id) return;
+    if (drag.moved) {
+      commitCaptions(captionsRef.current.map((item) => item.id === drag.captionId ? drag.nextCaption : item));
+      setPlayhead(drag.nextCaption.start);
+      suppressCaptionClickRef.current = true;
+      window.setTimeout(() => { suppressCaptionClickRef.current = false; }, 0);
+      setMessage(`Caption moved to ${formatTime(drag.nextCaption.start)}.`);
+    } else {
+      setPlayhead(drag.initialCaption.start);
+    }
+    captionDragRef.current = null;
+    setCaptionTimelinePreview(null);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  }
+  function beginCaptionResize(event: ReactPointerEvent<HTMLSpanElement>, caption: CaptionCue, edge: "start" | "end") {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setSelectedCaptionId(caption.id);
+    setWorkspaceTab("captions");
+    setCaptionSection("captions");
+    captionResizeRef.current = { captionId: caption.id, edge, startX: event.clientX, initialCaption: caption, nextCaption: caption, moved: false };
+    suppressCaptionClickRef.current = false;
+    setCaptionTimelinePreview(caption);
+  }
+  function moveCaptionResize(event: ReactPointerEvent<HTMLSpanElement>) {
+    const drag = captionResizeRef.current;
+    if (!drag) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const delta = timelineDeltaPixelsToTime(event.clientX - drag.startX, timelinePixelsPerSecond);
+    const points = getCaptionSnapPoints(drag.captionId);
+    if (drag.edge === "start") {
+      const raw = drag.initialCaption.start + delta;
+      const snapped = snapEnabled ? snapTimeToPoints(raw, points, getSnapThresholdSeconds()) : raw;
+      const start = Math.min(drag.initialCaption.end - MIN_CAPTION_DURATION_SECONDS, Math.max(0, snapped));
+      drag.nextCaption = { ...drag.initialCaption, start };
+    } else {
+      const raw = drag.initialCaption.end + delta;
+      const snapped = snapEnabled ? snapTimeToPoints(raw, points, getSnapThresholdSeconds()) : raw;
+      const end = Math.max(drag.initialCaption.start + MIN_CAPTION_DURATION_SECONDS, snapped);
+      drag.nextCaption = { ...drag.initialCaption, end };
+    }
+    drag.moved = drag.edge === "start"
+      ? Math.abs(drag.nextCaption.start - drag.initialCaption.start) >= 0.01
+      : Math.abs(drag.nextCaption.end - drag.initialCaption.end) >= 0.01;
+    setCaptionTimelinePreview(drag.nextCaption);
+  }
+  function finishCaptionResize(event: ReactPointerEvent<HTMLSpanElement>) {
+    const drag = captionResizeRef.current;
+    if (!drag) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (drag.moved) {
+      commitCaptions(captionsRef.current.map((item) => item.id === drag.captionId ? drag.nextCaption : item));
+      const edge = drag.edge === "start" ? drag.nextCaption.start : drag.nextCaption.end;
+      setPlayhead(edge);
+      suppressCaptionClickRef.current = true;
+      window.setTimeout(() => { suppressCaptionClickRef.current = false; }, 0);
+      setMessage(`Caption ${drag.edge} set to ${formatTime(edge)}.`);
+    }
+    captionResizeRef.current = null;
+    setCaptionTimelinePreview(null);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   }
 
   function beginClipDrag(event: ReactPointerEvent<HTMLButtonElement>, clip: TimelineClip) {
@@ -1594,6 +1726,18 @@ export default function App() {
   }
 
   function splitAtPlayhead() {
+    if (selectedCaption) {
+      if (playhead <= selectedCaption.start + MIN_CAPTION_DURATION_SECONDS || playhead >= selectedCaption.end - MIN_CAPTION_DURATION_SECONDS) {
+        setMessage("Move the playhead inside the selected caption before splitting.");
+        return;
+      }
+      const first: CaptionCue = { ...selectedCaption, end: playhead };
+      const second: CaptionCue = { ...selectedCaption, id: makeId(), start: playhead };
+      commitCaptions(captionsRef.current.flatMap((item) => item.id === selectedCaption.id ? [first, second] : [item]));
+      setSelectedCaptionId(second.id);
+      setMessage("Caption split into two editable subtitles.");
+      return;
+    }
     const target = clipsRef.current.find((clip) =>
       selectedClipId === clip.id && playhead > clip.timelineStart && playhead < getClipEnd(clip),
     ) ?? findClipAtTimelineTime(clipsRef.current, playhead);
@@ -1612,6 +1756,12 @@ export default function App() {
   }
 
   function trimStart() {
+    if (selectedCaption) {
+      const start = Math.min(selectedCaption.end - MIN_CAPTION_DURATION_SECONDS, Math.max(0, snapCaptionEdgeTime(playhead, selectedCaption.id)));
+      commitCaptions(captionsRef.current.map((item) => item.id === selectedCaption.id ? { ...item, start } : item));
+      setMessage("Caption start trimmed to the playhead.");
+      return;
+    }
     if (!selectedClip) return;
     try {
       const updated = trimClipStartAtTime(selectedClip, playhead);
@@ -1623,6 +1773,12 @@ export default function App() {
     }
   }
   function trimEnd() {
+    if (selectedCaption) {
+      const end = Math.max(selectedCaption.start + MIN_CAPTION_DURATION_SECONDS, snapCaptionEdgeTime(playhead, selectedCaption.id));
+      commitCaptions(captionsRef.current.map((item) => item.id === selectedCaption.id ? { ...item, end } : item));
+      setMessage("Caption end trimmed to the playhead.");
+      return;
+    }
     if (!selectedClip) return;
     try {
       const updated = trimClipEndAtTime(selectedClip, playhead);
@@ -1860,7 +2016,7 @@ export default function App() {
         setMessage("No valid subtitle cues were found in that SRT file.");
         return;
       }
-      syncCaptions([...captionsRef.current, ...imported]);
+      commitCaptions([...captionsRef.current, ...imported]);
       setSelectedCaptionId(imported[0].id);
       setPlayhead(imported[0].start);
       setWorkspaceTab("captions");
@@ -2026,7 +2182,7 @@ export default function App() {
           styleId: defaultCaptionStyleId,
         };
       });
-      syncCaptions([...captionsRef.current, ...nextCaptions]);
+      commitCaptions([...captionsRef.current, ...nextCaptions]);
       setSelectedClipId(null);
       setSelectedCaptionId(nextCaptions[0]?.id ?? null);
       setWorkspaceTab("captions");
@@ -2683,9 +2839,9 @@ export default function App() {
             <div className="timeline-edit-actions" aria-label="Timeline editing tools">
               <button type="button" onClick={undoTimeline} disabled={!historyState.canUndo} title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
               <button type="button" onClick={redoTimeline} disabled={!historyState.canRedo} title="Redo (Ctrl+Y)" aria-label="Redo">↷</button>
-              <button type="button" onClick={trimStart} disabled={!selectedClip} title="Trim start" aria-label="Trim start">◧</button>
-              <button type="button" onClick={splitAtPlayhead} disabled={!selectedClip} title="Split at playhead" aria-label="Split">✂</button>
-              <button type="button" onClick={trimEnd} disabled={!selectedClip} title="Trim end" aria-label="Trim end">◨</button>
+              <button type="button" onClick={trimStart} disabled={!selectedClip && !selectedCaption} title="Trim selected clip or caption start to the playhead" aria-label="Trim start">◧</button>
+              <button type="button" onClick={splitAtPlayhead} disabled={!selectedClip && !selectedCaption} title="Split selected clip or caption at the playhead" aria-label="Split">✂</button>
+              <button type="button" onClick={trimEnd} disabled={!selectedClip && !selectedCaption} title="Trim selected clip or caption end to the playhead" aria-label="Trim end">◨</button>
               <button
                 type="button"
                 className={snapEnabled ? "snap-toggle active" : "snap-toggle"}
@@ -2769,18 +2925,37 @@ export default function App() {
                 onClick={(event) => updatePlayheadFromTrackPointer(event.clientX, event.currentTarget.getBoundingClientRect().left)}
               >
                 {track.kind === "caption" ? rowCaptions.map((caption) => {
-                  const left = timelineTimeToPixels(caption.start, timelinePixelsPerSecond);
-                  const width = timelineTimeToPixels(caption.end - caption.start, timelinePixelsPerSecond);
+                  const displayCaption = captionTimelinePreview?.id === caption.id ? captionTimelinePreview : caption;
+                  const left = timelineTimeToPixels(displayCaption.start, timelinePixelsPerSecond);
+                  const width = timelineTimeToPixels(displayCaption.end - displayCaption.start, timelinePixelsPerSecond);
+                  const dragging = captionTimelinePreview?.id === caption.id;
                   return <button
                     key={caption.id}
                     type="button"
-                    className={selectedCaptionId === caption.id ? "caption-timeline-block selected" : "caption-timeline-block"}
-                    style={{ left: `${left}px`, width: `${Math.max(width, 12)}px` }}
-                    onClick={(event) => { event.stopPropagation(); selectCaption(caption); }}
-                    title={`${formatTime(caption.start)} – ${formatTime(caption.end)} · ${caption.text}`}
+                    className={`caption-timeline-block ${selectedCaptionId === caption.id ? "selected" : ""} ${dragging ? "dragging" : ""}`}
+                    style={{ left: `${left}px`, width: `${Math.max(width, 24)}px` }}
+                    onPointerDown={(event) => beginCaptionDrag(event, caption)}
+                    onPointerMove={(event) => moveCaptionDragPointer(event, caption)}
+                    onPointerUp={(event) => finishCaptionDrag(event, caption)}
+                    onPointerCancel={(event) => finishCaptionDrag(event, caption)}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      if (!suppressCaptionClickRef.current) selectCaption(caption);
+                    }}
+                    title={`${formatTime(caption.start)} – ${formatTime(caption.end)} · Drag to move; use either edge to trim`}
                   >
-                    <span>{caption.text || "Empty caption"}</span>
-                    <small>{formatTime(caption.start)}</small>
+                    <span className="caption-resize-handle left" title="Trim caption start" role="slider" aria-label="Caption start"
+                      aria-valuetext={formatTime(displayCaption.start)}
+                      onPointerDown={(event) => beginCaptionResize(event, displayCaption, "start")}
+                      onPointerMove={moveCaptionResize} onPointerUp={finishCaptionResize}
+                      onPointerCancel={finishCaptionResize} onClick={(event) => event.stopPropagation()} />
+                    <span className="caption-timeline-text">{displayCaption.text || "Empty caption"}</span>
+                    <small className="caption-timeline-time">{formatTime(displayCaption.start)}</small>
+                    <span className="caption-resize-handle right" title="Trim caption end" role="slider" aria-label="Caption end"
+                      aria-valuetext={formatTime(displayCaption.end)}
+                      onPointerDown={(event) => beginCaptionResize(event, displayCaption, "end")}
+                      onPointerMove={moveCaptionResize} onPointerUp={finishCaptionResize}
+                      onPointerCancel={finishCaptionResize} onClick={(event) => event.stopPropagation()} />
                   </button>;
                 }) : displayClips.map((clip) => {
                 const item = media.find((source) => source.id === clip.mediaId);

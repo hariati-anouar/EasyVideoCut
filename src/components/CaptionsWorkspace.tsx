@@ -92,6 +92,7 @@ export default function CaptionsWorkspace(props: Props) {
         <button type="button" className={props.section === "styles" ? "selected" : ""} onClick={() => props.onSectionChange("styles")}>Styles</button>
       </div>
 
+      <div className="caption-panel-scroll">
       {props.section === "captions" && <>
         <div className="caption-panel-toolbar">
           <div><strong>Subtitle list</strong><small>Timed text on your timeline</small></div>
@@ -198,13 +199,8 @@ export default function CaptionsWorkspace(props: Props) {
           <div className="caption-progress-track"><i style={{ width: `${Math.round(props.transcriptionProgress.progress * 100)}%` }} /></div>
         </div>}
         {props.isTranscribing && <button type="button" className="caption-cancel-button" onClick={props.onCancelTranscription}>Cancel transcription</button>}
-        {props.error && <div className="caption-error-message">{props.error}</div>}
         {!props.isDesktop && <div className="caption-info-message">Model downloads and Auto Captions are available in the desktop app.</div>}
         {props.isDesktop && !props.canTranscribe && <div className="caption-info-message">Select a video or audio clip on the timeline first.</div>}
-        <button type="button" className="caption-generate-button" onClick={props.onGenerate} disabled={!props.isDesktop || !props.canTranscribe || !selectedModel?.downloaded || props.isDownloading || props.isTranscribing}>
-          {props.isTranscribing ? "Generating captions…" : "Generate captions"}
-        </button>
-        <div className="caption-panel-footnote">Audio is processed locally on this device. No media is uploaded to a transcription service.</div>
       </>}
 
       {props.section === "styles" && <>
@@ -237,8 +233,7 @@ export default function CaptionsWorkspace(props: Props) {
             </button>
           ))}
         </div>
-        {selectedStyle && <div className="caption-style-editor">
-          <div className="caption-style-editor-heading"><strong>Edit {selectedStyle.name}</strong><small>Changes apply to every caption using this style.</small></div>
+        {selectedStyle && <details className="caption-style-editor"><summary className="caption-style-editor-summary"><strong>Edit {selectedStyle.name}</strong><small>Click to open style controls</small></summary><div className="caption-style-editor-content">
           <label className="caption-style-name-input">Name
             <input type="text" maxLength={40} value={selectedStyle.name} onChange={(event) => props.onRenameStyle(selectedStyle.id, event.target.value)} />
           </label>
@@ -271,9 +266,21 @@ export default function CaptionsWorkspace(props: Props) {
             ))}
           </div>
           {selectedStyle.id.startsWith("custom-") && <button type="button" className="caption-delete-button caption-style-delete" onClick={() => props.onDeleteStyle(selectedStyle.id)}>Delete custom style</button>}
-        </div>}
+        </div></details>}
         <div className="caption-panel-footnote">Your style edits are saved with the project and previewed live.</div>
       </>}
+      </div>
+      {props.section === "auto" && <div className="caption-sticky-action">
+        {props.error && <div className="caption-error-message">{props.error}</div>}
+        <div className="caption-cta-status">
+          <span className={selectedModel?.downloaded ? "ready" : ""}>{selectedModel?.downloaded ? `Ready · ${selectedModel.label}` : "Download a model to continue"}</span>
+          <small>{props.selectedSourceName ?? "Select a video or audio clip on the timeline"}</small>
+        </div>
+        <button type="button" className="caption-generate-button" onClick={props.onGenerate} disabled={!props.isDesktop || !props.canTranscribe || !selectedModel?.downloaded || props.isDownloading || props.isTranscribing}>
+          {props.isDownloading ? "Downloading model…" : props.isTranscribing ? "Generating captions…" : "Generate captions"}
+        </button>
+        <div className="caption-panel-footnote">Audio is processed locally on this device. No media is uploaded to a transcription service.</div>
+      </div>}
     </aside>
   );
 }
