@@ -46,6 +46,20 @@ async fn load_project_file(path: String) -> Result<String, String> {
         .map_err(|error| format!("Project load task failed: {error}"))?
 }
 
+#[tauri::command]
+async fn save_subtitle_file(path: String, contents: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || media::save_subtitle_file(&path, &contents))
+        .await
+        .map_err(|error| format!("Subtitle save task failed: {error}"))?
+}
+
+#[tauri::command]
+async fn load_subtitle_file(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || media::load_subtitle_file(&path))
+        .await
+        .map_err(|error| format!("Subtitle load task failed: {error}"))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
@@ -63,6 +77,8 @@ pub fn run() {
             export_timeline,
             save_project_file,
             load_project_file,
+            save_subtitle_file,
+            load_subtitle_file,
             transcription::get_transcription_models,
             transcription::set_active_transcription_model,
             transcription::delete_transcription_model,
@@ -79,7 +95,9 @@ pub fn run() {
         get_media_tools_status,
         export_timeline,
         save_project_file,
-        load_project_file
+        load_project_file,
+        save_subtitle_file,
+        load_subtitle_file
     ]);
 
     builder
