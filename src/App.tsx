@@ -157,6 +157,16 @@ const formatTime = (seconds: number) => {
 };
 const makeId = (): string => crypto.randomUUID();
 
+function colorWithOpacity(color: string, opacity: number): string {
+  const match = color.match(/^#([0-9a-f]{6})$/i);
+  if (!match) return "transparent";
+  const value = Number.parseInt(match[1], 16);
+  const red = (value >> 16) & 255;
+  const green = (value >> 8) & 255;
+  const blue = value & 255;
+  return `rgba(${red}, ${green}, ${blue}, ${Math.max(0, Math.min(1, opacity))})`;
+}
+
 function mediaKindFromFile(file: File): MediaKind | null {
   if (file.type.startsWith("video/")) return "video";
   if (file.type.startsWith("image/")) return "image";
@@ -2231,7 +2241,7 @@ export default function App() {
                     onPointerMove={(event) => movePreviewTransform(event, clip)}
                     onPointerUp={(event) => finishPreviewTransform(event, clip)}
                     onPointerCancel={(event) => finishPreviewTransform(event, clip)}
-                    onClick={() => setSelectedClipId(clip.id)}
+                    onClick={() => { setSelectedClipId(clip.id); setSelectedCaptionId(null); }}
                     style={{
                       zIndex: trackOrder + 1,
                       display: isTrackVisible(clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) ? undefined : "none",
@@ -2268,7 +2278,7 @@ export default function App() {
                   onPointerMove={(event) => movePreviewTransform(event, clip)}
                   onPointerUp={(event) => finishPreviewTransform(event, clip)}
                   onPointerCancel={(event) => finishPreviewTransform(event, clip)}
-                  onClick={() => setSelectedClipId(clip.id)}
+                  onClick={() => { setSelectedClipId(clip.id); setSelectedCaptionId(null); }}
                   onLoadedMetadata={(event) => {
                     const target = clip.sourceStart + Math.max(0, playhead - clip.timelineStart);
                     try { event.currentTarget.currentTime = target; } catch { /* metadata just loaded */ }
@@ -2289,6 +2299,39 @@ export default function App() {
                 <span>Import video, images, or audio to see them here</span>
                 <button onClick={() => void chooseMedia()}>Import media</button>
               </div>}
+              {activeCaptionCues.map((caption) => {
+                const style = getCaptionStyle(captionStyles, caption.styleId);
+                return <div
+                  key={caption.id}
+                  className={selectedCaptionId === caption.id ? "preview-caption selected" : "preview-caption"}
+                  onClick={() => selectCaption(caption)}
+                  style={{
+                    position: "absolute",
+                    zIndex: 2000,
+                    left: "50%",
+                    top: `${style.positionY}%`,
+                    transform: "translate(-50%, -50%)",
+                    maxWidth: "92%",
+                    padding: style.backgroundOpacity > 0 ? "5px 12px" : "3px 6px",
+                    borderRadius: "4px",
+                    color: style.color,
+                    backgroundColor: colorWithOpacity(style.backgroundColor, style.backgroundOpacity),
+                    fontFamily: style.fontFamily,
+                    fontSize: `${style.fontSize}px`,
+                    fontWeight: style.bold ? 700 : 400,
+                    fontStyle: style.italic ? "italic" : "normal",
+                    textAlign: style.alignment,
+                    whiteSpace: "pre-line",
+                    lineHeight: 1.15,
+                    textShadow: style.outlineWidth > 0
+                      ? `-${style.outlineWidth}px -${style.outlineWidth}px 0 ${style.outlineColor}, ${style.outlineWidth}px -${style.outlineWidth}px 0 ${style.outlineColor}, -${style.outlineWidth}px ${style.outlineWidth}px 0 ${style.outlineColor}, ${style.outlineWidth}px ${style.outlineWidth}px 0 ${style.outlineColor}`
+                      : "0 1px 3px #000a",
+                    outline: selectedCaptionId === caption.id ? "1px dashed #8f83ff" : "none",
+                    cursor: "pointer",
+                    pointerEvents: "auto",
+                  }}
+                >{caption.text}</div>;
+              })}
               {selectedPreviewClip && selectedMedia?.kind === "image" && <div
                 className="preview-selection image-selection"
                 style={{
