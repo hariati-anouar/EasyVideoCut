@@ -475,11 +475,10 @@ fn run_transcription(
         .map_err(|error| format!("Could not initialize Whisper: {error}"))?;
 
     let language = if model.english_only {
-        "en"
+        Some("en")
     } else {
         request.language.as_deref()
             .filter(|value| !value.is_empty() && *value != "auto")
-            .unwrap_or("auto")
     };
     let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 5 });
     let threads = std::thread::available_parallelism()
@@ -487,7 +486,7 @@ fn run_transcription(
         .unwrap_or(4)
         .clamp(1, 8);
     params.set_n_threads(threads as i32);
-    params.set_language(Some(language));
+    params.set_language(language);
     params.set_print_special(false);
     params.set_print_progress(false);
     params.set_print_realtime(false);
