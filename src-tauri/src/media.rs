@@ -972,6 +972,30 @@ mod tests {
 mod rotation_filter_tests {
     use super::*;
 
+    fn segment() -> SegmentExport {
+        SegmentExport {
+            media_id: "source-1".to_string(),
+            track_id: "video-1".to_string(),
+            track_kind: "video".to_string(),
+            track_order: 0,
+            video_enabled: true,
+            audio_enabled: true,
+            source_start: 0.0,
+            source_end: 5.0,
+            timeline_start: 0.0,
+            fit_mode: CropFitMode::Fill,
+            zoom: 1.0,
+            rotation_degrees: 0,
+            position_x: 50.0,
+            position_y: 50.0,
+            overlay_scale: 0.35,
+            overlay_position_x: 50.0,
+            overlay_position_y: 50.0,
+            overlay_offset_x: 0.0,
+            overlay_offset_y: 0.0,
+        }
+    }
+
     #[test]
     fn applies_clockwise_rotation_before_video_scaling() {
         let mut value = SegmentExport {
@@ -992,6 +1016,8 @@ mod rotation_filter_tests {
             overlay_scale: 0.35,
             overlay_position_x: 50.0,
             overlay_position_y: 50.0,
+            overlay_offset_x: 0.0,
+            overlay_offset_y: 0.0,
         };
         let filter = build_video_filter(&value, 1920, 1080);
         assert!(filter.starts_with("transpose=clock,scale="));
@@ -1019,6 +1045,8 @@ mod rotation_filter_tests {
             overlay_scale: 0.35,
             overlay_position_x: 50.0,
             overlay_position_y: 50.0,
+            overlay_offset_x: 0.0,
+            overlay_offset_y: 0.0,
         };
         let filter = build_video_filter(&value, 1920, 1080);
         assert!(filter.contains("scale=w=960:h=540:force_original_aspect_ratio=decrease"));
@@ -1061,6 +1089,8 @@ mod rotation_filter_tests {
             overlay_scale: 0.25,
             overlay_position_x: 50.0,
             overlay_position_y: 50.0,
+            overlay_offset_x: 0.0,
+            overlay_offset_y: 0.0,
         };
         let filter = build_image_overlay_filter(&value, 1920, 1080);
         assert!(filter.starts_with("hflip,vflip,scale="));
