@@ -32,6 +32,8 @@ type Props = {
   onModelChange: (id: string) => void;
   onActivateModel: () => void;
   onDownloadModel: () => void;
+  onCancelDownload: () => void;
+  onCancelTranscription: () => void;
   onGenerate: () => void;
   onLanguageChange: (language: string) => void;
   language: string;
@@ -65,7 +67,7 @@ const formatBytes = (bytes: number) => {
 
 export default function CaptionsWorkspace(props: Props) {
   const selectedModel = props.models.find((model) => model.id === props.selectedModelId) ?? null;
-  const activeModel = props.models.find((model) => model.id === props.activeModelId) ?? null;
+  const activeModel = props.models.find((model) => model.id === props.activeModelId && model.downloaded) ?? null;
   const sortedCaptions = [...props.captions].sort((a, b) => a.start - b.start);
 
   return (
@@ -152,7 +154,9 @@ export default function CaptionsWorkspace(props: Props) {
               Use this model
             </button>
           )}
-          {activeModel && <div className="caption-active-model">Currently using <strong>{activeModel.label}</strong></div>}
+          {activeModel
+            ? <div className="caption-active-model">Currently using <strong>{activeModel.label}</strong></div>
+            : <div className="caption-active-model">Preferred model: <strong>{props.activeModelId}</strong> · download it to use it.</div>}
         </div>
 
         <div className="caption-setting">
@@ -177,10 +181,12 @@ export default function CaptionsWorkspace(props: Props) {
           {props.downloadProgress.receivedBytes !== undefined && props.downloadProgress.totalBytes !== undefined &&
             <small>{formatBytes(props.downloadProgress.receivedBytes)} / {formatBytes(props.downloadProgress.totalBytes)}</small>}
         </div>}
+        {props.isDownloading && <button type="button" className="caption-cancel-button" onClick={props.onCancelDownload}>Cancel download</button>}
         {props.transcriptionProgress && <div className="caption-progress-block">
           <div><span>{props.transcriptionProgress.stage}</span><strong>{Math.round(props.transcriptionProgress.progress * 100)}%</strong></div>
           <div className="caption-progress-track"><i style={{ width: `${Math.round(props.transcriptionProgress.progress * 100)}%` }} /></div>
         </div>}
+        {props.isTranscribing && <button type="button" className="caption-cancel-button" onClick={props.onCancelTranscription}>Cancel transcription</button>}
         {props.error && <div className="caption-error-message">{props.error}</div>}
         {!props.isDesktop && <div className="caption-info-message">Model downloads and Auto Captions are available in the desktop app.</div>}
         {props.isDesktop && !props.canTranscribe && <div className="caption-info-message">Select a video or audio clip on the timeline first.</div>}
