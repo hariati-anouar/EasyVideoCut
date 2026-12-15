@@ -70,6 +70,8 @@ import {
   DEFAULT_CAPTION_STYLE_ID,
   createCaptionCue,
   getActiveCaptionCues,
+  parseSrt,
+  serializeSrt,
   getCaptionStyle,
   type CaptionCue,
   type CaptionStyle,
@@ -1804,6 +1806,60 @@ export default function App() {
     return () => window.removeEventListener("keydown", handleShortcut);
   }, [historyState, projectName, projectId, projectCreatedAt, projectPath, exportSettings, selectedClipId, selectedCaptionId, clips, captions, playhead]);
 
+  async function importSrtFile() {
+    if (!isTauri()) return;
+    try {
+      const selectedPath = await open({
+        multiple: false,
+        directory: false,
+        filters: [{ name: "SubRip subtitles", extensions: ["srt"] }],
+      });
+      if (typeof selectedPath !== "string") return;
+      const contents = await invoke<string>("load_subtitle_file", { path: selectedPath });
+      const track = ensureCaptionTrack();
+      const imported = parseSrt(contents, track.id).map((caption) => ({
+        ...caption,
+        styleId: defaultCaptionStyleId,
+      }));
+      if (!imported.length) {
+        setMessage("No valid subtitle cues were found in that SRT file.");
+        return;
+      }
+      syncCaptions([...captionsRef.current, ...imported]);
+      setSelectedCaptionId(imported[0].id);
+      setPlayhead(imported[0].start);
+      setWorkspaceTab("captions");
+      setCaptionSection("captions");
+      setMessage(`Imported ${imported.length} subtitles from ${selectedPath.split(/[\\/]/).pop()}.`);
+    } catch (error) {
+      setMessage("Could not import SRT subtitles: " + String(error));
+    }
+  }
+
+  async function exportSrtFile() {
+    if (!isTauri()) return;
+    if (!captionsRef.current.length) {
+      setMessage("Add or generate captions before exporting SRT.");
+      return;
+    }
+    try {
+      const defaultName = projectName.replace(/[\\/:*?"<>|]/g, "_") + "_captions.srt";
+      const selectedPath = await save({
+        defaultPath: defaultName,
+        filters: [{ name: "SubRip subtitles", extensions: ["srt"] }],
+      });
+      if (!selectedPath) return;
+      const path = selectedPath.toLowerCase().endsWith(".srt") ? selectedPath : selectedPath + ".srt";
+      await invoke("save_subtitle_file", {
+        path,
+        contents: serializeSrt(captionsRef.current),
+      });
+      setMessage("Subtitles exported: " + path);
+    } catch (error) {
+      setMessage("Could not export SRT subtitles: " + String(error));
+    }
+  }
+
   async function refreshTranscriptionModels() {
     if (!isTauri()) return;
     const info = await invoke<TranscriptionModelsResponse>("get_transcription_models");
@@ -2182,6 +2238,9 @@ export default function App() {
             transcriptionProgress={transcriptionProgress}
             error={transcriptionError}
             onAddCaption={addCaptionAtPlayhead}
+            onImportSrt={() => void importSrtFile()}
+            onExportSrt={() => void exportSrtFile()}
+            canExportSrt={captions.length > 0}
             onSelectCaption={selectCaption}
             onSelectStyle={chooseCaptionStyle}
           />
