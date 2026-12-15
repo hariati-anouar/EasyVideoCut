@@ -25,6 +25,30 @@ export interface CaptionStyle {
   positionY: number;
 }
 
+export const MIN_CAPTION_DURATION_SECONDS = 0.05;
+export const GENERATED_CAPTION_GAP_SECONDS = 0.12;
+
+/** Add a small visible pause between generated cues without changing their starts. */
+export function addCaptionGaps(
+  captions: readonly CaptionCue[],
+  gapSeconds = GENERATED_CAPTION_GAP_SECONDS,
+): CaptionCue[] {
+  const gap = Number.isFinite(gapSeconds) ? Math.max(0, gapSeconds) : GENERATED_CAPTION_GAP_SECONDS;
+  const sorted = [...captions].sort((a, b) => a.trackId.localeCompare(b.trackId) || a.start - b.start);
+  const nextById = new Map<string, number>();
+  for (let index = 0; index < sorted.length; index += 1) {
+    const current = sorted[index];
+    const next = sorted.slice(index + 1).find((candidate) => candidate.trackId === current.trackId);
+    if (next && current.end > next.start - gap) {
+      nextById.set(current.id, Math.max(current.start + MIN_CAPTION_DURATION_SECONDS, next.start - gap));
+    }
+  }
+  return captions.map((caption) => {
+    const end = nextById.get(caption.id);
+    return end === undefined ? { ...caption } : { ...caption, end: Math.min(caption.end, end) };
+  });
+}
+
 export const DEFAULT_CAPTION_STYLE_ID = "classic";
 
 export const CAPTION_STYLE_PRESETS: CaptionStyle[] = [
