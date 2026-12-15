@@ -2852,8 +2852,16 @@ export default function App() {
             onGenerate={() => void generateAutoCaptions()}
             onLanguageChange={setTranscriptionLanguage}
             language={transcriptionLanguage}
-            selectedSourceName={selectedClip && selectedMedia ? selectedMedia.fileName : null}
-            canTranscribe={Boolean(selectedClip && selectedMedia && (selectedMedia.kind === "video" || selectedMedia.kind === "audio") && selectedMedia.path)}
+            selectedSourceName={selectedClipIds.length > 1
+              ? `${selectedClipIds.length} selected clips`
+              : selectedClip && selectedMedia ? selectedMedia.fileName : null}
+            canTranscribe={Boolean(
+              (selectedClipIds.length ? selectedClipIds : selectedClip ? [selectedClip.id] : []).some((id) => {
+                const clip = clips.find((item) => item.id === id);
+                const source = clip ? media.find((item) => item.id === clip.mediaId) : undefined;
+                return Boolean(clip && source && (source.kind === "video" || source.kind === "audio") && source.path);
+              })
+            )}
             isDesktop={isTauri()}
             isDownloading={isDownloadingModel}
             isTranscribing={isTranscribing}
