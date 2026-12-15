@@ -701,6 +701,11 @@ export default function App() {
     setDefaultCaptionStyleId(styleId);
     if (selectedCaptionId) updateCaption(selectedCaptionId, { styleId });
   }
+  function updateCaptionStyle(styleId: string, patch: Partial<CaptionStyle>) {
+    setCaptionStyles((styles) => styles.map((style) =>
+      style.id === styleId ? { ...style, ...patch } : style,
+    ));
+  }
   function syncHistoryState() {
     setHistoryState({
       canUndo: undoStackRef.current.length > 0,
@@ -2265,6 +2270,7 @@ export default function App() {
             canExportSrt={captions.length > 0}
             onSelectCaption={selectCaption}
             onSelectStyle={chooseCaptionStyle}
+            onUpdateStyle={updateCaptionStyle}
           />
         )}
         <div
