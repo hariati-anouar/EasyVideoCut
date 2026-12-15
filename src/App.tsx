@@ -1865,6 +1865,22 @@ export default function App() {
     }
   }
 
+  async function deleteSelectedTranscriptionModel() {
+    if (!isTauri()) return;
+    const selected = transcriptionModels.find((model) => model.id === selectedTranscriptionModelId);
+    if (!selected?.downloaded) return;
+    if (!window.confirm(`Remove the downloaded ${selected.label} model from this device? This only deletes the model file.`)) return;
+    try {
+      await invoke("delete_transcription_model", { modelId: selectedTranscriptionModelId });
+      await refreshTranscriptionModels();
+      setModelDownloadProgress(null);
+      setTranscriptionError("");
+      setMessage(`${selected.label} was removed from this device.`);
+    } catch (error) {
+      setTranscriptionError(String(error));
+    }
+  }
+
   async function cancelModelDownload() {
     if (!isTauri()) return;
     try {
@@ -2252,6 +2268,7 @@ export default function App() {
             onModelChange={(id) => { setSelectedTranscriptionModelId(id); setTranscriptionError(""); }}
             onActivateModel={() => void activateTranscriptionModel()}
             onDownloadModel={() => void downloadSelectedTranscriptionModel()}
+            onDeleteModel={() => void deleteSelectedTranscriptionModel()}
             onCancelDownload={() => void cancelModelDownload()}
             onCancelTranscription={() => void cancelAutoTranscription()}
             onGenerate={() => void generateAutoCaptions()}
