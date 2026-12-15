@@ -3020,7 +3020,7 @@ export default function App() {
               </label>
               <label className="caption-inspector-size">Apply style changes to
                 <select className="caption-style-select" value={styleEditingScope} onChange={(event) => setCaptionStyleScope(event.target.value as "all" | "selected")}>
-                  <option value="all">All captions using this style</option>
+                  <option value="all">All subtitles</option>
                   <option value="selected" disabled={!selectedCaptionCount}>Selected captions only ({selectedCaptionCount})</option>
                 </select>
               </label>
