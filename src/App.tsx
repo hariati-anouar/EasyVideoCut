@@ -814,7 +814,7 @@ export default function App() {
       ? new Set(captionsRef.current
         .filter((caption) => selectedCaptionIds.includes(caption.id) || (!selectedCaptionIds.length && caption.id === selectedCaptionId))
         .map((caption) => caption.styleId))
-      : new Set([styleId]);
+      : new Set(captionStyles.map((style) => style.id));
     if (!targetStyleIds.size) targetStyleIds.add(styleId);
     setCaptionStyles((styles) => styles.map((style) =>
       targetStyleIds.has(style.id) ? { ...style, ...patch } : style,
@@ -1100,7 +1100,11 @@ export default function App() {
     syncCaptions(previous.captions);
     setCaptionStyles(previous.captionStyles);
     if (selectedClipId && !previous.clips.some((item) => item.id === selectedClipId)) setSelectedClipId(previous.clips[0]?.id ?? null);
-    if (selectedCaptionId && !previous.captions.some((item) => item.id === selectedCaptionId)) setSelectedCaptionId(null);
+    const restoredCaptionIds = selectedCaptionIds.filter((id) => previous.captions.some((item) => item.id === id));
+    setSelectedCaptionIds(restoredCaptionIds);
+    if (selectedCaptionId && !restoredCaptionIds.includes(selectedCaptionId)) {
+      setSelectedCaptionId(restoredCaptionIds.at(-1) ?? null);
+    }
     const end = Math.max(getTimelineDuration(previous.clips), previous.captions.reduce((max, item) => Math.max(max, item.end), 0));
     setPlayhead((current) => Math.min(current, end));
     setPlaying(false);
@@ -1115,7 +1119,11 @@ export default function App() {
     syncCaptions(next.captions);
     setCaptionStyles(next.captionStyles);
     if (selectedClipId && !next.clips.some((item) => item.id === selectedClipId)) setSelectedClipId(next.clips[0]?.id ?? null);
-    if (selectedCaptionId && !next.captions.some((item) => item.id === selectedCaptionId)) setSelectedCaptionId(null);
+    const restoredCaptionIds = selectedCaptionIds.filter((id) => next.captions.some((item) => item.id === id));
+    setSelectedCaptionIds(restoredCaptionIds);
+    if (selectedCaptionId && !restoredCaptionIds.includes(selectedCaptionId)) {
+      setSelectedCaptionId(restoredCaptionIds.at(-1) ?? null);
+    }
     const end = Math.max(getTimelineDuration(next.clips), next.captions.reduce((max, item) => Math.max(max, item.end), 0));
     setPlayhead((current) => Math.min(current, end));
     setPlaying(false);
@@ -1668,9 +1676,11 @@ export default function App() {
     const selectedIds = styleEditingScope === "selected" && selectedCaptionIds.length
       ? selectedCaptionIds
       : [caption.id];
-    const styleIds = [...new Set(captionsRef.current
-      .filter((item) => selectedIds.includes(item.id))
-      .map((item) => item.styleId))];
+    const styleIds = styleEditingScope === "selected" && selectedIds.length
+      ? [...new Set(captionsRef.current
+        .filter((item) => selectedIds.includes(item.id))
+        .map((item) => item.styleId))]
+      : captionStyles.map((style) => style.id);
     if (!styleIds.includes(caption.styleId)) styleIds.push(caption.styleId);
     const initialSizes = Object.fromEntries(styleIds.map((id) => [
       id,
@@ -1811,6 +1821,7 @@ export default function App() {
       setPlayhead(clip.timelineStart);
       setSelectedClipId(clip.id);
       setSelectedCaptionId(null);
+      setSelectedCaptionIds([]);
     }
     clipDragRef.current = null;
     setClipDragPreview(null);
@@ -2240,6 +2251,8 @@ export default function App() {
       }
       commitCaptions([...captionsRef.current, ...imported]);
       setSelectedCaptionId(imported[0].id);
+      setSelectedCaptionIds([imported[0].id]);
+      setSelectedClipId(null);
       setPlayhead(imported[0].start);
       setWorkspaceTab("captions");
       setCaptionSection("captions");
