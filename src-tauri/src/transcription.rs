@@ -1,16 +1,18 @@
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, BufWriter, Read, Stdout, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State};
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
 pub const DEFAULT_MODEL_ID: &str = "base.en";
+pub const TRANSCRIPTION_WORKER_ARGUMENT: &str = "--easyvideocut-transcription-worker";
 const MODEL_SOURCE_COMMIT: &str = "5359861c739e955e79d9a303bcbc70fb988958b1";
 const MODEL_SOURCE_ROOT: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve";
 
@@ -118,7 +120,7 @@ struct TranscriptionProgress {
     progress: f32,
 }
 
-#[derive(Clone, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TranscriptionRequest {
     pub media_path: String,
@@ -128,13 +130,30 @@ pub struct TranscriptionRequest {
     pub language: Option<String>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TranscriptionSegment {
     pub start: f64,
     pub end: f64,
     pub text: String,
 }
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkerRequest {
+    request: TranscriptionRequest,
+    model_path: String,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum WorkerMessage {
+    Progress { stage: String, progress: f32 },
+    Complete { segments: Vec<TranscriptionSegment> },
+    Error { message: String },
+}
+
+type ProgressReporter = Arc<dyn Fn(String, f32) + Send + Sync>;
 
 #[derive(Clone, Default)]
 pub struct TranscriptionState {
@@ -377,15 +396,25 @@ pub async fn transcribe_audio(
     state: State<'_, TranscriptionState>,
     request: TranscriptionRequest,
 ) -> Result<Vec<TranscriptionSegment>, String> {
+    let model = model_by_id(&request.model_id)?;
+    let model_file = model_path(&app, model)?;
+    if !model_file.is_file() {
+        return Err(format!("Download {} before generating captions.", model.label));
+    }
+    let model_path_text = model_file.to_str()
+        .ok_or_else(|| "The transcription model path is not valid UTF-8.".to_owned())?
+        .to_owned();
+
     let state = state.inner().clone();
     let cancel = TranscriptionState::begin_job(&state.transcription_cancel, "transcription")?;
     let worker_state = state.clone();
     let worker_app = app.clone();
+    let payload = WorkerRequest { request, model_path: model_path_text };
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let result = run_transcription(&worker_app, request, &cancel);
+        let result = run_transcription_worker(&worker_app, payload, &cancel);
         TranscriptionState::finish_job(&worker_state.transcription_cancel, &cancel);
         result
-    }).await.map_err(|error| format!("Transcription task failed: {error}"))?;
+    }).await.map_err(|error| format!("Transcription worker task failed: {error}"))?;
     result
 }
 
@@ -394,10 +423,189 @@ pub fn cancel_transcription(state: State<'_, TranscriptionState>) {
     state.cancel_transcription();
 }
 
-fn run_transcription(
+fn write_worker_message(
+    output: &Arc<Mutex<BufWriter<Stdout>>>,
+    message: &WorkerMessage,
+) -> Result<(), String> {
+    let mut writer = output.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    serde_json::to_writer(&mut *writer, message)
+        .map_err(|error| format!("Could not encode worker output: {error}"))?;
+    writer.write_all(b"\n")
+        .map_err(|error| format!("Could not write worker output: {error}"))?;
+    writer.flush()
+        .map_err(|error| format!("Could not flush worker output: {error}"))
+}
+
+pub fn run_worker_cli() -> i32 {
+    let output = Arc::new(Mutex::new(BufWriter::new(std::io::stdout())));
+    let payload = match serde_json::from_reader::<_, WorkerRequest>(std::io::stdin().lock()) {
+        Ok(payload) => payload,
+        Err(error) => {
+            let _ = write_worker_message(&output, &WorkerMessage::Error {
+                message: format!("Invalid transcription request: {error}"),
+            });
+            return 2;
+        }
+    };
+    let progress_output = Arc::clone(&output);
+    let reporter: ProgressReporter = Arc::new(move |stage, progress| {
+        let _ = write_worker_message(&progress_output, &WorkerMessage::Progress { stage, progress });
+    });
+    let cancel = Arc::new(AtomicBool::new(false));
+    let result = run_transcription(
+        payload.request,
+        Path::new(&payload.model_path),
+        &cancel,
+        reporter,
+    );
+    let message = match result {
+        Ok(segments) => WorkerMessage::Complete { segments },
+        Err(message) => WorkerMessage::Error { message },
+    };
+    if write_worker_message(&output, &message).is_err() {
+        return 1;
+    }
+    0
+}
+
+fn apply_worker_output(
     app: &AppHandle,
-    request: TranscriptionRequest,
+    line: &str,
+    last_stage: &mut String,
+    result: &mut Option<Result<Vec<TranscriptionSegment>, String>>,
+) {
+    let Ok(message) = serde_json::from_str::<WorkerMessage>(line) else {
+        return;
+    };
+    match message {
+        WorkerMessage::Progress { stage, progress } => {
+            *last_stage = stage.clone();
+            let _ = app.emit("transcription-progress", TranscriptionProgress { stage, progress });
+        }
+        WorkerMessage::Complete { segments } => *result = Some(Ok(segments)),
+        WorkerMessage::Error { message } => *result = Some(Err(message)),
+    }
+}
+
+fn run_transcription_worker(
+    app: &AppHandle,
+    payload: WorkerRequest,
     cancel: &Arc<AtomicBool>,
+) -> Result<Vec<TranscriptionSegment>, String> {
+    let executable = std::env::current_exe()
+        .map_err(|error| format!("Could not locate EasyVideoCut executable: {error}"))?;
+    let mut command = Command::new(executable);
+    command
+        .arg(TRANSCRIPTION_WORKER_ARGUMENT)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    let mut child = command.spawn()
+        .map_err(|error| format!("Could not start isolated Whisper worker: {error}"))?;
+    let mut stdin = child.stdin.take()
+        .ok_or_else(|| "Could not open transcription worker input.".to_owned())?;
+    let send_result = serde_json::to_writer(&mut stdin, &payload)
+        .map_err(|error| error.to_string())
+        .and_then(|()| stdin.write_all(b"\n").map_err(|error| error.to_string()))
+        .and_then(|()| stdin.flush().map_err(|error| error.to_string()));
+    drop(stdin);
+    if let Err(error) = send_result {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(format!("Could not send transcription request to worker: {error}"));
+    }
+
+    let stdout = child.stdout.take()
+        .ok_or_else(|| "Could not open transcription worker output.".to_owned())?;
+    let (sender, receiver) = mpsc::channel::<String>();
+    let _reader = std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            match line {
+                Ok(line) => {
+                    if sender.send(line).is_err() { break; }
+                }
+                Err(error) => {
+                    let encoded = serde_json::to_string(&WorkerMessage::Error {
+                        message: format!("Could not read worker output: {error}"),
+                    }).unwrap_or_default();
+                    let _ = sender.send(encoded);
+                    break;
+                }
+            }
+        }
+    });
+
+    let mut last_stage = "Starting isolated Whisper process".to_owned();
+    let mut final_result: Option<Result<Vec<TranscriptionSegment>, String>> = None;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Transcription cancelled.".to_owned());
+        }
+        match receiver.recv_timeout(Duration::from_millis(150)) {
+            Ok(line) => apply_worker_output(app, &line, &mut last_stage, &mut final_result),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if let Some(status) = child.try_wait()
+                    .map_err(|error| format!("Could not monitor transcription worker: {error}"))?
+                {
+                    // Drain any final messages before reporting that the native worker exited.
+                    for _ in 0..10 {
+                        match receiver.recv_timeout(Duration::from_millis(100)) {
+                            Ok(line) => apply_worker_output(app, &line, &mut last_stage, &mut final_result),
+                            Err(_) => break,
+                        }
+                    }
+                    while let Ok(line) = receiver.try_recv() {
+                        apply_worker_output(app, &line, &mut last_stage, &mut final_result);
+                    }
+                    if final_result.is_none() {
+                        return Err(format!(
+                            "Whisper worker stopped during '{last_stage}' (exit code: {:?}). EasyVideoCut stayed open; try Tiny/Base or a shorter clip.",
+                            status.code()
+                        ));
+                    }
+                    break;
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                let status = child.wait()
+                    .map_err(|error| format!("Could not finish transcription worker: {error}"))?;
+                if final_result.is_none() {
+                    return Err(format!(
+                        "Whisper worker exited during '{last_stage}' (exit code: {:?}). EasyVideoCut stayed open.",
+                        status.code()
+                    ));
+                }
+                break;
+            }
+        }
+        if final_result.is_some() { break; }
+    }
+
+    let status = child.wait()
+        .map_err(|error| format!("Could not collect transcription worker result: {error}"))?;
+    if !status.success() {
+        return Err(format!(
+            "Whisper worker exited unexpectedly during '{last_stage}' (exit code: {:?}). EasyVideoCut stayed open.",
+            status.code()
+        ));
+    }
+    final_result.unwrap_or_else(|| Err(format!(
+        "Transcription worker ended without a result during '{last_stage}'."
+    )))
+}
+
+fn run_transcription(
+    request: TranscriptionRequest,
+    model_path: &Path,
+    cancel: &Arc<AtomicBool>,
+    report_progress: ProgressReporter,
 ) -> Result<Vec<TranscriptionSegment>, String> {
     if !request.source_start.is_finite() || request.source_start < 0.0 ||
         !request.duration_seconds.is_finite() || request.duration_seconds <= 0.0 ||
@@ -406,7 +614,6 @@ fn run_transcription(
         return Err("Choose a valid clip range to transcribe.".to_owned());
     }
     let model = model_by_id(&request.model_id)?;
-    let model_path = model_path(app, model)?;
     if !model_path.is_file() {
         return Err(format!("Download {} before generating captions.", model.label));
     }
@@ -414,10 +621,7 @@ fn run_transcription(
         return Err("Transcription cancelled.".to_owned());
     }
 
-    let _ = app.emit("transcription-progress", TranscriptionProgress {
-        stage: "Preparing audio".to_owned(),
-        progress: 0.02,
-    });
+    report_progress("Preparing audio".to_owned(), 0.02);
     let media_path = Path::new(&request.media_path);
     if !media_path.is_file() {
         return Err("The selected source file could not be found.".to_owned());
@@ -457,11 +661,10 @@ fn run_transcription(
         return Err("Transcription cancelled.".to_owned());
     }
 
-    let _ = app.emit("transcription-progress", TranscriptionProgress {
-        stage: "Loading transcription model".to_owned(),
-        progress: 0.08,
-    });
-    let context_params = WhisperContextParameters::default();
+    report_progress("Loading transcription model".to_owned(), 0.08);
+    let mut context_params = WhisperContextParameters::default();
+    // CPU-only inference avoids platform-specific GPU backend issues in the worker.
+    context_params.use_gpu(false);
     let context = WhisperContext::new_with_params(
         model_path.to_str().ok_or_else(|| "The model path is not valid UTF-8.".to_owned())?,
         context_params,
@@ -475,11 +678,11 @@ fn run_transcription(
         request.language.as_deref()
             .filter(|value| !value.is_empty() && *value != "auto")
     };
-    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 5 });
+    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
     let threads = std::thread::available_parallelism()
         .map(|count| count.get())
-        .unwrap_or(4)
-        .clamp(1, 8);
+        .unwrap_or(2)
+        .clamp(1, 4);
     params.set_n_threads(threads as i32);
     params.set_language(language);
     params.set_print_special(false);
@@ -492,13 +695,13 @@ fn run_transcription(
     params.set_temperature_inc(0.2);
     let abort_flag = Arc::clone(cancel);
     params.set_abort_callback_safe(move || abort_flag.load(Ordering::Relaxed));
-    let progress_app = app.clone();
+    let progress_reporter = Arc::clone(&report_progress);
     params.set_progress_callback_safe(move |percent: i32| {
         let progress = 0.1_f32 + (percent.clamp(0, 100) as f32 / 100.0_f32) * 0.88_f32;
-        let _ = progress_app.emit("transcription-progress", TranscriptionProgress {
-            stage: "Transcribing audio".to_owned(),
-            progress: progress.clamp(0.1_f32, 0.98_f32),
-        });
+        progress_reporter(
+            "Transcribing audio".to_owned(),
+            progress.clamp(0.1_f32, 0.98_f32),
+        );
     });
 
     if let Err(error) = whisper_state.full(params, &samples) {
@@ -525,10 +728,7 @@ fn run_transcription(
             segments.push(TranscriptionSegment { start, end, text });
         }
     }
-    let _ = app.emit("transcription-progress", TranscriptionProgress {
-        stage: "Captions generated".to_owned(),
-        progress: 1.0,
-    });
+    report_progress("Captions generated".to_owned(), 1.0);
     Ok(segments)
 }
 
