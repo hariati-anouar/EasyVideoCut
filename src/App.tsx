@@ -715,7 +715,7 @@ export default function App() {
   function commitClips(next: TimelineClip[]) {
     undoStackRef.current = [...undoStackRef.current, clipsRef.current].slice(-50);
     redoStackRef.current = [];
-    const compactTracks = pruneEmptyTracks(tracksRef.current, next);
+    const compactTracks = pruneEmptyTracks(tracksRef.current, next, captionsRef.current);
     if (compactTracks.length !== tracksRef.current.length) syncTracks(compactTracks);
     syncClips(next);
     syncHistoryState();
