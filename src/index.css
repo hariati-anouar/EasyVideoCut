@@ -408,3 +408,35 @@
 .caption-style-name-input input{width:100%;border:1px solid #3c414f;border-radius:6px;background:#20232c;color:#e4e5ec;padding:8px 9px;font-size:10px}
 .caption-style-name-input input:focus{outline:none;border-color:#8a7bdf;box-shadow:0 0 0 2px #8172fa22}
 .caption-style-delete{margin-top:12px}
+
+/* Caption editing: selected-only scope, numeric sizing, and preview resizing. */
+.preview-caption{overflow:visible}
+.caption-font-size-handle{
+  position:absolute;right:-9px;bottom:-9px;z-index:5;
+  width:20px;height:20px;min-width:20px;padding:0;
+  display:grid;place-items:center;
+  border:1px solid #d4caff;border-radius:50%;
+  background:#7666d5;color:#fff;
+  box-shadow:0 2px 8px #0009;
+  cursor:nwse-resize;touch-action:none;
+}
+.caption-font-size-handle::after{content:"↘";font-size:12px;line-height:1}
+.caption-font-size-handle:hover{background:#9585f4;transform:scale(1.08)}
+.caption-style-scope{display:flex;flex-direction:column;gap:6px;margin:2px 1px 12px;padding:10px;border:1px solid #343848;border-radius:8px;background:#1d2029}
+.caption-style-scope label,.caption-inspector-size{display:flex;flex-direction:column;gap:6px;color:#aab0be;font-size:9px}
+.caption-style-scope select,.caption-inspector-size input{
+  width:100%;min-width:0;border:1px solid #3c414f;border-radius:6px;
+  background:#20232c;color:#e4e5ec;padding:8px 9px;font-size:10px;
+}
+.caption-style-scope small{color:#7f8796;font-size:8px;line-height:1.45}
+.caption-style-size-controls{display:flex;align-items:center;gap:8px}
+.caption-style-size-controls input[type="range"]{flex:1;min-width:0}
+.caption-style-size-controls input[type="number"]{
+  width:64px;flex:0 0 64px;border:1px solid #3c414f;border-radius:6px;
+  background:#20232c;color:#e4e5ec;padding:6px 5px;font-size:10px;
+}
+.caption-inspector-size{margin-top:12px}
+.caption-inspector-size input:focus,.caption-style-scope select:focus,.caption-style-size-controls input[type="number"]:focus{
+  outline:none;border-color:#8a7bdf;box-shadow:0 0 0 2px #8172fa22
+}
+
