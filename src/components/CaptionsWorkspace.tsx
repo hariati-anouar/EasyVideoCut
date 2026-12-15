@@ -24,6 +24,10 @@ type Props = {
   onSectionChange: (section: CaptionPanelSection) => void;
   captions: CaptionCue[];
   selectedCaptionId: string | null;
+  selectedCaptionIds: string[];
+  selectedCaptionCount: number;
+  styleEditingScope: "all" | "selected";
+  onStyleEditingScopeChange: (scope: "all" | "selected") => void;
   defaultStyleId: string;
   styles: CaptionStyle[];
   models: CaptionModelOption[];
@@ -50,7 +54,7 @@ type Props = {
   onImportSrt: () => void;
   onExportSrt: () => void;
   canExportSrt: boolean;
-  onSelectCaption: (caption: CaptionCue) => void;
+  onSelectCaption: (caption: CaptionCue, additive?: boolean) => void;
   onSelectStyle: (styleId: string) => void;
   onCreateStyle: () => void;
   onRenameStyle: (styleId: string, name: string) => void;
@@ -106,9 +110,9 @@ export default function CaptionsWorkspace(props: Props) {
           {sortedCaptions.length ? sortedCaptions.map((caption, index) => (
             <button
               type="button"
-              className={props.selectedCaptionId === caption.id ? "caption-cue-item selected" : "caption-cue-item"}
+              className={props.selectedCaptionIds.includes(caption.id) ? "caption-cue-item selected" : "caption-cue-item"}
               key={caption.id}
-              onClick={() => props.onSelectCaption(caption)}
+              onClick={(event) => props.onSelectCaption(caption, event.ctrlKey || event.metaKey || event.shiftKey)}
             >
               <span className="caption-cue-index">{String(index + 1).padStart(2, "0")}</span>
               <span className="caption-cue-copy">
@@ -126,7 +130,7 @@ export default function CaptionsWorkspace(props: Props) {
             </div>
           )}
         </div>
-        <div className="caption-panel-footnote">Select a caption to edit its wording and timing in the Inspector.</div>
+        <div className="caption-panel-footnote">Select a subtitle, or hold Ctrl/⌘ and click to select several. Selected subtitles can be styled together.</div>
       </>}
 
       {props.section === "auto" && <>
@@ -208,6 +212,15 @@ export default function CaptionsWorkspace(props: Props) {
           <div><strong>Caption Styles</strong><small>Choose the look of your subtitles</small></div>
           <button type="button" className="caption-add-button" onClick={props.onCreateStyle}>＋ New Style</button>
         </div>
+        <div className="caption-style-scope">
+          <label>Apply style changes to
+            <select value={props.styleEditingScope} onChange={(event) => props.onStyleEditingScopeChange(event.target.value as "all" | "selected")}>
+              <option value="all">All captions using this style</option>
+              <option value="selected" disabled={!props.selectedCaptionCount}>Selected captions only ({props.selectedCaptionCount})</option>
+            </select>
+          </label>
+          <small>{props.selectedCaptionCount ? `${props.selectedCaptionCount} subtitle(s) selected · Ctrl/⌘-click more on the timeline` : "Select subtitles on the timeline to edit only those."}</small>
+        </div>
         <div className="caption-style-list">
           {props.styles.map((style) => (
             <button
@@ -239,7 +252,10 @@ export default function CaptionsWorkspace(props: Props) {
           </label>
           <label className="caption-style-range">
             <span>Font size <strong>{selectedStyle.fontSize}px</strong></span>
-            <input type="range" min="16" max="80" step="1" value={selectedStyle.fontSize} onChange={(event) => props.onUpdateStyle(selectedStyle.id, { fontSize: Number(event.target.value) })} />
+            <div className="caption-style-size-controls">
+              <input type="range" min="8" max="160" step="1" value={selectedStyle.fontSize} onChange={(event) => props.onUpdateStyle(selectedStyle.id, { fontSize: Number(event.target.value) })} />
+              <input type="number" min="8" max="160" step="1" value={selectedStyle.fontSize} aria-label="Font size in pixels" onChange={(event) => props.onUpdateStyle(selectedStyle.id, { fontSize: Math.max(8, Math.min(160, Number(event.target.value) || 8)) })} />
+            </div>
           </label>
           <label className="caption-style-range">
             <span>Background <strong>{Math.round(selectedStyle.backgroundOpacity * 100)}%</strong></span>
