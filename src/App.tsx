@@ -1,6 +1,6 @@
 import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 import {
   findClipAtTimelineTime,
   MIN_CLIP_DURATION_SECONDS,
@@ -388,7 +388,7 @@ export default function App() {
     }
   }
 
-  function handleTimelineResizeKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+  function handleTimelineResizeKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     const step = event.shiftKey ? 60 : 24;
     const maxHeight = Math.max(190, window.innerHeight - 66 - 34 - 230);
     if (event.key === "ArrowUp") {
@@ -1806,7 +1806,7 @@ export default function App() {
         aria-orientation="horizontal"
         aria-label="Resize timeline area"
         aria-valuemin={180}
-        aria-valuemax={Math.max(190, window.innerHeight - 330)}
+        aria-valuemax={Math.max(190, window.innerHeight - 338)}
         aria-valuenow={timelinePanelHeight}
         title="Drag up to expand the timeline, or down to expand the preview"
         tabIndex={0}
