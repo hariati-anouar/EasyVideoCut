@@ -440,3 +440,34 @@
   outline:none;border-color:#8a7bdf;box-shadow:0 0 0 2px #8172fa22
 }
 
+/* Make the active subtitle selection visible like a transform box in an editor. */
+.preview-caption.selected{box-shadow:none}
+.caption-selection-frame{
+  position:absolute;inset:-7px;z-index:3;
+  border:1px solid #a99cff;border-radius:2px;
+  outline:1px solid #29243b;
+  pointer-events:none;
+}
+.caption-selection-frame i{
+  position:absolute;width:7px;height:7px;
+  border:1px solid #7668cf;border-radius:1px;
+  background:#f7f5ff;box-shadow:0 1px 2px #0008;
+}
+.caption-selection-frame .top-left{left:-4px;top:-4px}
+.caption-selection-frame .top-right{right:-4px;top:-4px}
+.caption-selection-frame .bottom-left{left:-4px;bottom:-4px}
+.caption-selection-frame .bottom-right{right:-4px;bottom:-4px}
+.caption-font-size-handle{z-index:5}
+.caption-drop-preview{
+  position:absolute;top:3px;bottom:3px;z-index:3;
+  display:flex;align-items:center;gap:4px;
+  overflow:hidden;padding:0 8px;
+  border:1px dashed #b5a7ff;border-radius:5px;
+  background:#65568e55;color:#eeeaff;
+  pointer-events:none;opacity:.85;
+}
+.caption-drop-preview span{
+  min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-size:9px;
+}
+
