@@ -32,6 +32,7 @@ type Props = {
   onModelChange: (id: string) => void;
   onActivateModel: () => void;
   onDownloadModel: () => void;
+  onDeleteModel: () => void;
   onCancelDownload: () => void;
   onCancelTranscription: () => void;
   onGenerate: () => void;
@@ -154,6 +155,11 @@ export default function CaptionsWorkspace(props: Props) {
           {selectedModel?.downloaded && !selectedModel.active && (
             <button type="button" className="caption-secondary-button" onClick={props.onActivateModel} disabled={props.isTranscribing || props.isDownloading}>
               Use this model
+            </button>
+          )}
+          {selectedModel?.downloaded && (
+            <button type="button" className="caption-remove-model" onClick={props.onDeleteModel} disabled={props.isTranscribing || props.isDownloading}>
+              Remove downloaded model
             </button>
           )}
           {activeModel
