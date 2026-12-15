@@ -68,6 +68,7 @@ import {
 import {
   CAPTION_STYLE_PRESETS,
   DEFAULT_CAPTION_STYLE_ID,
+  addCaptionGaps,
   collectCaptionSnapPoints,
   createCaptionCue,
   getActiveCaptionCues,
@@ -128,9 +129,22 @@ type ClipResizeDrag = {
   nextClip: TimelineClip;
   moved: boolean;
 };
-type CaptionDragState = { captionId: string; startX: number; initialCaption: CaptionCue; nextCaption: CaptionCue; moved: boolean };
+type CaptionDragState = {
+  captionId: string;
+  startX: number;
+  startY: number;
+  sourceRowCenterY: number;
+  sourceTrackId: string;
+  targetTrackId: string;
+  newTrack: ProjectTrack | null;
+  insertBefore: boolean;
+  initialCaption: CaptionCue;
+  nextCaption: CaptionCue;
+  moved: boolean;
+};
 type CaptionResizeDrag = { captionId: string; edge: "start" | "end"; startX: number; initialCaption: CaptionCue; nextCaption: CaptionCue; moved: boolean };
-type TimelineHistorySnapshot = { clips: TimelineClip[]; captions: CaptionCue[] };
+type CaptionFontSizeDrag = { startY: number; styleIds: string[]; initialSizes: Record<string, number>; moved: boolean };
+type TimelineHistorySnapshot = { clips: TimelineClip[]; captions: CaptionCue[]; captionStyles: CaptionStyle[] };
 type PreviewTransformDraft = {
   clipId: string;
   crop: CropTransform;
@@ -328,6 +342,7 @@ export default function App() {
   const clipResizeRef = useRef<ClipResizeDrag | null>(null);
   const captionDragRef = useRef<CaptionDragState | null>(null);
   const captionResizeRef = useRef<CaptionResizeDrag | null>(null);
+  const captionFontSizeDragRef = useRef<CaptionFontSizeDrag | null>(null);
   const suppressCaptionClickRef = useRef(false);
   const previewDragRef = useRef<PreviewTransformDrag | null>(null);
   const playheadDragRef = useRef(false);
@@ -348,6 +363,8 @@ export default function App() {
   const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [selectedCaptionId, setSelectedCaptionId] = useState<string | null>(null);
+  const [selectedCaptionIds, setSelectedCaptionIds] = useState<string[]>([]);
+  const [styleEditingScope, setStyleEditingScope] = useState<"all" | "selected">("all");
   const [workspaceTab, setWorkspaceTab] = useState<"media" | "captions">("media");
   const [captionSection, setCaptionSection] = useState<CaptionPanelSection>("captions");
   const [defaultCaptionStyleId, setDefaultCaptionStyleId] = useState(DEFAULT_CAPTION_STYLE_ID);
@@ -357,6 +374,9 @@ export default function App() {
     newTrack: ProjectTrack | null; insertBefore: boolean;
   } | null>(null);
   const [clipResizePreview, setClipResizePreview] = useState<{ clipId: string; clip: TimelineClip } | null>(null);
+  const [captionDragPreview, setCaptionDragPreview] = useState<{
+    captionId: string; sourceTrackId: string; targetTrackId: string; newTrack: ProjectTrack | null; insertBefore: boolean;
+  } | null>(null);
   const [captionTimelinePreview, setCaptionTimelinePreview] = useState<CaptionCue | null>(null);
   const [previewTransformDraft, setPreviewTransformDraft] = useState<PreviewTransformDraft | null>(null);
   const [timelinePixelsPerSecond, setTimelinePixelsPerSecond] = useState(TIMELINE_PIXELS_PER_SECOND);
@@ -418,6 +438,8 @@ export default function App() {
   );
   const selectedClip = clips.find((item) => item.id === selectedClipId) ?? null;
   const selectedCaption = captions.find((item) => item.id === selectedCaptionId) ?? null;
+  const selectedCaptionStyle = selectedCaption ? getCaptionStyle(captionStyles, selectedCaption.styleId) : null;
+  const selectedCaptionCount = selectedCaptionIds.length || (selectedCaption ? 1 : 0);
   const selectedMedia = selectedClip ? media.find((item) => item.id === selectedClip.mediaId) ?? null : null;
   const selectedTrackKind = selectedClip
     ? tracks.find((track) => track.id === (selectedClip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.kind
@@ -429,14 +451,18 @@ export default function App() {
     return order[a.kind] - order[b.kind];
   }), [tracks]);
   const timelineTracks = useMemo(() => {
-    const preview = clipDragPreview;
-    if (!preview?.newTrack) return orderedTracks;
+    const preview = clipDragPreview?.newTrack
+      ? { sourceTrackId: clipDragPreview.sourceTrackId, insertBefore: clipDragPreview.insertBefore, newTrack: clipDragPreview.newTrack }
+      : captionDragPreview?.newTrack
+        ? { sourceTrackId: captionDragPreview.sourceTrackId, insertBefore: captionDragPreview.insertBefore, newTrack: captionDragPreview.newTrack }
+        : null;
+    if (!preview) return orderedTracks;
     const next = [...orderedTracks];
     const sourceIndex = next.findIndex((track) => track.id === preview.sourceTrackId);
     const insertAt = sourceIndex < 0 ? next.length : sourceIndex + (preview.insertBefore ? 0 : 1);
     next.splice(insertAt, 0, preview.newTrack);
     return next;
-  }, [orderedTracks, clipDragPreview]);
+  }, [orderedTracks, clipDragPreview, captionDragPreview]);
   const activeClips = useMemo(() => clips
     .filter((clip) => playhead >= clip.timelineStart && playhead < getClipEnd(clip))
     .sort((a, b) => (orderedTracks.findIndex((track) => track.id === (a.trackId ?? DEFAULT_VIDEO_TRACK_ID)))
@@ -656,6 +682,7 @@ export default function App() {
     if (trackCaptions.length) syncCaptions(nextCaptions);
     if (selectedClipId && trackClips.some((clip) => clip.id === selectedClipId)) setSelectedClipId(nextClips[0]?.id ?? null);
     if (selectedCaptionId && trackCaptions.some((caption) => caption.id === selectedCaptionId)) setSelectedCaptionId(null);
+    if (trackCaptions.length) setSelectedCaptionIds((ids) => ids.filter((id) => !trackCaptions.some((caption) => caption.id === id)));
     setPlayhead(Math.min(playhead, Math.max(
       getTimelineDuration(nextClips),
       nextCaptions.reduce((end, caption) => Math.max(end, caption.end), 0),
@@ -677,6 +704,34 @@ export default function App() {
     syncTracks([...tracksRef.current, created]);
     return created;
   }
+  function isolateCaptionStylesForSelection(captionIds: readonly string[]) {
+    const selectedIds = new Set(captionIds);
+    if (!selectedIds.size) return;
+    const selectedCues = captionsRef.current.filter((caption) => selectedIds.has(caption.id));
+    const outsideStyleIds = new Set(captionsRef.current
+      .filter((caption) => !selectedIds.has(caption.id))
+      .map((caption) => caption.styleId));
+    const replacements = new Map<string, string>();
+    const addedStyles: CaptionStyle[] = [];
+    for (const caption of selectedCues) {
+      if (!outsideStyleIds.has(caption.styleId) || replacements.has(caption.styleId)) continue;
+      const source = getCaptionStyle(captionStyles, caption.styleId);
+      const id = `custom-${makeId()}`;
+      replacements.set(caption.styleId, id);
+      addedStyles.push({ ...source, id, name: `${source.name} (Selected)` });
+    }
+    if (replacements.size) {
+      setCaptionStyles((styles) => [...styles, ...addedStyles]);
+      const nextCaptions = captionsRef.current.map((caption) => {
+        const replacement = selectedIds.has(caption.id) ? replacements.get(caption.styleId) : undefined;
+        return replacement ? { ...caption, styleId: replacement } : caption;
+      });
+      syncCaptions(nextCaptions);
+    }
+    const primary = captionsRef.current.find((caption) => caption.id === selectedCaptionId)
+      ?? selectedCues[0];
+    if (primary) setDefaultCaptionStyleId(replacements.get(primary.styleId) ?? primary.styleId);
+  }
   function addCaptionAtPlayhead() {
     const track = ensureCaptionTrack();
     const cue = {
@@ -685,15 +740,45 @@ export default function App() {
     };
     commitCaptions([...captionsRef.current, cue]);
     setSelectedCaptionId(cue.id);
+    setSelectedCaptionIds([cue.id]);
     setWorkspaceTab("captions");
     setCaptionSection("captions");
     setMessage("Caption added. Edit its text and timing in the Inspector.");
   }
-  function selectCaption(caption: CaptionCue) {
-    setSelectedCaptionId(caption.id);
-    setPlayhead(caption.start);
+  function selectCaption(caption: CaptionCue, additive = false) {
+    let nextIds: string[];
+    if (additive) {
+      nextIds = selectedCaptionIds.includes(caption.id)
+        ? selectedCaptionIds.filter((id) => id !== caption.id)
+        : [...selectedCaptionIds, caption.id];
+    } else {
+      nextIds = [caption.id];
+    }
+    const primaryId = nextIds.includes(caption.id) ? caption.id : nextIds[nextIds.length - 1] ?? null;
+    setSelectedCaptionIds(nextIds);
+    setSelectedCaptionId(primaryId);
+    setSelectedClipId(null);
+    if (styleEditingScope === "selected" && nextIds.length) {
+      isolateCaptionStylesForSelection(nextIds);
+    } else if (primaryId) {
+      const primaryCue = captionsRef.current.find((item) => item.id === primaryId);
+      if (primaryCue) setDefaultCaptionStyleId(primaryCue.styleId);
+    }
+    const primaryCue = captionsRef.current.find((item) => item.id === primaryId);
+    if (primaryCue) setPlayhead(primaryCue.start);
     setWorkspaceTab("captions");
     setCaptionSection("captions");
+  }
+  function setCaptionStyleScope(scope: "all" | "selected") {
+    if (scope === "selected") {
+      const ids = selectedCaptionIds.length ? selectedCaptionIds : selectedCaptionId ? [selectedCaptionId] : [];
+      if (!ids.length) {
+        setMessage("Select one or more subtitles on the timeline first.");
+        return;
+      }
+      isolateCaptionStylesForSelection(ids);
+    }
+    setStyleEditingScope(scope);
   }
   function updateCaption(captionId: string, patch: Partial<CaptionCue>) {
     syncCaptions(captionsRef.current.map((caption) => {
@@ -707,18 +792,32 @@ export default function App() {
     }));
   }
   function deleteSelectedCaption() {
-    if (!selectedCaptionId) return;
-    commitCaptions(captionsRef.current.filter((caption) => caption.id !== selectedCaptionId));
+    const ids = new Set(selectedCaptionIds.length ? selectedCaptionIds : selectedCaptionId ? [selectedCaptionId] : []);
+    if (!ids.size) return;
+    const next = captionsRef.current.filter((caption) => !ids.has(caption.id));
+    commitCaptions(next);
     setSelectedCaptionId(null);
-    setMessage("Caption deleted.");
+    setSelectedCaptionIds([]);
+    setMessage(`${ids.size} subtitle${ids.size === 1 ? "" : "s"} deleted.`);
   }
   function chooseCaptionStyle(styleId: string) {
     setDefaultCaptionStyleId(styleId);
-    if (selectedCaptionId) updateCaption(selectedCaptionId, { styleId });
+    const ids = styleEditingScope === "selected"
+      ? new Set(selectedCaptionIds.length ? selectedCaptionIds : selectedCaptionId ? [selectedCaptionId] : [])
+      : new Set(selectedCaptionId ? [selectedCaptionId] : []);
+    if (ids.size) {
+      commitCaptions(captionsRef.current.map((caption) => ids.has(caption.id) ? { ...caption, styleId } : caption));
+    }
   }
   function updateCaptionStyle(styleId: string, patch: Partial<CaptionStyle>) {
+    const targetStyleIds = styleEditingScope === "selected"
+      ? new Set(captionsRef.current
+        .filter((caption) => selectedCaptionIds.includes(caption.id) || (!selectedCaptionIds.length && caption.id === selectedCaptionId))
+        .map((caption) => caption.styleId))
+      : new Set([styleId]);
+    if (!targetStyleIds.size) targetStyleIds.add(styleId);
     setCaptionStyles((styles) => styles.map((style) =>
-      style.id === styleId ? { ...style, ...patch } : style,
+      targetStyleIds.has(style.id) ? { ...style, ...patch } : style,
     ));
   }
   function createCaptionStyle() {
@@ -761,6 +860,7 @@ export default function App() {
     undoStackRef.current = [...undoStackRef.current, {
       clips: clipsRef.current,
       captions: captionsRef.current,
+      captionStyles,
     }].slice(-50);
     redoStackRef.current = [];
   }
@@ -796,6 +896,7 @@ export default function App() {
     syncTracks(nextTracks);
     setSelectedClipId(nextClips[0]?.id ?? null);
     setSelectedCaptionId(null);
+    setSelectedCaptionIds([]);
     setPlayhead(0);
     setPlaying(false);
   }
@@ -994,9 +1095,10 @@ export default function App() {
   function undoTimeline() {
     const previous = undoStackRef.current.pop();
     if (!previous) return;
-    redoStackRef.current = [...redoStackRef.current, { clips: clipsRef.current, captions: captionsRef.current }].slice(-50);
+    redoStackRef.current = [...redoStackRef.current, { clips: clipsRef.current, captions: captionsRef.current, captionStyles }].slice(-50);
     syncClips(previous.clips);
     syncCaptions(previous.captions);
+    setCaptionStyles(previous.captionStyles);
     if (selectedClipId && !previous.clips.some((item) => item.id === selectedClipId)) setSelectedClipId(previous.clips[0]?.id ?? null);
     if (selectedCaptionId && !previous.captions.some((item) => item.id === selectedCaptionId)) setSelectedCaptionId(null);
     const end = Math.max(getTimelineDuration(previous.clips), previous.captions.reduce((max, item) => Math.max(max, item.end), 0));
@@ -1008,9 +1110,10 @@ export default function App() {
   function redoTimeline() {
     const next = redoStackRef.current.pop();
     if (!next) return;
-    undoStackRef.current = [...undoStackRef.current, { clips: clipsRef.current, captions: captionsRef.current }].slice(-50);
+    undoStackRef.current = [...undoStackRef.current, { clips: clipsRef.current, captions: captionsRef.current, captionStyles }].slice(-50);
     syncClips(next.clips);
     syncCaptions(next.captions);
+    setCaptionStyles(next.captionStyles);
     if (selectedClipId && !next.clips.some((item) => item.id === selectedClipId)) setSelectedClipId(next.clips[0]?.id ?? null);
     if (selectedCaptionId && !next.captions.some((item) => item.id === selectedCaptionId)) setSelectedCaptionId(null);
     const end = Math.max(getTimelineDuration(next.clips), next.captions.reduce((max, item) => Math.max(max, item.end), 0));
@@ -2175,17 +2278,18 @@ export default function App() {
         return;
       }
       const track = ensureCaptionTrack();
-      const nextCaptions = result.map((segment) => {
+      const nextCaptions = addCaptionGaps(result.map((segment) => {
         const start = selectedClip.timelineStart + Math.max(0, segment.start);
         return {
           ...createCaptionCue(track.id, start, segment.text),
           end: selectedClip.timelineStart + Math.max(segment.end, segment.start + 0.05),
           styleId: defaultCaptionStyleId,
         };
-      });
+      }));
       commitCaptions([...captionsRef.current, ...nextCaptions]);
       setSelectedClipId(null);
       setSelectedCaptionId(nextCaptions[0]?.id ?? null);
+      setSelectedCaptionIds(nextCaptions[0] ? [nextCaptions[0].id] : []);
       setWorkspaceTab("captions");
       setCaptionSection("captions");
       setTranscriptionProgress({ stage: "Captions generated", progress: 1 });
