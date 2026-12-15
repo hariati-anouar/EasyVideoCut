@@ -1427,6 +1427,7 @@ export default function App() {
     } else {
       setPlayhead(clip.timelineStart);
       setSelectedClipId(clip.id);
+      setSelectedCaptionId(null);
     }
     clipDragRef.current = null;
     setClipDragPreview(null);
@@ -2432,7 +2433,43 @@ export default function App() {
         />
         <aside className="inspector">
           <div className="inspector-title">INSPECTOR</div>
-          {selectedClip && selectedMedia ? <>
+          {selectedCaption ? <>
+            <div className="inspector-card">
+              <div className="inspector-label">SELECTED CAPTION</div>
+              <strong>Subtitle</strong>
+              <span>{formatTime(selectedCaption.start)} – {formatTime(selectedCaption.end)}</span>
+            </div>
+            <div className="inspector-section">
+              <div className="inspector-label">CAPTION TEXT</div>
+              <textarea
+                className="caption-inspector-text"
+                rows={4}
+                value={selectedCaption.text}
+                placeholder="Type your subtitle here…"
+                onChange={(event) => updateCaption(selectedCaption.id, { text: event.target.value })}
+              />
+            </div>
+            <div className="inspector-section">
+              <div className="inspector-label">TIMING</div>
+              <label className="export-field">Start (seconds)
+                <input type="number" min="0" step="0.05" value={selectedCaption.start} onChange={(event) => updateCaption(selectedCaption.id, { start: Math.max(0, Number(event.target.value)) })} />
+              </label>
+              <label className="export-field">End (seconds)
+                <input type="number" min={selectedCaption.start + 0.05} step="0.05" value={selectedCaption.end} onChange={(event) => updateCaption(selectedCaption.id, { end: Math.max(selectedCaption.start + 0.05, Number(event.target.value)) })} />
+              </label>
+              <div className="timing-row"><span>Duration</span><strong>{formatTime(selectedCaption.end - selectedCaption.start)}</strong></div>
+            </div>
+            <div className="inspector-section">
+              <div className="inspector-label">STYLE</div>
+              <select className="caption-style-select" value={selectedCaption.styleId} onChange={(event) => updateCaption(selectedCaption.id, { styleId: event.target.value })}>
+                {captionStyles.map((style) => <option key={style.id} value={style.id}>{style.name}</option>)}
+              </select>
+              <p className="control-hint">Open Captions → Styles to choose the default look for new subtitles.</p>
+            </div>
+            <div className="inspector-section">
+              <button type="button" className="caption-delete-button" onClick={deleteSelectedCaption}>Delete caption</button>
+            </div>
+          </> : selectedClip && selectedMedia ? <>
             <div className="inspector-card">
               <div className="inspector-label">SELECTED CLIP</div>
               <strong>{selectedMedia.fileName}</strong>
@@ -2490,7 +2527,7 @@ export default function App() {
               <div className="inspector-label">CANVAS RATIO</div>
               <div className="ratio-grid">{ratios.map((item) => <button key={item} className={ratio === item ? "selected" : ""} onClick={() => setRatio(item)}>{item}</button>)}</div>
             </div>
-          </> : <div className="inspector-empty">Select a clip on any layer to edit its timing and transform.</div>}
+          </> : <div className="inspector-empty">Select a clip or caption on the timeline to edit its properties.</div>}
         </aside>
       </div>
 
