@@ -215,7 +215,7 @@ export default function CaptionsWorkspace(props: Props) {
         <div className="caption-style-scope">
           <label>Apply style changes to
             <select value={props.styleEditingScope} onChange={(event) => props.onStyleEditingScopeChange(event.target.value as "all" | "selected")}>
-              <option value="all">All captions using this style</option>
+              <option value="all">All subtitles</option>
               <option value="selected" disabled={!props.selectedCaptionCount}>Selected captions only ({props.selectedCaptionCount})</option>
             </select>
           </label>
