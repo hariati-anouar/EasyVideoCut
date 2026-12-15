@@ -363,3 +363,6 @@
 .caption-small-action{border:1px solid #414654;border-radius:6px;background:#242832;color:#b8bfcc;padding:7px 8px;font-size:8px;font-weight:700}
 .caption-small-action:hover:not(:disabled){border-color:#7169a5;background:#302d43;color:#ded8ff}
 .caption-small-action:disabled{opacity:.4}
+
+.caption-cancel-button{width:100%;margin:0 0 8px;border:1px solid #5d4248;border-radius:6px;background:#32242a;color:#e3aeb2;padding:8px;font-size:9px;font-weight:700}
+.caption-cancel-button:hover{background:#493039;border-color:#8d5861}
