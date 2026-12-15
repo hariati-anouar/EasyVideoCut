@@ -3,6 +3,9 @@
 
 mod media;
 
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+mod transcription;
+
 #[tauri::command]
 fn get_runtime_platform() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
@@ -45,18 +48,41 @@ async fn load_project_file(path: String) -> Result<String, String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_persisted_scope::init())
+        .plugin(tauri_plugin_persisted_scope::init());
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    let builder = builder
+        .manage(transcription::TranscriptionState::default())
         .invoke_handler(tauri::generate_handler![
             get_runtime_platform,
             get_ffmpeg_version,
             get_media_tools_status,
             export_timeline,
             save_project_file,
-            load_project_file
-        ])
+            load_project_file,
+            transcription::get_transcription_models,
+            transcription::set_active_transcription_model,
+            transcription::delete_transcription_model,
+            transcription::download_transcription_model,
+            transcription::cancel_transcription_model_download,
+            transcription::transcribe_audio,
+            transcription::cancel_transcription
+        ]);
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        get_runtime_platform,
+        get_ffmpeg_version,
+        get_media_tools_status,
+        export_timeline,
+        save_project_file,
+        load_project_file
+    ]);
+
+    builder
         .run(tauri::generate_context!())
         .expect("error while running EasyVideoCut");
 }
