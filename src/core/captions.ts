@@ -143,7 +143,7 @@ export function parseSrt(input: string, trackId: string, idFactory = createId): 
   const normalized = input.replace(/^\uFEFF/, "").replace(/\r/g, "").trim();
   if (!normalized) return [];
   const blocks = normalized.split(/\n\s*\n/);
-  const cues: CaptionCue[] = [];
+  const parsed: Omit<CaptionCue, "id">[] = [];
 
   for (const block of blocks) {
     const lines = block.split("\n");
@@ -159,8 +159,7 @@ export function parseSrt(input: string, trackId: string, idFactory = createId): 
     const end = fromSrtTimestamp(timing[2]);
     const text = lines.slice(timingIndex + 1).join("\n").trim();
     if (!text || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
-    cues.push({
-      id: idFactory(),
+    parsed.push({
       trackId,
       start,
       end,
@@ -168,7 +167,11 @@ export function parseSrt(input: string, trackId: string, idFactory = createId): 
       styleId: DEFAULT_CAPTION_STYLE_ID,
     });
   }
-  return cues.sort((a, b) => a.start - b.start);
+
+  // Assign IDs after sorting so imported IDs follow the same chronological order as the timeline.
+  return parsed
+    .sort((a, b) => a.start - b.start)
+    .map((cue) => ({ ...cue, id: idFactory() }));
 }
 
 export function toSrtTimestamp(seconds: number): string {
