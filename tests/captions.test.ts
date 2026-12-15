@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   CAPTION_STYLE_PRESETS,
+  collectCaptionSnapPoints,
   createCaptionCue,
   fromSrtTimestamp,
   getActiveCaptionCues,
@@ -36,6 +37,23 @@ test("active captions respect cue boundaries and hidden tracks", () => {
   assert.deepEqual(getActiveCaptionCues(cues, 3).map((cue) => cue.id), ["a", "b"]);
   assert.deepEqual(getActiveCaptionCues(cues, 3, new Set(["one"])).map((cue) => cue.id), ["a"]);
   assert.deepEqual(getActiveCaptionCues(cues, 4).map((cue) => cue.id), ["b"]);
+});
+
+test("caption snapping keeps the playhead even when it matches the selected cue edge", () => {
+  const cues = [
+    { id: "selected", trackId: "text", start: 10, end: 13, text: "Selected", styleId: "classic" },
+    { id: "other", trackId: "text", start: 18, end: 21, text: "Other", styleId: "classic" },
+  ];
+  assert.deepEqual(collectCaptionSnapPoints(cues, [2, 6], 10, "selected"), [10, 2, 6, 18, 21]);
+  assert.deepEqual(collectCaptionSnapPoints(cues, [2, 6], 13, "selected"), [13, 2, 6, 18, 21]);
+});
+
+test("playhead snapping can target subtitle edges alongside media edges", () => {
+  const cues = [
+    { id: "selected", trackId: "text", start: 4, end: 7, text: "Selected", styleId: "classic" },
+    { id: "other", trackId: "text", start: 9, end: 11, text: "Other", styleId: "classic" },
+  ];
+  assert.deepEqual(collectCaptionSnapPoints(cues, [1, 3], 5.5, "selected"), [5.5, 1, 3, 9, 11]);
 });
 
 test("SubRip timestamps round-trip milliseconds and long durations", () => {
