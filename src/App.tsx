@@ -706,6 +706,36 @@ export default function App() {
       style.id === styleId ? { ...style, ...patch } : style,
     ));
   }
+  function createCaptionStyle() {
+    const base = getCaptionStyle(captionStyles, defaultCaptionStyleId);
+    const nextNumber = captionStyles.filter((style) => style.id.startsWith("custom-")).length + 1;
+    const customStyle: CaptionStyle = {
+      ...base,
+      id: `custom-${makeId()}`,
+      name: `My Style ${nextNumber}`,
+    };
+    setCaptionStyles((styles) => [...styles, customStyle]);
+    setDefaultCaptionStyleId(customStyle.id);
+    setCaptionSection("styles");
+    setMessage(`${customStyle.name} created. Customize it in the Styles panel.`);
+  }
+  function renameCaptionStyle(styleId: string, name: string) {
+    const safeName = name.slice(0, 40);
+    setCaptionStyles((styles) => styles.map((style) =>
+      style.id === styleId ? { ...style, name: safeName } : style,
+    ));
+  }
+  function deleteCaptionStyle(styleId: string) {
+    const style = captionStyles.find((item) => item.id === styleId);
+    if (!style || !style.id.startsWith("custom-")) return;
+    const replacement = CAPTION_STYLE_PRESETS.find((item) => item.id === DEFAULT_CAPTION_STYLE_ID) ?? CAPTION_STYLE_PRESETS[0];
+    setCaptionStyles((styles) => styles.filter((item) => item.id !== styleId));
+    syncCaptions(captionsRef.current.map((caption) =>
+      caption.styleId === styleId ? { ...caption, styleId: replacement.id } : caption,
+    ));
+    if (defaultCaptionStyleId === styleId) setDefaultCaptionStyleId(replacement.id);
+    setMessage(`${style.name} deleted. Existing captions were switched to ${replacement.name}.`);
+  }
   function syncHistoryState() {
     setHistoryState({
       canUndo: undoStackRef.current.length > 0,
@@ -2288,6 +2318,9 @@ export default function App() {
             canExportSrt={captions.length > 0}
             onSelectCaption={selectCaption}
             onSelectStyle={chooseCaptionStyle}
+            onCreateStyle={createCaptionStyle}
+            onRenameStyle={renameCaptionStyle}
+            onDeleteStyle={deleteCaptionStyle}
             onUpdateStyle={updateCaptionStyle}
           />
         )}
