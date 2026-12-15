@@ -2669,6 +2669,10 @@ export default function App() {
             onSectionChange={setCaptionSection}
             captions={captions}
             selectedCaptionId={selectedCaptionId}
+            selectedCaptionIds={selectedCaptionIds}
+            selectedCaptionCount={selectedCaptionCount}
+            styleEditingScope={styleEditingScope}
+            onStyleEditingScopeChange={setCaptionStyleScope}
             defaultStyleId={defaultCaptionStyleId}
             styles={captionStyles}
             models={transcriptionModels}
@@ -2813,8 +2817,11 @@ export default function App() {
                 const style = getCaptionStyle(captionStyles, caption.styleId);
                 return <div
                   key={caption.id}
-                  className={selectedCaptionId === caption.id ? "preview-caption selected" : "preview-caption"}
-                  onClick={() => selectCaption(caption)}
+                  className={selectedCaptionIds.includes(caption.id) ? "preview-caption selected" : "preview-caption"}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    selectCaption(caption, event.ctrlKey || event.metaKey || event.shiftKey);
+                  }}
                   style={{
                     position: "absolute",
                     zIndex: 2000,
@@ -2840,7 +2847,20 @@ export default function App() {
                     cursor: "pointer",
                     pointerEvents: "auto",
                   }}
-                >{caption.text}</div>;
+                >
+                  {caption.text}
+                  {selectedCaptionId === caption.id && <button
+                    type="button"
+                    className="caption-font-size-handle"
+                    aria-label="Resize subtitle text"
+                    title="Drag to increase or decrease subtitle size"
+                    onPointerDown={(event) => beginCaptionFontSizeResize(event, caption)}
+                    onPointerMove={moveCaptionFontSizeResize}
+                    onPointerUp={finishCaptionFontSizeResize}
+                    onPointerCancel={finishCaptionFontSizeResize}
+                    onClick={(event) => event.stopPropagation()}
+                  />}
+                </div>;
               })}
               {selectedPreviewClip && selectedMedia?.kind === "image" && <div
                 className="preview-selection image-selection"
@@ -3113,11 +3133,17 @@ export default function App() {
             </div>
             <div className="track-list" style={{ width: `${timelineCanvasWidth + TIMELINE_LABEL_WIDTH}px` }}>
             {timelineTracks.map((track) => {
-              const isPendingTrack = track.id === clipDragPreview?.newTrack?.id;
+              const isPendingTrack = track.id === clipDragPreview?.newTrack?.id
+                || track.id === captionDragPreview?.newTrack?.id;
               const rowClips = clips.filter((clip) =>
               (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === track.id,
               );
-              const rowCaptions = captions.filter((caption) => caption.trackId === track.id);
+              const rowCaptions = captions.filter((caption) =>
+                caption.trackId === track.id && caption.id !== captionTimelinePreview?.id,
+              );
+              const displayCaptions = captionTimelinePreview?.trackId === track.id
+                ? [...rowCaptions, captionTimelinePreview]
+                : rowCaptions;
               const pendingClip = clipDragPreview &&
               clipDragPreview.targetTrackId === track.id &&
               clipDragPreview.targetTrackId !== clipDragPreview.sourceTrackId
@@ -3147,7 +3173,7 @@ export default function App() {
                 style={{ width: `${timelineCanvasWidth}px` }}
                 onClick={(event) => updatePlayheadFromTrackPointer(event.clientX, event.currentTarget.getBoundingClientRect().left)}
               >
-                {track.kind === "caption" ? rowCaptions.map((caption) => {
+                {track.kind === "caption" ? displayCaptions.map((caption) => {
                   const displayCaption = captionTimelinePreview?.id === caption.id ? captionTimelinePreview : caption;
                   const left = timelineTimeToPixels(displayCaption.start, timelinePixelsPerSecond);
                   const width = timelineTimeToPixels(displayCaption.end - displayCaption.start, timelinePixelsPerSecond);
@@ -3155,7 +3181,7 @@ export default function App() {
                   return <button
                     key={caption.id}
                     type="button"
-                    className={`caption-timeline-block ${selectedCaptionId === caption.id ? "selected" : ""} ${dragging ? "dragging" : ""}`}
+                    className={`caption-timeline-block ${selectedCaptionIds.includes(caption.id) ? "selected" : ""} ${dragging ? "dragging" : ""}`}
                     style={{ left: `${left}px`, width: `${Math.max(width, 24)}px` }}
                     onPointerDown={(event) => beginCaptionDrag(event, caption)}
                     onPointerMove={(event) => moveCaptionDragPointer(event, caption)}
@@ -3163,7 +3189,7 @@ export default function App() {
                     onPointerCancel={(event) => finishCaptionDrag(event, caption)}
                     onClick={(event) => {
                       event.stopPropagation();
-                      if (!suppressCaptionClickRef.current) selectCaption(caption);
+                      if (!suppressCaptionClickRef.current) selectCaption(caption, event.ctrlKey || event.metaKey || event.shiftKey);
                     }}
                     title={`${formatTime(caption.start)} – ${formatTime(caption.end)} · Drag to move; use either edge to trim`}
                   >
