@@ -2512,7 +2512,7 @@ export default function App() {
       />
       <section className="timeline-panel" style={{ height: `${timelinePanelHeight}px` }}>
           <div className="timeline-header">
-            <div className="timeline-heading"><strong>Timeline</strong><span className="timeline-subtitle">{clips.length} clips · {tracks.length} layers</span></div>
+            <div className="timeline-heading"><strong>Timeline</strong><span className="timeline-subtitle">{clips.length} clips · {captions.length} captions · {tracks.length} layers</span></div>
             <div className="timeline-edit-actions" aria-label="Timeline editing tools">
               <button type="button" onClick={undoTimeline} disabled={!historyState.canUndo} title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
               <button type="button" onClick={redoTimeline} disabled={!historyState.canRedo} title="Redo (Ctrl+Y)" aria-label="Redo">↷</button>
@@ -2533,7 +2533,7 @@ export default function App() {
                   <path d="M4 6h3m10 0h3" />
                 </svg>
               </button>
-              <button type="button" className="delete-action" onClick={deleteSelectedClip} disabled={!selectedClip} title="Delete clip (Delete / Backspace)" aria-label="Delete clip">⌫</button>
+              <button type="button" className="delete-action" onClick={() => selectedCaptionId ? deleteSelectedCaption() : deleteSelectedClip()} disabled={!selectedClip && !selectedCaption} title="Delete selected item (Delete / Backspace)" aria-label="Delete selected item">⌫</button>
             </div>
             <div className="timeline-zoom-controls" aria-label="Timeline zoom controls">
               <button type="button" onClick={() => setTimelinePixelsPerSecond((value) => Math.max(MIN_TIMELINE_PIXELS_PER_SECOND, Math.round((value / 1.25) * 2) / 2))} disabled={timelinePixelsPerSecond <= MIN_TIMELINE_PIXELS_PER_SECOND} title="Zoom out">−</button>
@@ -2571,6 +2571,7 @@ export default function App() {
               const rowClips = clips.filter((clip) =>
               (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === track.id,
               );
+              const rowCaptions = captions.filter((caption) => caption.trackId === track.id);
               const pendingClip = clipDragPreview &&
               clipDragPreview.targetTrackId === track.id &&
               clipDragPreview.targetTrackId !== clipDragPreview.sourceTrackId
@@ -2600,7 +2601,21 @@ export default function App() {
                 style={{ width: `${timelineCanvasWidth}px` }}
                 onClick={(event) => updatePlayheadFromTrackPointer(event.clientX, event.currentTarget.getBoundingClientRect().left)}
               >
-                {displayClips.map((clip) => {
+                {track.kind === "caption" ? rowCaptions.map((caption) => {
+                  const left = timelineTimeToPixels(caption.start, timelinePixelsPerSecond);
+                  const width = timelineTimeToPixels(caption.end - caption.start, timelinePixelsPerSecond);
+                  return <button
+                    key={caption.id}
+                    type="button"
+                    className={selectedCaptionId === caption.id ? "caption-timeline-block selected" : "caption-timeline-block"}
+                    style={{ left: `${left}px`, width: `${Math.max(width, 12)}px` }}
+                    onClick={(event) => { event.stopPropagation(); selectCaption(caption); }}
+                    title={`${formatTime(caption.start)} – ${formatTime(caption.end)} · ${caption.text}`}
+                  >
+                    <span>{caption.text || "Empty caption"}</span>
+                    <small>{formatTime(caption.start)}</small>
+                  </button>;
+                }) : displayClips.map((clip) => {
                 const item = media.find((source) => source.id === clip.mediaId);
                 if (!item) return null;
                 const resizedClip = clipResizePreview?.clipId === clip.id ? clipResizePreview.clip : clip;
