@@ -1967,6 +1967,7 @@ export default function App() {
         },
       });
       if (!result.length) {
+        setTranscriptionProgress(null);
         setTranscriptionError("No speech was detected in the selected clip.");
         return;
       }
