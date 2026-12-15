@@ -228,6 +228,7 @@ function createVideoThumbnail(url: string): Promise<string | null> {
       }
     };
     video.preload = "auto";
+    video.crossOrigin = "anonymous";
     video.muted = true;
     video.playsInline = true;
     video.onloadedmetadata = () => {
@@ -791,6 +792,15 @@ export default function App() {
         throw new Error("The project references media files that could not be restored.");
       }
       resetProjectState(restoredMedia, restoredClips, restoredTracks);
+      for (const item of restoredMedia) {
+        if (item.kind !== "video") continue;
+        void createVideoThumbnail(item.url).then((thumbnailUrl) => {
+          if (!thumbnailUrl || !mediaRef.current.some((source) => source.id === item.id)) return;
+          syncMedia(mediaRef.current.map((source) => source.id === item.id
+            ? { ...source, thumbnailUrl }
+            : source));
+        });
+      }
       setProjectName(project.name);
       setProjectId(project.id);
       setProjectCreatedAt(project.createdAt);
