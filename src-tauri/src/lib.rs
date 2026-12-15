@@ -60,6 +60,18 @@ async fn load_subtitle_file(path: String) -> Result<String, String> {
         .map_err(|error| format!("Subtitle load task failed: {error}"))?
 }
 
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub fn run_transcription_worker_if_requested() {
+    if std::env::args_os().nth(1).is_some_and(|argument| {
+        argument == std::ffi::OsStr::new(transcription::TRANSCRIPTION_WORKER_ARGUMENT)
+    }) {
+        std::process::exit(transcription::run_worker_cli());
+    }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+pub fn run_transcription_worker_if_requested() {}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
