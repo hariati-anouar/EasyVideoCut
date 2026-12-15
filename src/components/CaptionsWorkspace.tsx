@@ -51,6 +51,7 @@ type Props = {
   canExportSrt: boolean;
   onSelectCaption: (caption: CaptionCue) => void;
   onSelectStyle: (styleId: string) => void;
+  onUpdateStyle: (styleId: string, patch: Partial<CaptionStyle>) => void;
 };
 
 const formatTime = (seconds: number) => {
@@ -68,6 +69,7 @@ const formatBytes = (bytes: number) => {
 export default function CaptionsWorkspace(props: Props) {
   const selectedModel = props.models.find((model) => model.id === props.selectedModelId) ?? null;
   const activeModel = props.models.find((model) => model.id === props.activeModelId && model.downloaded) ?? null;
+  const selectedStyle = props.styles.find((style) => style.id === props.defaultStyleId) ?? props.styles[0] ?? null;
   const sortedCaptions = [...props.captions].sort((a, b) => a.start - b.start);
 
   return (
@@ -225,7 +227,38 @@ export default function CaptionsWorkspace(props: Props) {
             </button>
           ))}
         </div>
-        <div className="caption-panel-footnote">Choose a style, then add a caption or apply it to the selected subtitle in the Inspector.</div>
+        {selectedStyle && <div className="caption-style-editor">
+          <div className="caption-style-editor-heading"><strong>Edit {selectedStyle.name}</strong><small>Changes apply to every caption using this style.</small></div>
+          <label className="caption-style-range">
+            <span>Font size <strong>{selectedStyle.fontSize}px</strong></span>
+            <input type="range" min="16" max="80" step="1" value={selectedStyle.fontSize} onChange={(event) => props.onUpdateStyle(selectedStyle.id, { fontSize: Number(event.target.value) })} />
+          </label>
+          <label className="caption-style-range">
+            <span>Background <strong>{Math.round(selectedStyle.backgroundOpacity * 100)}%</strong></span>
+            <input type="range" min="0" max="100" step="5" value={Math.round(selectedStyle.backgroundOpacity * 100)} onChange={(event) => props.onUpdateStyle(selectedStyle.id, { backgroundOpacity: Number(event.target.value) / 100 })} />
+          </label>
+          <label className="caption-style-range">
+            <span>Outline <strong>{selectedStyle.outlineWidth}px</strong></span>
+            <input type="range" min="0" max="8" step="1" value={selectedStyle.outlineWidth} onChange={(event) => props.onUpdateStyle(selectedStyle.id, { outlineWidth: Number(event.target.value) })} />
+          </label>
+          <label className="caption-style-range">
+            <span>Vertical position <strong>{selectedStyle.positionY}%</strong></span>
+            <input type="range" min="5" max="95" step="1" value={selectedStyle.positionY} onChange={(event) => props.onUpdateStyle(selectedStyle.id, { positionY: Number(event.target.value) })} />
+          </label>
+          <div className="caption-style-colors">
+            <label>Text <input type="color" value={selectedStyle.color} onChange={(event) => props.onUpdateStyle(selectedStyle.id, { color: event.target.value })} /></label>
+            <label>Background <input type="color" value={selectedStyle.backgroundColor} onChange={(event) => props.onUpdateStyle(selectedStyle.id, { backgroundColor: event.target.value })} /></label>
+            <label>Outline <input type="color" value={selectedStyle.outlineColor} onChange={(event) => props.onUpdateStyle(selectedStyle.id, { outlineColor: event.target.value })} /></label>
+          </div>
+          <div className="caption-alignment-controls" aria-label="Caption alignment">
+            {(["left", "center", "right"] as const).map((alignment) => (
+              <button type="button" key={alignment} className={selectedStyle.alignment === alignment ? "selected" : ""} onClick={() => props.onUpdateStyle(selectedStyle.id, { alignment })}>
+                {alignment === "left" ? "Left" : alignment === "center" ? "Center" : "Right"}
+              </button>
+            ))}
+          </div>
+        </div>}
+        <div className="caption-panel-footnote">Your style edits are saved with the project and previewed live.</div>
       </>}
     </aside>
   );
