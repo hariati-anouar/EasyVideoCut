@@ -371,6 +371,7 @@ export default function App() {
 
   const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
+  const [selectedClipIds, setSelectedClipIds] = useState<string[]>([]);
   const [selectedCaptionId, setSelectedCaptionId] = useState<string | null>(null);
   const [selectedCaptionIds, setSelectedCaptionIds] = useState<string[]>([]);
   const [styleEditingScope, setStyleEditingScope] = useState<"all" | "selected">("all");
@@ -768,6 +769,7 @@ export default function App() {
     setSelectedCaptionIds(nextIds);
     setSelectedCaptionId(primaryId);
     setSelectedClipId(null);
+    setSelectedClipIds([]);
     if (styleEditingScope === "selected" && nextIds.length) {
       isolateCaptionStylesForSelection(nextIds);
     } else if (primaryId) {
@@ -944,6 +946,7 @@ export default function App() {
       }
       commitClips([...clipsRef.current, clip]);
       setSelectedClipId(clip.id);
+      setSelectedClipIds([clip.id]);
       setMessage(`${fileName} added to ${track.name}.`);
 
       if (kind === "video" && mediaRef.current.filter((source) => source.kind === "video").length === 1) {
@@ -979,6 +982,7 @@ export default function App() {
     };
     commitClips([...clipsRef.current, clip]);
     setSelectedClipId(clip.id);
+    setSelectedClipIds([clip.id]);
     setPlayhead(timelineStart);
     setMessage(`Added another ${item.kind} clip from ${item.fileName} to ${track.name}.`);
   }
@@ -1419,9 +1423,9 @@ export default function App() {
   function beginCaptionMarquee(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return;
     const target = event.target as HTMLElement;
-    if (target.closest(".clip-block, .caption-timeline-block, .clip-resize-handle, .caption-resize-handle")) return;
-    const listElement = event.currentTarget.closest(".track-list") as HTMLDivElement | null;
-    if (!listElement) return;
+    if (target.closest(".track-label, .track-control, .clip-block, .caption-timeline-block, .clip-resize-handle, .caption-resize-handle")) return;
+    const listElement = event.currentTarget;
+    event.preventDefault();
     const bounds = listElement.getBoundingClientRect();
     captionMarqueeRef.current = {
       pointerId: event.pointerId,
@@ -1463,27 +1467,34 @@ export default function App() {
       const right = Math.max(drag.startClientX, event.clientX);
       const top = Math.min(drag.startClientY, event.clientY);
       const bottom = Math.max(drag.startClientY, event.clientY);
-      const selectedIds = Array.from(drag.listElement.querySelectorAll<HTMLElement>(".caption-timeline-block"))
-        .filter((element) => {
-          const bounds = element.getBoundingClientRect();
-          return bounds.right >= left && bounds.left <= right
-            && bounds.bottom >= top && bounds.top <= bottom;
-        })
+      const intersectsMarquee = (element: HTMLElement) => {
+        const bounds = element.getBoundingClientRect();
+        return bounds.right >= left && bounds.left <= right
+          && bounds.bottom >= top && bounds.top <= bottom;
+      };
+      const selectedClipIdsInBox = Array.from(drag.listElement.querySelectorAll<HTMLElement>(".clip-block"))
+        .filter(intersectsMarquee)
+        .map((element) => element.dataset.clipId)
+        .filter((id): id is string => Boolean(id));
+      const selectedCaptionIdsInBox = Array.from(drag.listElement.querySelectorAll<HTMLElement>(".caption-timeline-block"))
+        .filter(intersectsMarquee)
         .map((element) => element.dataset.captionId)
         .filter((id): id is string => Boolean(id));
-      const primaryId = selectedIds[selectedIds.length - 1] ?? null;
-      setSelectedCaptionIds(selectedIds);
-      setSelectedCaptionId(primaryId);
-      setSelectedClipId(null);
-      if (primaryId) {
-        const primaryCue = captionsRef.current.find((caption) => caption.id === primaryId);
+      const primaryClipId = selectedClipIdsInBox.at(-1) ?? null;
+      const primaryCaptionId = selectedCaptionIdsInBox.at(-1) ?? null;
+      setSelectedClipIds(selectedClipIdsInBox);
+      setSelectedClipId(primaryClipId);
+      setSelectedCaptionIds(selectedCaptionIdsInBox);
+      setSelectedCaptionId(primaryCaptionId);
+      if (primaryCaptionId) {
+        const primaryCue = captionsRef.current.find((caption) => caption.id === primaryCaptionId);
         if (primaryCue) setDefaultCaptionStyleId(primaryCue.styleId);
         setWorkspaceTab("captions");
         setCaptionSection("captions");
-        if (styleEditingScope === "selected") isolateCaptionStylesForSelection(selectedIds);
+        if (styleEditingScope === "selected") isolateCaptionStylesForSelection(selectedCaptionIdsInBox);
       }
-      setMessage(selectedIds.length
-        ? `${selectedIds.length} subtitles selected.`
+      setMessage(selectedClipIdsInBox.length || selectedCaptionIdsInBox.length
+        ? `${selectedClipIdsInBox.length} clips and ${selectedCaptionIdsInBox.length} subtitles selected.`
         : "Selection cleared.");
       suppressTimelineClickRef.current = true;
       window.setTimeout(() => { suppressTimelineClickRef.current = false; }, 0);
@@ -1543,6 +1554,9 @@ export default function App() {
       moved: false,
     };
     setSelectedClipId(clip.id);
+    setSelectedClipIds([clip.id]);
+    setSelectedCaptionId(null);
+    setSelectedCaptionIds([]);
     setClipResizePreview({ clipId: clip.id, clip: initialClip });
   }
 
@@ -1819,10 +1833,11 @@ export default function App() {
   }
 
   function beginClipDrag(event: ReactPointerEvent<HTMLButtonElement>, clip: TimelineClip) {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     setSelectedClipId(clip.id);
+    setSelectedClipIds([clip.id]);
     setSelectedCaptionId(null);
     setSelectedCaptionIds([]);
     const row = event.currentTarget.closest<HTMLElement>(".track-area");
@@ -1955,6 +1970,9 @@ export default function App() {
       moved: false,
     };
     setSelectedClipId(clip.id);
+    setSelectedClipIds([clip.id]);
+    setSelectedCaptionId(null);
+    setSelectedCaptionIds([]);
     setPreviewTransformDraft({
       clipId: clip.id,
       crop: initialCrop,
@@ -2086,6 +2104,7 @@ export default function App() {
     }
     commitClips(clipsRef.current.flatMap((item) => item.id === target.id ? split : [item]));
     setSelectedClipId(split[1].id);
+    setSelectedClipIds([split[1].id]);
     setSelectedCaptionId(null);
     setSelectedCaptionIds([]);
     setMessage("Clip split into two separate segments.");
@@ -2474,12 +2493,21 @@ export default function App() {
       setTranscriptionError("Auto Captions are available in the desktop app.");
       return;
     }
-    if (!selectedClip || !selectedMedia || (selectedMedia.kind !== "video" && selectedMedia.kind !== "audio")) {
-      setTranscriptionError("Select a video or audio clip on the timeline first.");
+    const selectedIds = selectedClipIds.length ? selectedClipIds : selectedClip ? [selectedClip.id] : [];
+    const clipsToTranscribe = selectedIds
+      .map((id) => clipsRef.current.find((clip) => clip.id === id))
+      .filter((clip): clip is TimelineClip => Boolean(clip))
+      .map((clip) => ({ clip, media: mediaRef.current.find((item) => item.id === clip.mediaId) }))
+      .filter((entry): entry is { clip: TimelineClip; media: MediaItem } =>
+        Boolean(entry.media && (entry.media.kind === "video" || entry.media.kind === "audio"))
+      );
+
+    if (!clipsToTranscribe.length) {
+      setTranscriptionError("Select one or more video/audio clips or split segments on the timeline first.");
       return;
     }
-    if (!selectedMedia.path) {
-      setTranscriptionError("Re-import this source with the desktop file picker before transcribing it.");
+    if (clipsToTranscribe.some(({ media: item }) => !item.path)) {
+      setTranscriptionError("Re-import every selected source with the desktop file picker before transcribing.");
       return;
     }
     const model = transcriptionModels.find((item) => item.id === selectedTranscriptionModelId);
@@ -2497,37 +2525,58 @@ export default function App() {
         await invoke("set_active_transcription_model", { modelId: selectedTranscriptionModelId });
         setActiveTranscriptionModelId(selectedTranscriptionModelId);
       }
-      const result = await invoke<NativeTranscriptionSegment[]>("transcribe_audio", {
-        request: {
-          mediaPath: selectedMedia.path,
-          sourceStart: selectedClip.sourceStart,
-          durationSeconds: getClipDuration(selectedClip),
-          modelId: selectedTranscriptionModelId,
-          language: transcriptionLanguage,
-        },
-      });
-      if (!result.length) {
+      const track = ensureCaptionTrack();
+      const generatedCaptions: CaptionCue[] = [];
+      let clipsWithSpeech = 0;
+
+      for (let index = 0; index < clipsToTranscribe.length; index += 1) {
+        const { clip, media: source } = clipsToTranscribe[index];
+        setTranscriptionProgress({
+          stage: `Transcribing segment ${index + 1} of ${clipsToTranscribe.length}: ${source.fileName}`,
+          progress: index / clipsToTranscribe.length,
+        });
+        const result = await invoke<NativeTranscriptionSegment[]>("transcribe_audio", {
+          request: {
+            mediaPath: source.path,
+            sourceStart: clip.sourceStart,
+            durationSeconds: getClipDuration(clip),
+            modelId: selectedTranscriptionModelId,
+            language: transcriptionLanguage,
+          },
+        });
+        if (!result.length) continue;
+
+        clipsWithSpeech += 1;
+        generatedCaptions.push(...result.map((segment) => {
+          const start = clip.timelineStart + Math.max(0, segment.start);
+          return {
+            ...createCaptionCue(track.id, start, segment.text),
+            end: clip.timelineStart + Math.max(segment.end, segment.start + 0.05),
+            styleId: defaultCaptionStyleId,
+          };
+        }));
+        setTranscriptionProgress({
+          stage: `Processed segment ${index + 1} of ${clipsToTranscribe.length}`,
+          progress: (index + 1) / clipsToTranscribe.length,
+        });
+      }
+
+      if (!generatedCaptions.length) {
         setTranscriptionProgress(null);
-        setTranscriptionError("No speech was detected in the selected clip.");
+        setTranscriptionError("No speech was detected in the selected clips.");
         return;
       }
-      const track = ensureCaptionTrack();
-      const nextCaptions = result.map((segment) => {
-        const start = selectedClip.timelineStart + Math.max(0, segment.start);
-        return {
-          ...createCaptionCue(track.id, start, segment.text),
-          end: selectedClip.timelineStart + Math.max(segment.end, segment.start + 0.05),
-          styleId: defaultCaptionStyleId,
-        };
-      });
-      commitCaptions([...captionsRef.current, ...nextCaptions]);
+      commitCaptions([...captionsRef.current, ...generatedCaptions]);
       setSelectedClipId(null);
-      setSelectedCaptionId(nextCaptions[0]?.id ?? null);
-      setSelectedCaptionIds(nextCaptions[0] ? [nextCaptions[0].id] : []);
+      setSelectedClipIds([]);
+      setSelectedCaptionId(generatedCaptions[0]?.id ?? null);
+      setSelectedCaptionIds(generatedCaptions.map((caption) => caption.id));
       setWorkspaceTab("captions");
       setCaptionSection("captions");
       setTranscriptionProgress({ stage: "Captions generated", progress: 1 });
-      setMessage(`Generated ${nextCaptions.length} captions using ${model.label}.`);
+      setMessage(
+        `Generated ${generatedCaptions.length} captions from ${clipsWithSpeech} of ${clipsToTranscribe.length} selected segments using ${model.label}.`
+      );
     } catch (error) {
       setTranscriptionError(String(error));
       setTranscriptionProgress(null);
@@ -2871,7 +2920,7 @@ export default function App() {
                     onPointerMove={(event) => movePreviewTransform(event, clip)}
                     onPointerUp={(event) => finishPreviewTransform(event, clip)}
                     onPointerCancel={(event) => finishPreviewTransform(event, clip)}
-                    onClick={() => { setSelectedClipId(clip.id); setSelectedCaptionId(null); }}
+                    onClick={() => { setSelectedClipId(clip.id); setSelectedClipIds([clip.id]); setSelectedCaptionId(null); setSelectedCaptionIds([]); }}
                     style={{
                       zIndex: trackOrder + 1,
                       display: isTrackVisible(clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) ? undefined : "none",
@@ -2908,7 +2957,7 @@ export default function App() {
                   onPointerMove={(event) => movePreviewTransform(event, clip)}
                   onPointerUp={(event) => finishPreviewTransform(event, clip)}
                   onPointerCancel={(event) => finishPreviewTransform(event, clip)}
-                  onClick={() => { setSelectedClipId(clip.id); setSelectedCaptionId(null); }}
+                  onClick={() => { setSelectedClipId(clip.id); setSelectedClipIds([clip.id]); setSelectedCaptionId(null); setSelectedCaptionIds([]); }}
                   onLoadedMetadata={(event) => {
                     const target = clip.sourceStart + Math.max(0, playhead - clip.timelineStart);
                     try { event.currentTarget.currentTime = target; } catch { /* metadata just loaded */ }
@@ -3268,7 +3317,14 @@ export default function App() {
               >{formatTime(time)}</span>)}
             </div>
             </div>
-            <div className="track-list" style={{ width: `${timelineCanvasWidth + TIMELINE_LABEL_WIDTH}px` }}>
+            <div
+              className="track-list"
+              style={{ width: `${timelineCanvasWidth + TIMELINE_LABEL_WIDTH}px` }}
+              onPointerDown={beginCaptionMarquee}
+              onPointerMove={moveCaptionMarquee}
+              onPointerUp={finishCaptionMarquee}
+              onPointerCancel={cancelCaptionMarquee}
+            >
             {timelineTracks.map((track) => {
               const isPendingTrack = track.id === clipDragPreview?.newTrack?.id
                 || track.id === captionDragPreview?.newTrack?.id;
@@ -3307,10 +3363,6 @@ export default function App() {
                 className={`track-content track-${track.kind} ${isPendingTrack ? "track-content-pending" : ""}`}
                 data-track-id={track.id}
                 style={{ width: `${timelineCanvasWidth}px` }}
-                onPointerDown={beginCaptionMarquee}
-                onPointerMove={moveCaptionMarquee}
-                onPointerUp={finishCaptionMarquee}
-                onPointerCancel={cancelCaptionMarquee}
                 onClick={(event) => {
                   if (suppressTimelineClickRef.current) {
                     suppressTimelineClickRef.current = false;
@@ -3379,15 +3431,28 @@ export default function App() {
                 const width = timelineTimeToPixels(clipDuration, timelinePixelsPerSecond);
                 return <button
                   key={clip.id}
+                  data-clip-id={clip.id}
                   type="button"
-                  className={`clip-block clip-${item.kind} ${selectedClipId === clip.id ? "selected" : ""} ${draggedClipId === clip.id ? "dragging" : ""}`}
+                  className={`clip-block clip-${item.kind} ${selectedClipIds.includes(clip.id) || selectedClipId === clip.id ? "selected" : ""} ${draggedClipId === clip.id ? "dragging" : ""}`}
                   style={{ left: `${left}px`, width: `${Math.max(width, 7)}px` }}
                   onPointerDown={(event) => beginClipDrag(event, clip)}
                   onPointerMove={(event) => moveClipDragPointer(event, clip)}
                   onPointerUp={(event) => finishClipDrag(event, clip)}
                   onPointerCancel={(event) => finishClipDrag(event, clip)}
-                  onClick={(event) => event.stopPropagation()}
-                  title={`${item.fileName} · drag vertically to create a track, horizontally to move · ${formatTime(clipDuration)}`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    if (event.ctrlKey || event.metaKey || event.shiftKey) {
+                      const nextIds = selectedClipIds.includes(clip.id)
+                        ? selectedClipIds.filter((id) => id !== clip.id)
+                        : [...selectedClipIds, clip.id];
+                      setSelectedClipIds(nextIds);
+                      setSelectedClipId(nextIds.at(-1) ?? null);
+                      setSelectedCaptionId(null);
+                      setSelectedCaptionIds([]);
+                      setMessage(`${nextIds.length} clips selected.`);
+                    }
+                  }}
+                  title={`${item.fileName} · drag vertically to create a track, horizontally to move; Ctrl/⌘-click to multi-select · ${formatTime(clipDuration)}`}
                 >
                   <span className="clip-film">{mediaIcon(item.kind)}</span>
                   <span>{item.fileName}</span>
