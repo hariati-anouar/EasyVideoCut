@@ -3187,7 +3187,7 @@ export default function App() {
                   <option value="selected" disabled={!selectedCaptionCount}>Selected captions only ({selectedCaptionCount})</option>
                 </select>
               </label>
-              <p className="control-hint">Drag the corner handle on the preview to resize the subtitle. Drag across empty timeline space to box-select several subtitles, or Ctrl/⌘-click them.</p>
+              <p className="control-hint">Drag the corner handle on the preview to resize the subtitle. Drag a box across empty timeline space to select clips and subtitles, or Ctrl/⌘-click them.</p>
             </div>
             <div className="inspector-section">
               <button type="button" className="caption-delete-button" onClick={deleteSelectedCaption}>Delete {selectedCaptionCount > 1 ? `${selectedCaptionCount} subtitles` : "caption"}</button>
