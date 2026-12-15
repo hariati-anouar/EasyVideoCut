@@ -12,8 +12,7 @@ use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextPar
 
 pub const DEFAULT_MODEL_ID: &str = "base.en";
 const MODEL_SOURCE_COMMIT: &str = "5359861c739e955e79d9a303bcbc70fb988958b1";
-const MODEL_SOURCE_ROOT: &str =
-    "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1";
+const MODEL_SOURCE_ROOT: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve";
 
 #[derive(Clone, Copy)]
 struct ModelSpec {
@@ -236,7 +235,7 @@ pub fn get_transcription_models(app: AppHandle) -> Result<TranscriptionModelsInf
         size_bytes: model.bytes,
         english_only: model.english_only,
         downloaded: directory.join(model.filename).is_file(),
-        active: model.id == active_model_id,
+        active: model.id == active_model_id && directory.join(model.filename).is_file(),
     }).collect();
     Ok(TranscriptionModelsInfo {
         models,
@@ -266,14 +265,16 @@ pub fn delete_transcription_model(app: AppHandle, model_id: String) -> Result<()
             .map_err(|error| format!("Could not remove {}: {error}", model.label))?;
     }
     if read_active_model_id(&app) == model_id {
-        let replacement = MODEL_CATALOG
-            .iter()
-            .find(|candidate| candidate.id == DEFAULT_MODEL_ID)
-            .expect("default model is in the catalog");
-        let replacement_path = model_path(&app, replacement)?;
-        if replacement_path.is_file() {
-            fs::write(active_model_path(&app)?, replacement.id)
+        let replacement = MODEL_CATALOG.iter().find(|candidate| {
+            candidate.id != model_id &&
+                model_path(&app, candidate).is_ok_and(|candidate_path| candidate_path.is_file())
+        });
+        let settings_path = active_model_path(&app)?;
+        if let Some(replacement) = replacement {
+            fs::write(settings_path, replacement.id)
                 .map_err(|error| format!("Could not update the active model: {error}"))?;
+        } else {
+            let _ = fs::remove_file(settings_path);
         }
     }
     Ok(())
@@ -311,7 +312,8 @@ fn download_model(app: &AppHandle, model_id: &str, cancel: &Arc<AtomicBool>) -> 
     let partial = destination.with_extension("bin.part");
     let _ = fs::remove_file(&partial);
 
-    let response = ureq::get(&format!("{MODEL_SOURCE_ROOT}/{}", model.filename))
+    let source = format!("{MODEL_SOURCE_ROOT}/{MODEL_SOURCE_COMMIT}/{}", model.filename);
+    let response = ureq::get(&source)
         .call()
         .map_err(|error| format!("Could not download {}: {error}", model.label))?;
     let total = response.header("Content-Length")
