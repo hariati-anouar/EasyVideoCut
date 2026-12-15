@@ -358,3 +358,8 @@
   .caption-panel-toolbar{align-items:flex-start;flex-direction:column}
   .caption-add-button{width:100%}
 }
+
+.caption-list-actions{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.caption-small-action{border:1px solid #414654;border-radius:6px;background:#242832;color:#b8bfcc;padding:7px 8px;font-size:8px;font-weight:700}
+.caption-small-action:hover:not(:disabled){border-color:#7169a5;background:#302d43;color:#ded8ff}
+.caption-small-action:disabled{opacity:.4}
