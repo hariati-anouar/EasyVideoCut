@@ -130,7 +130,7 @@ export default function CaptionsWorkspace(props: Props) {
             </div>
           )}
         </div>
-        <div className="caption-panel-footnote">Select a subtitle, or hold Ctrl/⌘ and click to select several. Selected subtitles can be styled together.</div>
+        <div className="caption-panel-footnote">Drag a box across the timeline or Ctrl/⌘-click to select multiple subtitles. Selected subtitles can be styled together.</div>
       </>}
 
       {props.section === "auto" && <>
@@ -204,7 +204,7 @@ export default function CaptionsWorkspace(props: Props) {
         </div>}
         {props.isTranscribing && <button type="button" className="caption-cancel-button" onClick={props.onCancelTranscription}>Cancel transcription</button>}
         {!props.isDesktop && <div className="caption-info-message">Model downloads and Auto Captions are available in the desktop app.</div>}
-        {props.isDesktop && !props.canTranscribe && <div className="caption-info-message">Select a video or audio clip on the timeline first.</div>}
+        {props.isDesktop && !props.canTranscribe && <div className="caption-info-message">Select one or more video/audio segments on the timeline. Drag a box around them or Ctrl/⌘-click.</div>}
       </>}
 
       {props.section === "styles" && <>
@@ -295,7 +295,7 @@ export default function CaptionsWorkspace(props: Props) {
         <button type="button" className="caption-generate-button" onClick={props.onGenerate} disabled={!props.isDesktop || !props.canTranscribe || !selectedModel?.downloaded || props.isDownloading || props.isTranscribing}>
           {props.isDownloading ? "Downloading model…" : props.isTranscribing ? "Generating captions…" : "Generate captions"}
         </button>
-        <div className="caption-panel-footnote">Audio is processed locally on this device. No media is uploaded to a transcription service.</div>
+        <div className="caption-panel-footnote">Select multiple split segments with the timeline selection box; Generate captions processes every selected video/audio segment. Audio stays on this device.</div>
       </div>}
     </aside>
   );
