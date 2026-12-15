@@ -1,5 +1,5 @@
 import { MAX_IMAGE_OVERLAY_OFFSET_PERCENT, MAX_IMAGE_OVERLAY_SCALE, MIN_IMAGE_OVERLAY_SCALE } from "./timeline.ts";
-import { CAPTION_STYLE_PRESETS } from "./captions.ts";
+import { CAPTION_STYLE_PRESETS, DEFAULT_CAPTION_STYLE_ID } from "./captions.ts";
 import type { CaptionCue, CaptionStyle } from "./captions.ts";
 import type { TimelineClip } from "./timeline.ts";
 import { MAX_CROP_ZOOM } from "./crop.ts";
@@ -83,6 +83,7 @@ export interface ProjectDocument {
   clips: TimelineClip[];
   captions: CaptionCue[];
   captionStyles: CaptionStyle[];
+  defaultCaptionStyleId: string;
 }
 
 export function createEmptyProject(
@@ -111,6 +112,7 @@ export function createEmptyProject(
     clips: [],
     captions: [],
     captionStyles: CAPTION_STYLE_PRESETS.map((style) => ({ ...style })),
+    defaultCaptionStyleId: DEFAULT_CAPTION_STYLE_ID,
   };
 }
 
@@ -158,6 +160,13 @@ export function parseProjectDocument(serialized: string): ProjectDocument {
   if (value.captionStyles === undefined) {
     value.captionStyles = CAPTION_STYLE_PRESETS.map((style) => ({ ...style }));
   }
+  if (
+    typeof value.defaultCaptionStyleId !== "string" ||
+    !Array.isArray(value.captionStyles) ||
+    !value.captionStyles.some((style) => isRecord(style) && style.id === value.defaultCaptionStyleId)
+  ) {
+    value.defaultCaptionStyleId = DEFAULT_CAPTION_STYLE_ID;
+  }
 
   if (
     typeof value.id !== "string" ||
@@ -184,7 +193,8 @@ export function parseProjectDocument(serialized: string): ProjectDocument {
     !Array.isArray(value.captions) ||
     !value.captions.every(isCaptionCue) ||
     !Array.isArray(value.captionStyles) ||
-    !value.captionStyles.every(isCaptionStyle)
+    !value.captionStyles.every(isCaptionStyle) ||
+    typeof value.defaultCaptionStyleId !== "string"
   ) throw new Error("The project file is missing required or valid fields.");
 
   const media = value.media as ProjectMedia[];
