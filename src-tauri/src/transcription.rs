@@ -603,6 +603,14 @@ fn run_transcription_worker(
     )))
 }
 
+// C callback used by whisper-rs 0.16. The user-data pointer is an
+// Arc-owned AtomicBool that outlives the inference call.
+unsafe extern "C" fn abort_when_set(user_data: *mut std::ffi::c_void) -> bool {
+    // SAFETY: run_transcription keeps the pointed-to AtomicBool alive while
+    // Whisper can invoke this callback.
+    unsafe { (*(user_data as *const AtomicBool)).load(Ordering::Relaxed) }
+}
+
 fn run_transcription(
     request: TranscriptionRequest,
     model_path: &Path,
@@ -695,8 +703,19 @@ fn run_transcription(
     params.set_suppress_nst(true);
     params.set_temperature(0.0);
     params.set_temperature_inc(0.2);
+    // whisper-rs 0.16's safe abort callback passes its closure through
+    // an incompatible C callback trampoline and can make every inference
+    // abort with error -6. Pass the AtomicBool through whisper's user data
+    // pointer instead; abort_flag remains alive until state.full() returns.
     let abort_flag = Arc::clone(cancel);
-    params.set_abort_callback_safe(move || abort_flag.load(Ordering::Relaxed));
+    // SAFETY: the callback reads only this AtomicBool, and abort_flag is
+    // kept in scope for the complete state.full() call below.
+    unsafe {
+        params.set_abort_callback(Some(abort_when_set));
+        params.set_abort_callback_user_data(
+            Arc::as_ptr(&abort_flag) as *mut std::ffi::c_void,
+        );
+    }
     let progress_reporter = Arc::clone(&report_progress);
     params.set_progress_callback_safe(move |percent: i32| {
         let progress = 0.1_f32 + (percent.clamp(0, 100) as f32 / 100.0_f32) * 0.88_f32;
