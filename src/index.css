@@ -384,3 +384,8 @@
 
 .caption-remove-model{width:100%;margin-top:7px;border:1px solid #57404a;border-radius:7px;background:#2d2229;color:#d9a6ac;padding:8px;font-size:9px;font-weight:600}
 .caption-remove-model:hover:not(:disabled){border-color:#8b5662;background:#3d2932;color:#f0c0c4}
+
+.caption-style-name-input{display:flex;flex-direction:column;gap:6px;margin:10px 0;color:#aab0be;font-size:9px}
+.caption-style-name-input input{width:100%;border:1px solid #3c414f;border-radius:6px;background:#20232c;color:#e4e5ec;padding:8px 9px;font-size:10px}
+.caption-style-name-input input:focus{outline:none;border-color:#8a7bdf;box-shadow:0 0 0 2px #8172fa22}
+.caption-style-delete{margin-top:12px}
