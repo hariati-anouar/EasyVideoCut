@@ -493,10 +493,11 @@ fn run_transcription(
     let abort_flag = Arc::clone(cancel);
     params.set_abort_callback_safe(move || abort_flag.load(Ordering::Relaxed));
     let progress_app = app.clone();
-    params.set_progress_callback_safe(move |percent| {
+    params.set_progress_callback_safe(move |percent: i32| {
+        let progress = 0.1_f32 + (percent.clamp(0, 100) as f32 / 100.0_f32) * 0.88_f32;
         let _ = progress_app.emit("transcription-progress", TranscriptionProgress {
             stage: "Transcribing audio".to_owned(),
-            progress: (0.1 + (percent.clamp(0, 100) as f32 / 100.0) * 0.88).clamp(0.1, 0.98),
+            progress: progress.clamp(0.1_f32, 0.98_f32),
         });
     });
 
