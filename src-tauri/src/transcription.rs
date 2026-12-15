@@ -749,8 +749,143 @@ fn run_transcription(
             segments.push(TranscriptionSegment { start, end, text });
         }
     }
+    segments.sort_by(|left, right| left.start.total_cmp(&right.start));
+    apply_detected_silence_gaps(&mut segments, &samples);
     report_progress("Captions generated".to_owned(), 1.0);
     Ok(segments)
+}
+
+const AUDIO_SAMPLE_RATE_HZ: usize = 16_000;
+const SILENCE_FRAME_SAMPLES: usize = 320;
+const SILENCE_HOP_SAMPLES: usize = 160;
+const MIN_DETECTED_SILENCE_SECONDS: f64 = 0.18;
+const SILENCE_BOUNDARY_SEARCH_SECONDS: f64 = 0.85;
+
+/// Finds genuine low-energy regions in the prepared audio. The threshold is
+/// adaptive to the quietest part of the recording but stays within conservative
+/// absolute limits so quiet speech is not treated as silence.
+fn detect_audio_silence(samples: &[f32]) -> Vec<(f64, f64)> {
+    if samples.len() < SILENCE_FRAME_SAMPLES {
+        return Vec::new();
+    }
+
+    let mut levels = Vec::new();
+    let mut frame_starts = Vec::new();
+    for start in (0..samples.len()).step_by(SILENCE_HOP_SAMPLES) {
+        let end = (start + SILENCE_FRAME_SAMPLES).min(samples.len());
+        if end - start < SILENCE_FRAME_SAMPLES / 2 {
+            continue;
+        }
+        let sum_squares = samples[start..end]
+            .iter()
+            .map(|sample| {
+                let value = *sample as f64;
+                value * value
+            })
+            .sum::<f64>();
+        levels.push((sum_squares / (end - start) as f64).sqrt() as f32);
+        frame_starts.push(start);
+    }
+    if levels.is_empty() {
+        return Vec::new();
+    }
+
+    let mut sorted_levels = levels.clone();
+    sorted_levels.sort_by(|left, right| left.total_cmp(right));
+    let noise_floor_index = ((sorted_levels.len() - 1) * 20) / 100;
+    let noise_floor = sorted_levels[noise_floor_index];
+    let silence_threshold = (noise_floor * 2.5).clamp(0.003, 0.012);
+    let mut silent_frames: Vec<bool> = levels
+        .iter()
+        .map(|level| *level < silence_threshold)
+        .collect();
+
+    // Ignore tiny active spikes inside an otherwise quiet stretch.
+    let mut index = 0;
+    while index < silent_frames.len() {
+        if silent_frames[index] {
+            index += 1;
+            continue;
+        }
+        let run_start = index;
+        while index < silent_frames.len() && !silent_frames[index] {
+            index += 1;
+        }
+        let run_len = index - run_start;
+        if run_len <= 2 && run_start > 0 && index < silent_frames.len()
+            && silent_frames[run_start - 1] && silent_frames[index]
+        {
+            for frame in &mut silent_frames[run_start..index] {
+                *frame = true;
+            }
+        }
+    }
+
+    let mut ranges = Vec::new();
+    let mut run_start: Option<usize> = None;
+    for frame_index in 0..=silent_frames.len() {
+        let is_silent = silent_frames.get(frame_index).copied().unwrap_or(false);
+        if is_silent {
+            if run_start.is_none() {
+                run_start = Some(frame_index);
+            }
+            continue;
+        }
+        let Some(first_frame) = run_start.take() else {
+            continue;
+        };
+        let last_frame = frame_index - 1;
+        let start_sample = frame_starts[first_frame];
+        let end_sample = (frame_starts[last_frame] + SILENCE_FRAME_SAMPLES).min(samples.len());
+        let start_seconds = start_sample as f64 / AUDIO_SAMPLE_RATE_HZ as f64;
+        let end_seconds = end_sample as f64 / AUDIO_SAMPLE_RATE_HZ as f64;
+        if end_seconds - start_seconds >= MIN_DETECTED_SILENCE_SECONDS {
+            ranges.push((start_seconds, end_seconds));
+        }
+    }
+    ranges
+}
+
+/// Moves neighboring Whisper captions away from audio-confirmed silence.
+/// No fixed gap is inserted: captions remain untouched where the audio has
+/// continuous energy or where no sufficiently long silent region is present.
+fn apply_detected_silence_gaps(segments: &mut [TranscriptionSegment], samples: &[f32]) {
+    if segments.len() < 2 {
+        return;
+    }
+    let silence_ranges = detect_audio_silence(samples);
+    if silence_ranges.is_empty() {
+        return;
+    }
+
+    for index in 0..segments.len() - 1 {
+        let previous_end = segments[index].end;
+        let next_start = segments[index + 1].start;
+        let boundary = (previous_end + next_start) * 0.5;
+        let candidate = silence_ranges
+            .iter()
+            .filter(|(start, end)| {
+                *start <= next_start + SILENCE_BOUNDARY_SEARCH_SECONDS
+                    && *end >= previous_end - SILENCE_BOUNDARY_SEARCH_SECONDS
+            })
+            .min_by(|(left_start, left_end), (right_start, right_end)| {
+                let left_distance = ((left_start + left_end) * 0.5 - boundary).abs();
+                let right_distance = ((right_start + right_end) * 0.5 - boundary).abs();
+                left_distance.total_cmp(&right_distance)
+            });
+
+        let Some((silence_start, silence_end)) = candidate else {
+            continue;
+        };
+        let adjusted_previous_end = previous_end.min(*silence_start);
+        let adjusted_next_start = next_start.max(*silence_end);
+        let previous_has_text_time = adjusted_previous_end >= segments[index].start + 0.05;
+        let next_has_text_time = segments[index + 1].end >= adjusted_next_start + 0.05;
+        if previous_has_text_time && next_has_text_time {
+            segments[index].end = adjusted_previous_end;
+            segments[index + 1].start = adjusted_next_start;
+        }
+    }
 }
 
 fn read_wav_samples(path: &Path) -> Result<Vec<f32>, String> {
@@ -765,4 +900,60 @@ fn read_wav_samples(path: &Path) -> Result<Vec<f32>, String> {
             .map(|value| value as f32 / 32768.0)
             .map_err(|error| format!("Could not decode the prepared audio: {error}")))
         .collect()
+}
+
+
+#[cfg(test)]
+mod silence_detection_tests {
+    use super::*;
+
+    fn synthetic_audio(duration: f64, voiced_ranges: &[(f64, f64)]) -> Vec<f32> {
+        let sample_count = (duration * AUDIO_SAMPLE_RATE_HZ as f64) as usize;
+        (0..sample_count)
+            .map(|index| {
+                let time = index as f64 / AUDIO_SAMPLE_RATE_HZ as f64;
+                if voiced_ranges.iter().any(|(start, end)| time >= *start && time < *end) {
+                    (0.18 * (std::f64::consts::TAU * 220.0 * time).sin()) as f32
+                } else {
+                    0.0
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn detects_audio_silence_between_voiced_regions() {
+        let samples = synthetic_audio(2.2, &[(0.1, 0.8), (1.4, 2.1)]);
+        let silence = detect_audio_silence(&samples);
+        assert!(silence.iter().any(|(start, end)| *start < 0.9 && *end > 1.3));
+    }
+
+    #[test]
+    fn creates_a_variable_caption_gap_only_where_the_audio_is_silent() {
+        let samples = synthetic_audio(2.2, &[(0.1, 0.8), (1.4, 2.1)]);
+        let mut segments = vec![
+            TranscriptionSegment { start: 0.1, end: 1.0, text: "First sentence.".to_owned() },
+            TranscriptionSegment { start: 1.0, end: 2.1, text: "Second sentence.".to_owned() },
+        ];
+
+        apply_detected_silence_gaps(&mut segments, &samples);
+
+        assert!(segments[1].start - segments[0].end >= 0.4);
+        assert!(segments[0].end < 1.0);
+        assert!(segments[1].start > 1.0);
+    }
+
+    #[test]
+    fn does_not_insert_a_gap_during_continuous_audio() {
+        let samples = synthetic_audio(2.2, &[(0.0, 2.2)]);
+        let mut segments = vec![
+            TranscriptionSegment { start: 0.1, end: 1.0, text: "First phrase".to_owned() },
+            TranscriptionSegment { start: 1.0, end: 2.1, text: "second phrase".to_owned() },
+        ];
+
+        apply_detected_silence_gaps(&mut segments, &samples);
+
+        assert_eq!(segments[0].end, 1.0);
+        assert_eq!(segments[1].start, 1.0);
+    }
 }
