@@ -80,14 +80,14 @@ export default function CaptionsWorkspace(props: Props) {
     <aside className="sidebar captions-sidebar">
       <div className="caption-panel-heading">
         <div>
-          <div className="section-heading">CAPTIONS</div>
+          <div className="section-heading">TEXT</div>
           <span className="media-library-subtitle">Create, generate and style subtitles</span>
         </div>
         <span className="media-count">{props.captions.length}</span>
       </div>
 
       <div className="caption-subnav" aria-label="Caption tools">
-        <button type="button" className={props.section === "captions" ? "selected" : ""} onClick={() => props.onSectionChange("captions")}>Captions</button>
+        <button type="button" className={props.section === "captions" ? "selected" : ""} onClick={() => props.onSectionChange("captions")}>Subtitles</button>
         <button type="button" className={props.section === "auto" ? "selected" : ""} onClick={() => props.onSectionChange("auto")}>Auto</button>
         <button type="button" className={props.section === "styles" ? "selected" : ""} onClick={() => props.onSectionChange("styles")}>Styles</button>
       </div>
@@ -99,7 +99,7 @@ export default function CaptionsWorkspace(props: Props) {
           <div className="caption-list-actions">
             <button type="button" className="caption-small-action" onClick={props.onImportSrt} disabled={!props.isDesktop}>Import SRT</button>
             <button type="button" className="caption-small-action" onClick={props.onExportSrt} disabled={!props.isDesktop || !props.canExportSrt}>Export SRT</button>
-            <button type="button" className="caption-add-button" onClick={props.onAddCaption}>＋ Add caption</button>
+            <button type="button" className="caption-add-button" onClick={props.onAddCaption}>＋ Add subtitle</button>
           </div>
         </div>
         <div className="caption-cue-list">
@@ -120,9 +120,9 @@ export default function CaptionsWorkspace(props: Props) {
           )) : (
             <div className="caption-empty-state">
               <span className="caption-empty-icon">T</span>
-              <strong>No captions yet</strong>
+              <strong>No subtitles yet</strong>
               <span>Add a subtitle at the playhead or generate captions from a selected video/audio clip.</span>
-              <button type="button" onClick={props.onAddCaption}>Add your first caption</button>
+              <button type="button" onClick={props.onAddCaption}>Add your first subtitle</button>
             </div>
           )}
         </div>
