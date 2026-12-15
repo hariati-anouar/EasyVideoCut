@@ -157,15 +157,28 @@ export function parseProjectDocument(serialized: string): ProjectDocument {
     );
   }
   if (value.captions === undefined) value.captions = [];
-  if (value.captionStyles === undefined) {
+  if (value.captionStyles === undefined || (Array.isArray(value.captionStyles) && value.captionStyles.length === 0)) {
     value.captionStyles = CAPTION_STYLE_PRESETS.map((style) => ({ ...style }));
   }
+  const parsedStyleIds = new Set(
+    Array.isArray(value.captionStyles)
+      ? value.captionStyles.filter(isCaptionStyle).map((style) => style.id)
+      : [],
+  );
   if (
     typeof value.defaultCaptionStyleId !== "string" ||
-    !Array.isArray(value.captionStyles) ||
-    !value.captionStyles.some((style) => isRecord(style) && style.id === value.defaultCaptionStyleId)
+    !parsedStyleIds.has(value.defaultCaptionStyleId)
   ) {
-    value.defaultCaptionStyleId = DEFAULT_CAPTION_STYLE_ID;
+    value.defaultCaptionStyleId = parsedStyleIds.has(DEFAULT_CAPTION_STYLE_ID)
+      ? DEFAULT_CAPTION_STYLE_ID
+      : parsedStyleIds.values().next().value ?? DEFAULT_CAPTION_STYLE_ID;
+  }
+  if (Array.isArray(value.captions)) {
+    value.captions = value.captions.map((caption) =>
+      isRecord(caption) && typeof caption.styleId === "string" && !parsedStyleIds.has(caption.styleId)
+        ? { ...caption, styleId: value.defaultCaptionStyleId }
+        : caption,
+    );
   }
 
   if (
@@ -205,13 +218,17 @@ export function parseProjectDocument(serialized: string): ProjectDocument {
   const trackIds = new Set(tracks.map((item) => item.id));
   const captionTrackIds = new Set(tracks.filter((track) => track.kind === "caption").map((track) => track.id));
   const captionIds = new Set(captions.map((caption) => caption.id));
+  const captionStyles = value.captionStyles as CaptionStyle[];
+  const captionStyleIds = new Set(captionStyles.map((style) => style.id));
   if (
     mediaIds.size !== media.length ||
     trackIds.size !== tracks.length ||
     captionIds.size !== captions.length ||
+    captionStyleIds.size !== captionStyles.length ||
+    !captionStyleIds.has(value.defaultCaptionStyleId as string) ||
     !clips.every((clip) => mediaIds.has(clip.mediaId) && trackIds.has(clip.trackId ?? "track-video-main")) ||
-    !captions.every((caption) => captionTrackIds.has(caption.trackId))
-  ) throw new Error("The project timeline references missing or duplicate media, caption, or track data.");
+    !captions.every((caption) => captionTrackIds.has(caption.trackId) && captionStyleIds.has(caption.styleId))
+  ) throw new Error("The project timeline references missing or duplicate media, caption, style, or track data.");
 
   return value as unknown as ProjectDocument;
 }
