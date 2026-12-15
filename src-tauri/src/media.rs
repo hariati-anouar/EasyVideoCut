@@ -116,6 +116,57 @@ pub fn load_project_file(path: &str) -> Result<String, String> {
         .map_err(|error| format!("Could not read the project file as UTF-8: {error}"))
 }
 
+const MAX_SUBTITLE_FILE_BYTES: usize = 5 * 1024 * 1024;
+
+pub fn save_subtitle_file(path: &str, contents: &str) -> Result<(), String> {
+    if contents.len() > MAX_SUBTITLE_FILE_BYTES {
+        return Err("The subtitle file is too large (maximum 5 MB).".to_string());
+    }
+    let output = normalize_subtitle_file_path(path)?;
+    fs::write(&output, contents)
+        .map_err(|error| format!("Could not save the subtitle file: {error}"))
+}
+
+pub fn load_subtitle_file(path: &str) -> Result<String, String> {
+    let input = PathBuf::from(path)
+        .canonicalize()
+        .map_err(|error| format!("Could not open the subtitle file: {error}"))?;
+    validate_subtitle_extension(&input)?;
+    let metadata = fs::metadata(&input)
+        .map_err(|error| format!("Could not inspect the subtitle file: {error}"))?;
+    if !metadata.is_file() {
+        return Err("The selected subtitle path is not a file.".to_string());
+    }
+    if metadata.len() > MAX_SUBTITLE_FILE_BYTES as u64 {
+        return Err("The subtitle file is too large (maximum 5 MB).".to_string());
+    }
+    fs::read_to_string(&input)
+        .map_err(|error| format!("Could not read the subtitle file as UTF-8: {error}"))
+}
+
+fn normalize_subtitle_file_path(path: &str) -> Result<PathBuf, String> {
+    let requested = Path::new(path);
+    validate_subtitle_extension(requested)?;
+    let file_name = requested
+        .file_name()
+        .ok_or_else(|| "Choose a valid subtitle file name.".to_string())?;
+    let parent = requested
+        .parent()
+        .filter(|value| !value.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+        .canonicalize()
+        .map_err(|error| format!("Could not access the subtitle folder: {error}"))?;
+    Ok(parent.join(file_name))
+}
+
+fn validate_subtitle_extension(path: &Path) -> Result<(), String> {
+    let extension = path.extension().and_then(|value| value.to_str()).unwrap_or_default();
+    if !extension.eq_ignore_ascii_case("srt") {
+        return Err("Subtitle files must use the .srt extension.".to_string());
+    }
+    Ok(())
+}
+
 fn normalize_project_file_path(path: &str) -> Result<PathBuf, String> {
     let requested = Path::new(path);
     validate_project_extension(requested)?;
