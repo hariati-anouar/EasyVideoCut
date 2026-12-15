@@ -69,6 +69,7 @@ type MediaItem = ProjectMedia & {
   path: string | null;
   width: number;
   height: number;
+  thumbnailUrl?: string;
 };
 type ExportResponse = { outputPath: string; message: string };
 type MediaToolsStatus = { ffmpegVersion: string; ffprobeVersion: string };
@@ -191,11 +192,65 @@ function probeMedia(
   });
 }
 
+function createVideoThumbnail(url: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    const video = document.createElement("video");
+    let finished = false;
+    const timeout = window.setTimeout(() => finish(null), 10000);
+    const finish = (thumbnail: string | null) => {
+      if (finished) return;
+      finished = true;
+      window.clearTimeout(timeout);
+      video.onloadedmetadata = null;
+      video.onloadeddata = null;
+      video.onseeked = null;
+      video.onerror = null;
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+      resolve(thumbnail);
+    };
+    const capture = () => {
+      if (!video.videoWidth || !video.videoHeight) return finish(null);
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = 160;
+        canvas.height = 90;
+        const context = canvas.getContext("2d");
+        if (!context) return finish(null);
+        const scale = Math.max(canvas.width / video.videoWidth, canvas.height / video.videoHeight);
+        const width = video.videoWidth * scale;
+        const height = video.videoHeight * scale;
+        context.drawImage(video, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
+        finish(canvas.toDataURL("image/jpeg", 0.76));
+      } catch {
+        finish(null);
+      }
+    };
+    video.preload = "auto";
+    video.muted = true;
+    video.playsInline = true;
+    video.onloadedmetadata = () => {
+      const target = Math.min(0.25, Math.max(0, video.duration * 0.1));
+      if (target > 0.01) video.currentTime = target;
+      else capture();
+    };
+    video.onloadeddata = () => {
+      if (video.currentTime <= 0.01) capture();
+    };
+    video.onseeked = capture;
+    video.onerror = () => finish(null);
+    video.src = url;
+    video.load();
+  });
+}
+
 export default function App() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const timelineScrollRef = useRef<HTMLDivElement>(null);
   const timelineZoomAnchorRef = useRef<{ timeSeconds: number; viewportX: number } | null>(null);
   const previewFrameRef = useRef<HTMLDivElement>(null);
+  const timelineResizeRef = useRef<{ startY: number; startHeight: number } | null>(null);
   const clipDragRef = useRef<ClipDragState | null>(null);
   const clipResizeRef = useRef<ClipResizeDrag | null>(null);
   const previewDragRef = useRef<PreviewTransformDrag | null>(null);
@@ -221,6 +276,7 @@ export default function App() {
   const [clipResizePreview, setClipResizePreview] = useState<{ clipId: string; clip: TimelineClip } | null>(null);
   const [previewTransformDraft, setPreviewTransformDraft] = useState<PreviewTransformDraft | null>(null);
   const [timelinePixelsPerSecond, setTimelinePixelsPerSecond] = useState(TIMELINE_PIXELS_PER_SECOND);
+  const [timelinePanelHeight, setTimelinePanelHeight] = useState(300);
   const [transformTab, setTransformTab] = useState<"resize" | "crop">("resize");
   const [ratio, setRatio] = useState<AspectRatio>("16:9");
   const [exportSettings, setExportSettings] = useState<ExportSettings>({
@@ -306,6 +362,49 @@ export default function App() {
     : DEFAULT_IMAGE_OVERLAY;
   const selectedImagePosition = getImageOverlayPositionPercent(selectedPreviewOverlay);
 
+
+  function resizeTimelineFromPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    timelineResizeRef.current = {
+      startY: event.clientY,
+      startHeight: timelinePanelHeight,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function resizeTimelineFromPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = timelineResizeRef.current;
+    if (!drag) return;
+    const maxHeight = Math.max(190, window.innerHeight - 66 - 34 - 230);
+    const nextHeight = Math.max(180, Math.min(maxHeight, drag.startHeight + drag.startY - event.clientY));
+    setTimelinePanelHeight(nextHeight);
+  }
+
+  function finishTimelineResize(event: ReactPointerEvent<HTMLDivElement>) {
+    timelineResizeRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  }
+
+  function handleTimelineResizeKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    const step = event.shiftKey ? 60 : 24;
+    const maxHeight = Math.max(190, window.innerHeight - 66 - 34 - 230);
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setTimelinePanelHeight((height) => Math.min(maxHeight, height + step));
+    } else if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setTimelinePanelHeight((height) => Math.max(180, height - step));
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      setTimelinePanelHeight(180);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      setTimelinePanelHeight(maxHeight);
+    }
+  }
 
   function syncMedia(next: MediaItem[]) {
     mediaRef.current = next;
@@ -412,6 +511,14 @@ export default function App() {
         overlay: kind === "image" ? { ...DEFAULT_IMAGE_OVERLAY } : undefined,
       };
       syncMedia([...mediaRef.current, item]);
+      if (kind === "video") {
+        void createVideoThumbnail(url).then((thumbnailUrl) => {
+          if (!thumbnailUrl || !mediaRef.current.some((source) => source.id === item.id)) return;
+          syncMedia(mediaRef.current.map((source) => source.id === item.id
+            ? { ...source, thumbnailUrl }
+            : source));
+        });
+      }
       commitClips([...clipsRef.current, clip]);
       setSelectedClipId(clip.id);
       setMessage(`${fileName} added to ${track.name}.`);
