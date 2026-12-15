@@ -394,11 +394,6 @@ pub fn cancel_transcription(state: State<'_, TranscriptionState>) {
     state.cancel_transcription();
 }
 
-unsafe extern "C" fn abort_when_cancelled(user_data: *mut std::ffi::c_void) -> bool {
-    // The caller keeps this AtomicBool alive until Whisper's run has ended.
-    unsafe { (*(user_data as *const AtomicBool)).load(Ordering::Relaxed) }
-}
-
 fn run_transcription(
     app: &AppHandle,
     request: TranscriptionRequest,
@@ -495,10 +490,8 @@ fn run_transcription(
     params.set_suppress_nst(true);
     params.set_temperature(0.0);
     params.set_temperature_inc(0.2);
-    unsafe {
-        params.set_abort_callback(Some(abort_when_cancelled));
-        params.set_abort_callback_user_data(Arc::as_ptr(cancel) as *mut std::ffi::c_void);
-    }
+    let abort_flag = Arc::clone(cancel);
+    params.set_abort_callback_safe(move || abort_flag.load(Ordering::Relaxed));
     let progress_app = app.clone();
     params.set_progress_callback_safe(move |percent| {
         let _ = progress_app.emit("transcription-progress", TranscriptionProgress {
