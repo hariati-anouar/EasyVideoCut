@@ -492,6 +492,7 @@ fn run_transcription(
     params.set_print_realtime(false);
     params.set_print_timestamps(false);
     params.set_suppress_blank(true);
+    params.set_suppress_nst(true);
     params.set_temperature(0.0);
     params.set_temperature_inc(0.2);
     unsafe {
@@ -518,6 +519,11 @@ fn run_transcription(
 
     let mut segments = Vec::new();
     for segment in whisper_state.as_iter() {
+        // Keep the engine's no-speech threshold conservative so silence does not
+        // produce empty or hallucinated subtitle cues.
+        if segment.no_speech_probability() >= 0.6 {
+            continue;
+        }
         let text = segment.to_str_lossy().unwrap_or_default().trim().to_owned();
         let start = (segment.start_timestamp() as f64 / 100.0).clamp(0.0, request.duration_seconds);
         let end = (segment.end_timestamp() as f64 / 100.0).clamp(start, request.duration_seconds);
