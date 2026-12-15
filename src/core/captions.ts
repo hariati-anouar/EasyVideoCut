@@ -116,6 +116,22 @@ export function getCaptionStyle(
     CAPTION_STYLE_PRESETS[0];
 }
 
+export function collectCaptionSnapPoints(
+  captions: readonly CaptionCue[],
+  timelineSnapPoints: readonly number[],
+  playhead: number,
+  excludedCaptionId: string,
+): number[] {
+  // Keep the playhead as a snap target even when it is already aligned with the selected cue.
+  return [
+    playhead,
+    ...timelineSnapPoints,
+    ...captions
+      .filter((caption) => caption.id !== excludedCaptionId)
+      .flatMap((caption) => [caption.start, caption.end]),
+  ].filter((point) => Number.isFinite(point));
+}
+
 export function getActiveCaptionCues(
   captions: readonly CaptionCue[],
   time: number,
