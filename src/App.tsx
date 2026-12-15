@@ -2964,9 +2964,9 @@ export default function App() {
           <div className="inspector-title">INSPECTOR</div>
           {selectedCaption ? <>
             <div className="inspector-card">
-              <div className="inspector-label">SELECTED CAPTION</div>
-              <strong>Subtitle</strong>
-              <span>{formatTime(selectedCaption.start)} – {formatTime(selectedCaption.end)}</span>
+              <div className="inspector-label">SELECTED SUBTITLES</div>
+              <strong>{selectedCaptionCount > 1 ? `${selectedCaptionCount} subtitles` : "Subtitle"}</strong>
+              <span>{selectedCaptionCount > 1 ? "Multiple subtitles selected" : `${formatTime(selectedCaption.start)} – ${formatTime(selectedCaption.end)}`}</span>
             </div>
             <div className="inspector-section">
               <div className="inspector-label">CAPTION TEXT</div>
@@ -2975,28 +2975,46 @@ export default function App() {
                 rows={4}
                 value={selectedCaption.text}
                 placeholder="Type your subtitle here…"
+                disabled={selectedCaptionCount > 1}
                 onChange={(event) => updateCaption(selectedCaption.id, { text: event.target.value })}
               />
+              {selectedCaptionCount > 1 && <p className="control-hint">Text editing is available when one subtitle is selected. Style changes can still apply to the whole selection.</p>}
             </div>
             <div className="inspector-section">
               <div className="inspector-label">TIMING</div>
               <label className="export-field">Start (seconds)
-                <input type="number" min="0" step="0.05" value={selectedCaption.start} onChange={(event) => updateCaption(selectedCaption.id, { start: Math.max(0, Number(event.target.value)) })} />
+                <input type="number" min="0" step="0.05" value={selectedCaption.start} disabled={selectedCaptionCount > 1} onChange={(event) => updateCaption(selectedCaption.id, { start: Math.max(0, Number(event.target.value)) })} />
               </label>
               <label className="export-field">End (seconds)
-                <input type="number" min={selectedCaption.start + 0.05} step="0.05" value={selectedCaption.end} onChange={(event) => updateCaption(selectedCaption.id, { end: Math.max(selectedCaption.start + 0.05, Number(event.target.value)) })} />
+                <input type="number" min={selectedCaption.start + 0.05} step="0.05" value={selectedCaption.end} disabled={selectedCaptionCount > 1} onChange={(event) => updateCaption(selectedCaption.id, { end: Math.max(selectedCaption.start + 0.05, Number(event.target.value)) })} />
               </label>
               <div className="timing-row"><span>Duration</span><strong>{formatTime(selectedCaption.end - selectedCaption.start)}</strong></div>
             </div>
             <div className="inspector-section">
               <div className="inspector-label">STYLE</div>
-              <select className="caption-style-select" value={selectedCaption.styleId} onChange={(event) => updateCaption(selectedCaption.id, { styleId: event.target.value })}>
+              <select className="caption-style-select" value={selectedCaption.styleId} onChange={(event) => chooseCaptionStyle(event.target.value)}>
                 {captionStyles.map((style) => <option key={style.id} value={style.id}>{style.name}</option>)}
               </select>
-              <p className="control-hint">Open Captions → Styles to choose the default look for new subtitles.</p>
+              <label className="caption-inspector-size">Font size (px)
+                <input
+                  type="number"
+                  min="8"
+                  max="160"
+                  step="1"
+                  value={selectedCaptionStyle?.fontSize ?? 36}
+                  onChange={(event) => selectedCaptionStyle && updateCaptionStyle(selectedCaptionStyle.id, { fontSize: Math.max(8, Math.min(160, Number(event.target.value) || 8)) })}
+                />
+              </label>
+              <label className="caption-inspector-size">Apply style changes to
+                <select className="caption-style-select" value={styleEditingScope} onChange={(event) => setCaptionStyleScope(event.target.value as "all" | "selected")}>
+                  <option value="all">All captions using this style</option>
+                  <option value="selected" disabled={!selectedCaptionCount}>Selected captions only ({selectedCaptionCount})</option>
+                </select>
+              </label>
+              <p className="control-hint">Drag the corner handle on the preview to resize the subtitle. Ctrl/⌘-click subtitles on the timeline to select several.</p>
             </div>
             <div className="inspector-section">
-              <button type="button" className="caption-delete-button" onClick={deleteSelectedCaption}>Delete caption</button>
+              <button type="button" className="caption-delete-button" onClick={deleteSelectedCaption}>Delete {selectedCaptionCount > 1 ? `${selectedCaptionCount} subtitles` : "caption"}</button>
             </div>
           </> : selectedClip && selectedMedia ? <>
             <div className="inspector-card">
