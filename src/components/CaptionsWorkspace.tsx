@@ -1,0 +1,219 @@
+import type { CaptionCue, CaptionStyle } from "../core/captions";
+
+export type CaptionPanelSection = "captions" | "auto" | "styles";
+
+export interface CaptionModelOption {
+  id: string;
+  label: string;
+  description: string;
+  sizeBytes: number;
+  englishOnly: boolean;
+  downloaded: boolean;
+  active: boolean;
+}
+
+export interface CaptionProgress {
+  stage: string;
+  progress: number;
+  receivedBytes?: number;
+  totalBytes?: number;
+}
+
+type Props = {
+  section: CaptionPanelSection;
+  onSectionChange: (section: CaptionPanelSection) => void;
+  captions: CaptionCue[];
+  selectedCaptionId: string | null;
+  defaultStyleId: string;
+  styles: CaptionStyle[];
+  models: CaptionModelOption[];
+  activeModelId: string;
+  selectedModelId: string;
+  onModelChange: (id: string) => void;
+  onActivateModel: () => void;
+  onDownloadModel: () => void;
+  onGenerate: () => void;
+  onLanguageChange: (language: string) => void;
+  language: string;
+  selectedSourceName: string | null;
+  canTranscribe: boolean;
+  isDesktop: boolean;
+  isDownloading: boolean;
+  isTranscribing: boolean;
+  downloadProgress: CaptionProgress | null;
+  transcriptionProgress: CaptionProgress | null;
+  error: string;
+  onAddCaption: () => void;
+  onSelectCaption: (caption: CaptionCue) => void;
+  onSelectStyle: (styleId: string) => void;
+};
+
+const formatTime = (seconds: number) => {
+  const safe = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
+  const minutes = Math.floor(safe / 60);
+  const remainder = safe % 60;
+  return `${String(minutes).padStart(2, "0")}:${remainder.toFixed(2).padStart(5, "0")}`;
+};
+
+const formatBytes = (bytes: number) => {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(bytes >= 1024 * 1024 * 100 ? 0 : 1)} MB`;
+};
+
+export default function CaptionsWorkspace(props: Props) {
+  const selectedModel = props.models.find((model) => model.id === props.selectedModelId) ?? null;
+  const activeModel = props.models.find((model) => model.id === props.activeModelId) ?? null;
+  const sortedCaptions = [...props.captions].sort((a, b) => a.start - b.start);
+
+  return (
+    <aside className="sidebar captions-sidebar">
+      <div className="caption-panel-heading">
+        <div>
+          <div className="section-heading">CAPTIONS</div>
+          <span className="media-library-subtitle">Create, generate and style subtitles</span>
+        </div>
+        <span className="media-count">{props.captions.length}</span>
+      </div>
+
+      <div className="caption-subnav" aria-label="Caption tools">
+        <button type="button" className={props.section === "captions" ? "selected" : ""} onClick={() => props.onSectionChange("captions")}>Captions</button>
+        <button type="button" className={props.section === "auto" ? "selected" : ""} onClick={() => props.onSectionChange("auto")}>Auto</button>
+        <button type="button" className={props.section === "styles" ? "selected" : ""} onClick={() => props.onSectionChange("styles")}>Styles</button>
+      </div>
+
+      {props.section === "captions" && <>
+        <div className="caption-panel-toolbar">
+          <div><strong>Subtitle list</strong><small>Timed text on your timeline</small></div>
+          <button type="button" className="caption-add-button" onClick={props.onAddCaption}>＋ Add caption</button>
+        </div>
+        <div className="caption-cue-list">
+          {sortedCaptions.length ? sortedCaptions.map((caption, index) => (
+            <button
+              type="button"
+              className={props.selectedCaptionId === caption.id ? "caption-cue-item selected" : "caption-cue-item"}
+              key={caption.id}
+              onClick={() => props.onSelectCaption(caption)}
+            >
+              <span className="caption-cue-index">{String(index + 1).padStart(2, "0")}</span>
+              <span className="caption-cue-copy">
+                <strong>{caption.text || "Empty caption"}</strong>
+                <small>{formatTime(caption.start)} – {formatTime(caption.end)}</small>
+              </span>
+              <span className="caption-cue-arrow">›</span>
+            </button>
+          )) : (
+            <div className="caption-empty-state">
+              <span className="caption-empty-icon">T</span>
+              <strong>No captions yet</strong>
+              <span>Add a subtitle at the playhead or generate captions from a selected video/audio clip.</span>
+              <button type="button" onClick={props.onAddCaption}>Add your first caption</button>
+            </div>
+          )}
+        </div>
+        <div className="caption-panel-footnote">Select a caption to edit its wording and timing in the Inspector.</div>
+      </>}
+
+      {props.section === "auto" && <>
+        <div className="caption-panel-toolbar">
+          <div><strong>Auto Captions</strong><small>On-device speech recognition</small></div>
+          <span className="caption-local-tag"><i /> LOCAL AI</span>
+        </div>
+        <div className="caption-source-card">
+          <span className="caption-source-icon">♫</span>
+          <span><small>SOURCE CLIP</small><strong>{props.selectedSourceName ?? "Select a video or audio clip"}</strong></span>
+        </div>
+        <div className="caption-setting">
+          <label htmlFor="caption-model-select">Transcription model</label>
+          <select id="caption-model-select" value={props.selectedModelId} onChange={(event) => props.onModelChange(event.target.value)}>
+            {props.models.map((model) => (
+              <option key={model.id} value={model.id}>{model.label}{model.active ? " · In use" : ""}</option>
+            ))}
+          </select>
+          {selectedModel && <p>{selectedModel.description}</p>}
+          {selectedModel && <div className="caption-model-meta">
+            <span>{formatBytes(selectedModel.sizeBytes)}</span>
+            <span>{selectedModel.englishOnly ? "English only" : "Multilingual"}</span>
+            <span className={selectedModel.downloaded ? "model-state installed" : "model-state"}>{selectedModel.downloaded ? "Downloaded" : "Not downloaded"}</span>
+          </div>}
+          {selectedModel && !selectedModel.downloaded && (
+            <button type="button" className="caption-secondary-button" onClick={props.onDownloadModel} disabled={!props.isDesktop || props.isDownloading || props.isTranscribing}>
+              {props.isDownloading ? "Downloading…" : `Download model · ${formatBytes(selectedModel.sizeBytes)}`}
+            </button>
+          )}
+          {selectedModel?.downloaded && !selectedModel.active && (
+            <button type="button" className="caption-secondary-button" onClick={props.onActivateModel} disabled={props.isTranscribing || props.isDownloading}>
+              Use this model
+            </button>
+          )}
+          {activeModel && <div className="caption-active-model">Currently using <strong>{activeModel.label}</strong></div>}
+        </div>
+
+        <div className="caption-setting">
+          <label htmlFor="caption-language-select">Spoken language</label>
+          <select id="caption-language-select" value={props.language} onChange={(event) => props.onLanguageChange(event.target.value)}>
+            <option value="auto">Auto detect</option>
+            <option value="en">English</option>
+            <option value="ar">Arabic</option>
+            <option value="fr">French</option>
+            <option value="es">Spanish</option>
+            <option value="de">German</option>
+            <option value="pt">Portuguese</option>
+            <option value="it">Italian</option>
+            <option value="tr">Turkish</option>
+          </select>
+          <p>English-only models always use English. Multilingual models can detect or use the language selected here.</p>
+        </div>
+
+        {props.downloadProgress && <div className="caption-progress-block">
+          <div><span>{props.downloadProgress.stage}</span><strong>{Math.round(props.downloadProgress.progress * 100)}%</strong></div>
+          <div className="caption-progress-track"><i style={{ width: `${Math.round(props.downloadProgress.progress * 100)}%` }} /></div>
+          {props.downloadProgress.receivedBytes !== undefined && props.downloadProgress.totalBytes !== undefined &&
+            <small>{formatBytes(props.downloadProgress.receivedBytes)} / {formatBytes(props.downloadProgress.totalBytes)}</small>}
+        </div>}
+        {props.transcriptionProgress && <div className="caption-progress-block">
+          <div><span>{props.transcriptionProgress.stage}</span><strong>{Math.round(props.transcriptionProgress.progress * 100)}%</strong></div>
+          <div className="caption-progress-track"><i style={{ width: `${Math.round(props.transcriptionProgress.progress * 100)}%` }} /></div>
+        </div>}
+        {props.error && <div className="caption-error-message">{props.error}</div>}
+        {!props.isDesktop && <div className="caption-info-message">Model downloads and Auto Captions are available in the desktop app.</div>}
+        {props.isDesktop && !props.canTranscribe && <div className="caption-info-message">Select a video or audio clip on the timeline first.</div>}
+        <button type="button" className="caption-generate-button" onClick={props.onGenerate} disabled={!props.isDesktop || !props.canTranscribe || !selectedModel?.downloaded || props.isDownloading || props.isTranscribing}>
+          {props.isTranscribing ? "Generating captions…" : "Generate captions"}
+        </button>
+        <div className="caption-panel-footnote">Audio is processed locally on this device. No media is uploaded to a transcription service.</div>
+      </>}
+
+      {props.section === "styles" && <>
+        <div className="caption-panel-toolbar">
+          <div><strong>Caption Styles</strong><small>Choose the look of your subtitles</small></div>
+        </div>
+        <div className="caption-style-list">
+          {props.styles.map((style) => (
+            <button
+              type="button"
+              key={style.id}
+              className={props.defaultStyleId === style.id ? "caption-style-card selected" : "caption-style-card"}
+              onClick={() => props.onSelectStyle(style.id)}
+            >
+              <span
+                className="caption-style-preview"
+                style={{
+                  color: style.color,
+                  fontFamily: style.fontFamily,
+                  fontSize: `${Math.max(10, Math.min(17, style.fontSize / 2.5))}px`,
+                  fontWeight: style.bold ? 700 : 400,
+                  fontStyle: style.italic ? "italic" : "normal",
+                  backgroundColor: style.backgroundOpacity > 0 ? style.backgroundColor : "transparent",
+                  textShadow: style.outlineWidth > 0 ? `-1px -1px 0 ${style.outlineColor},1px 1px 0 ${style.outlineColor},1px -1px 0 ${style.outlineColor},-1px 1px 0 ${style.outlineColor}` : "none",
+                }}
+              >Your captions</span>
+              <span className="caption-style-name">{style.name}</span>
+              {props.defaultStyleId === style.id && <span className="caption-style-check">✓</span>}
+            </button>
+          ))}
+        </div>
+        <div className="caption-panel-footnote">Choose a style, then add a caption or apply it to the selected subtitle in the Inspector.</div>
+      </>}
+    </aside>
+  );
+}
