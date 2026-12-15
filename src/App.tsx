@@ -2077,11 +2077,11 @@ export default function App() {
       <header className="topbar">
         <button type="button" className="brand brand-home" onClick={() => { setPlaying(false); setShowHome(true); }} title="Back to start screen"><span className="brand-mark"><span /></span>EasyVideoCut</button>
         <nav className="workspace-nav" aria-label="Workspace tools">
-          <button type="button" className="workspace-tab active" aria-current="page">
+          <button type="button" className={workspaceTab === "media" ? "workspace-tab active" : "workspace-tab"} aria-current={workspaceTab === "media" ? "page" : undefined} onClick={() => setWorkspaceTab("media")}>
             <span className="workspace-tab-icon">▧</span> Media
           </button>
-          <button type="button" className="workspace-tab" disabled title="Captions are planned for a future update">
-            <span className="workspace-tab-icon">◷</span> Captions <small>Soon</small>
+          <button type="button" className={workspaceTab === "captions" ? "workspace-tab active" : "workspace-tab"} aria-current={workspaceTab === "captions" ? "page" : undefined} onClick={() => setWorkspaceTab("captions")}>
+            <span className="workspace-tab-icon">◷</span> Captions
           </button>
           <button type="button" className="workspace-tab" disabled title="Transitions are planned for a future update">
             <span className="workspace-tab-icon">⇄</span> Transitions <small>Soon</small>
@@ -2106,6 +2106,7 @@ export default function App() {
         className="workspace"
         style={{ gridTemplateColumns: `minmax(155px, min(${mediaPanelWidth}px, 28vw)) 7px minmax(230px, 1fr) 7px minmax(170px, min(${inspectorPanelWidth}px, 28vw))` }}
       >
+        {workspaceTab === "media" ? (
         <aside className="sidebar">
           <div className="media-library-heading">
             <div>
@@ -2152,11 +2153,41 @@ export default function App() {
             <input ref={fileInputRef} type="file" accept="video/*,image/*,audio/*" multiple hidden onChange={(event) => void importBrowserFiles(event.target.files)} />
           </div>
         </aside>
+        ) : (
+          <CaptionsWorkspace
+            section={captionSection}
+            onSectionChange={setCaptionSection}
+            captions={captions}
+            selectedCaptionId={selectedCaptionId}
+            defaultStyleId={defaultCaptionStyleId}
+            styles={captionStyles}
+            models={transcriptionModels}
+            activeModelId={activeTranscriptionModelId}
+            selectedModelId={selectedTranscriptionModelId}
+            onModelChange={(id) => { setSelectedTranscriptionModelId(id); setTranscriptionError(""); }}
+            onActivateModel={() => void activateTranscriptionModel()}
+            onDownloadModel={() => void downloadSelectedTranscriptionModel()}
+            onGenerate={() => void generateAutoCaptions()}
+            onLanguageChange={setTranscriptionLanguage}
+            language={transcriptionLanguage}
+            selectedSourceName={selectedClip && selectedMedia ? selectedMedia.fileName : null}
+            canTranscribe={Boolean(selectedClip && selectedMedia && (selectedMedia.kind === "video" || selectedMedia.kind === "audio") && selectedMedia.path)}
+            isDesktop={isTauri()}
+            isDownloading={isDownloadingModel}
+            isTranscribing={isTranscribing}
+            downloadProgress={modelDownloadProgress}
+            transcriptionProgress={transcriptionProgress}
+            error={transcriptionError}
+            onAddCaption={addCaptionAtPlayhead}
+            onSelectCaption={selectCaption}
+            onSelectStyle={chooseCaptionStyle}
+          />
+        )}
         <div
           className="panel-resize-handle"
           role="separator"
           aria-orientation="vertical"
-          aria-label="Resize Media Library panel"
+          aria-label={workspaceTab === "media" ? "Resize Media Library panel" : "Resize Captions panel"}
           aria-valuemin={155}
           aria-valuemax={420}
           aria-valuenow={mediaPanelWidth}
