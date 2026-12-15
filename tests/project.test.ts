@@ -428,3 +428,25 @@ test("rejects captions assigned to a non-caption track", () => {
     /missing or duplicate media, caption, style, or track data/,
   );
 });
+
+
+test("preserves every caption track that contains subtitle cues", () => {
+  const tracks: ProjectTrack[] = [
+    { id: "caption-1", name: "Captions 1", kind: "caption" },
+    { id: "caption-2", name: "Captions 2", kind: "caption" },
+    { id: "caption-3", name: "Captions 3", kind: "caption" },
+  ];
+  const captions = [
+    { id: "cue-1", trackId: "caption-2", start: 0, end: 2, text: "Hello", styleId: "classic" },
+    { id: "cue-2", trackId: "caption-3", start: 2, end: 4, text: "World", styleId: "classic" },
+  ];
+
+  assert.deepEqual(
+    pruneEmptyTracks(tracks, [], captions).map((track) => track.id),
+    ["caption-1", "caption-2", "caption-3"],
+  );
+  assert.deepEqual(
+    pruneEmptyTracks(tracks, [], [captions[0]]).map((track) => track.id),
+    ["caption-1", "caption-2"],
+  );
+});
