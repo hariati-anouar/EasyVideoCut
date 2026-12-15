@@ -1860,6 +1860,26 @@ export default function App() {
     }
   }
 
+  async function cancelModelDownload() {
+    if (!isTauri()) return;
+    try {
+      await invoke("cancel_transcription_model_download");
+      setMessage("Cancelling model download…");
+    } catch (error) {
+      setTranscriptionError(String(error));
+    }
+  }
+
+  async function cancelAutoTranscription() {
+    if (!isTauri()) return;
+    try {
+      await invoke("cancel_transcription");
+      setMessage("Cancelling transcription…");
+    } catch (error) {
+      setTranscriptionError(String(error));
+    }
+  }
+
   async function refreshTranscriptionModels() {
     if (!isTauri()) return;
     const info = await invoke<TranscriptionModelsResponse>("get_transcription_models");
@@ -2226,6 +2246,8 @@ export default function App() {
             onModelChange={(id) => { setSelectedTranscriptionModelId(id); setTranscriptionError(""); }}
             onActivateModel={() => void activateTranscriptionModel()}
             onDownloadModel={() => void downloadSelectedTranscriptionModel()}
+            onCancelDownload={() => void cancelModelDownload()}
+            onCancelTranscription={() => void cancelAutoTranscription()}
             onGenerate={() => void generateAutoCaptions()}
             onLanguageChange={setTranscriptionLanguage}
             language={transcriptionLanguage}
