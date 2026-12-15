@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   CAPTION_STYLE_PRESETS,
-  addCaptionGaps,
   collectCaptionSnapPoints,
   createCaptionCue,
   fromSrtTimestamp,
@@ -84,16 +83,12 @@ test("SubRip import and export keep multiline text and chronological order", () 
   );
 });
 
-test("generated captions have a short visible pause without disturbing source starts", () => {
+test("active captions preserve real timing gaps between neighboring segments", () => {
   const cues = [
-    { id: "first", trackId: "captions-1", start: 1, end: 3, text: "First", styleId: "classic" },
-    { id: "second", trackId: "captions-1", start: 3, end: 4.5, text: "Second", styleId: "classic" },
-    { id: "third", trackId: "captions-2", start: 3, end: 4, text: "Other lane", styleId: "classic" },
+    { id: "before", trackId: "captions", start: 1, end: 2.2, text: "Before", styleId: "classic" },
+    { id: "after", trackId: "captions", start: 3.7, end: 5, text: "After", styleId: "classic" },
   ];
-  const spaced = addCaptionGaps(cues, 0.12);
-  assert.equal(spaced[0].start, 1);
-  assert.equal(spaced[0].end, 2.88);
-  assert.equal(spaced[1].start, 3);
-  assert.equal(spaced[1].end, 4.5);
-  assert.equal(spaced[2].end, 4);
+  assert.deepEqual(getActiveCaptionCues(cues, 2.5), []);
+  assert.deepEqual(getActiveCaptionCues(cues, 3).map((cue) => cue.id), []);
+  assert.deepEqual(getActiveCaptionCues(cues, 4).map((cue) => cue.id), ["after"]);
 });
