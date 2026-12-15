@@ -1,4 +1,6 @@
 import { MAX_IMAGE_OVERLAY_OFFSET_PERCENT, MAX_IMAGE_OVERLAY_SCALE, MIN_IMAGE_OVERLAY_SCALE } from "./timeline.ts";
+import { CAPTION_STYLE_PRESETS } from "./captions.ts";
+import type { CaptionCue, CaptionStyle } from "./captions.ts";
 import type { TimelineClip } from "./timeline.ts";
 import { MAX_CROP_ZOOM } from "./crop.ts";
 import type { CropTransform } from "./crop.ts";
@@ -15,7 +17,7 @@ export const PROJECT_VERSION = 1 as const;
 
 export type AspectRatio = "16:9" | "9:16" | "1:1" | "4:5";
 export type MediaKind = "video" | "image" | "audio";
-export type TrackKind = "video" | "overlay" | "audio";
+export type TrackKind = "video" | "overlay" | "audio" | "caption";
 
 export interface ProjectMedia {
   id: string;
@@ -79,6 +81,8 @@ export interface ProjectDocument {
   media: ProjectMedia[];
   tracks: ProjectTrack[];
   clips: TimelineClip[];
+  captions: CaptionCue[];
+  captionStyles: CaptionStyle[];
 }
 
 export function createEmptyProject(
@@ -105,6 +109,8 @@ export function createEmptyProject(
     media: [],
     tracks: [{ id: "track-video-main", name: "Video 1", kind: "video" }],
     clips: [],
+    captions: [],
+    captionStyles: CAPTION_STYLE_PRESETS.map((style) => ({ ...style })),
   };
 }
 
@@ -148,6 +154,10 @@ export function parseProjectDocument(serialized: string): ProjectDocument {
         : clip,
     );
   }
+  if (value.captions === undefined) value.captions = [];
+  if (value.captionStyles === undefined) {
+    value.captionStyles = CAPTION_STYLE_PRESETS.map((style) => ({ ...style }));
+  }
 
   if (
     typeof value.id !== "string" ||
@@ -170,21 +180,60 @@ export function parseProjectDocument(serialized: string): ProjectDocument {
     !Array.isArray(value.clips) ||
     !value.media.every(isProjectMedia) ||
     !value.tracks.every(isProjectTrack) ||
-    !value.clips.every(isTimelineClip)
+    !value.clips.every(isTimelineClip) ||
+    !Array.isArray(value.captions) ||
+    !value.captions.every(isCaptionCue) ||
+    !Array.isArray(value.captionStyles) ||
+    !value.captionStyles.every(isCaptionStyle)
   ) throw new Error("The project file is missing required or valid fields.");
 
   const media = value.media as ProjectMedia[];
   const tracks = value.tracks as ProjectTrack[];
   const clips = value.clips as TimelineClip[];
+  const captions = value.captions as CaptionCue[];
   const mediaIds = new Set(media.map((item) => item.id));
   const trackIds = new Set(tracks.map((item) => item.id));
+  const captionTrackIds = new Set(tracks.filter((track) => track.kind === "caption").map((track) => track.id));
+  const captionIds = new Set(captions.map((caption) => caption.id));
   if (
     mediaIds.size !== media.length ||
     trackIds.size !== tracks.length ||
-    !clips.every((clip) => mediaIds.has(clip.mediaId) && trackIds.has(clip.trackId ?? "track-video-main"))
-  ) throw new Error("The project timeline references missing or duplicate media or tracks.");
+    captionIds.size !== captions.length ||
+    !clips.every((clip) => mediaIds.has(clip.mediaId) && trackIds.has(clip.trackId ?? "track-video-main")) ||
+    !captions.every((caption) => captionTrackIds.has(caption.trackId))
+  ) throw new Error("The project timeline references missing or duplicate media, caption, or track data.");
 
   return value as unknown as ProjectDocument;
+}
+
+function isCaptionCue(value: unknown): value is CaptionCue {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.trackId === "string" &&
+    typeof value.start === "number" && Number.isFinite(value.start) && value.start >= 0 &&
+    typeof value.end === "number" && Number.isFinite(value.end) && value.end > value.start &&
+    typeof value.text === "string" &&
+    typeof value.styleId === "string"
+  );
+}
+function isCaptionStyle(value: unknown): value is CaptionStyle {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.name === "string" &&
+    typeof value.fontFamily === "string" &&
+    typeof value.fontSize === "number" && Number.isFinite(value.fontSize) && value.fontSize >= 8 && value.fontSize <= 160 &&
+    typeof value.color === "string" &&
+    typeof value.backgroundColor === "string" &&
+    typeof value.backgroundOpacity === "number" && Number.isFinite(value.backgroundOpacity) && value.backgroundOpacity >= 0 && value.backgroundOpacity <= 1 &&
+    typeof value.outlineColor === "string" &&
+    typeof value.outlineWidth === "number" && Number.isFinite(value.outlineWidth) && value.outlineWidth >= 0 && value.outlineWidth <= 12 &&
+    typeof value.bold === "boolean" &&
+    typeof value.italic === "boolean" &&
+    (value.alignment === "left" || value.alignment === "center" || value.alignment === "right") &&
+    typeof value.positionY === "number" && Number.isFinite(value.positionY) && value.positionY >= 5 && value.positionY <= 95
+  );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -226,7 +275,7 @@ function isProjectTrack(value: unknown): value is ProjectTrack {
     isRecord(value) &&
     typeof value.id === "string" &&
     typeof value.name === "string" &&
-    (value.kind === "video" || value.kind === "overlay" || value.kind === "audio") &&
+    (value.kind === "video" || value.kind === "overlay" || value.kind === "audio" || value.kind === "caption") &&
     (value.visible === undefined || typeof value.visible === "boolean") &&
     (value.audioEnabled === undefined || typeof value.audioEnabled === "boolean")
   );
