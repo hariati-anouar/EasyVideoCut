@@ -1,0 +1,546 @@
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter, Manager, State};
+use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
+
+pub const DEFAULT_MODEL_ID: &str = "base.en";
+const MODEL_SOURCE_COMMIT: &str = "5359861c739e955e79d9a303bcbc70fb988958b1";
+const MODEL_SOURCE_ROOT: &str =
+    "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1";
+
+#[derive(Clone, Copy)]
+struct ModelSpec {
+    id: &'static str,
+    label: &'static str,
+    description: &'static str,
+    filename: &'static str,
+    bytes: u64,
+    sha256: &'static str,
+    english_only: bool,
+}
+
+const MODEL_CATALOG: &[ModelSpec] = &[
+    ModelSpec {
+        id: "tiny.en",
+        label: "Tiny · English",
+        description: "Smallest and fastest. Useful for quick drafts; less accurate with names.",
+        filename: "ggml-tiny.en.bin",
+        bytes: 77_704_715,
+        sha256: "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f",
+        english_only: true,
+    },
+    ModelSpec {
+        id: "tiny",
+        label: "Tiny · Multilingual",
+        description: "Fastest multilingual option for short drafts.",
+        filename: "ggml-tiny.bin",
+        bytes: 77_691_713,
+        sha256: "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
+        english_only: false,
+    },
+    ModelSpec {
+        id: "base.en",
+        label: "Base · English",
+        description: "Recommended starting point: a good balance of speed and accuracy.",
+        filename: "ggml-base.en.bin",
+        bytes: 147_964_211,
+        sha256: "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002",
+        english_only: true,
+    },
+    ModelSpec {
+        id: "base",
+        label: "Base · Multilingual",
+        description: "Balanced multilingual model for common languages.",
+        filename: "ggml-base.bin",
+        bytes: 147_951_465,
+        sha256: "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
+        english_only: false,
+    },
+    ModelSpec {
+        id: "small.en",
+        label: "Small · English",
+        description: "Better wording and recognition, with a larger download and slower processing.",
+        filename: "ggml-small.en.bin",
+        bytes: 487_614_201,
+        sha256: "c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d",
+        english_only: true,
+    },
+    ModelSpec {
+        id: "small",
+        label: "Small · Multilingual",
+        description: "Higher multilingual accuracy; needs more disk space and processing time.",
+        filename: "ggml-small.bin",
+        bytes: 487_601_967,
+        sha256: "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+        english_only: false,
+    },
+];
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelInfo {
+    pub id: String,
+    pub label: String,
+    pub description: String,
+    pub size_bytes: u64,
+    pub english_only: bool,
+    pub downloaded: bool,
+    pub active: bool,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptionModelsInfo {
+    pub models: Vec<ModelInfo>,
+    pub active_model_id: String,
+    pub models_directory: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ModelDownloadProgress {
+    model_id: String,
+    received_bytes: u64,
+    total_bytes: u64,
+    done: bool,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TranscriptionProgress {
+    stage: String,
+    progress: f32,
+}
+
+#[derive(Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptionRequest {
+    pub media_path: String,
+    pub source_start: f64,
+    pub duration_seconds: f64,
+    pub model_id: String,
+    pub language: Option<String>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptionSegment {
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+}
+
+#[derive(Clone, Default)]
+pub struct TranscriptionState {
+    download_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
+    transcription_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
+}
+
+impl TranscriptionState {
+    fn begin_job(
+        slot: &Mutex<Option<Arc<AtomicBool>>>,
+        label: &str,
+    ) -> Result<Arc<AtomicBool>, String> {
+        let mut active = slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if active.is_some() {
+            return Err(format!("A {label} is already running."));
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        *active = Some(Arc::clone(&cancel));
+        Ok(cancel)
+    }
+
+    fn finish_job(
+        slot: &Mutex<Option<Arc<AtomicBool>>>,
+        completed: &Arc<AtomicBool>,
+    ) {
+        let mut active = slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if active.as_ref().is_some_and(|current| Arc::ptr_eq(current, completed)) {
+            *active = None;
+        }
+    }
+
+    pub fn cancel_download(&self) {
+        if let Some(flag) = self.download_cancel.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+        {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
+
+    pub fn cancel_transcription(&self) {
+        if let Some(flag) = self.transcription_cancel.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+        {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+fn model_by_id(id: &str) -> Result<&'static ModelSpec, String> {
+    MODEL_CATALOG
+        .iter()
+        .find(|model| model.id == id)
+        .ok_or_else(|| format!("Unknown transcription model: {id}"))
+}
+
+fn models_directory(app: &AppHandle) -> Result<PathBuf, String> {
+    let directory = app.path().app_data_dir()
+        .map_err(|error| format!("Could not locate application data: {error}"))?
+        .join("models")
+        .join("whisper");
+    fs::create_dir_all(&directory)
+        .map_err(|error| format!("Could not create model folder {}: {error}", directory.display()))?;
+    Ok(directory)
+}
+
+fn model_path(app: &AppHandle, model: &ModelSpec) -> Result<PathBuf, String> {
+    Ok(models_directory(app)?.join(model.filename))
+}
+
+fn active_model_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let directory = app.path().app_data_dir()
+        .map_err(|error| format!("Could not locate application data: {error}"))?
+        .join("transcription");
+    fs::create_dir_all(&directory)
+        .map_err(|error| format!("Could not create transcription settings folder: {error}"))?;
+    Ok(directory.join("active-model.txt"))
+}
+
+fn read_active_model_id(app: &AppHandle) -> String {
+    active_model_path(app)
+        .ok()
+        .and_then(|path| fs::read_to_string(path).ok())
+        .map(|value| value.trim().to_owned())
+        .filter(|id| MODEL_CATALOG.iter().any(|model| model.id == id))
+        .unwrap_or_else(|| DEFAULT_MODEL_ID.to_owned())
+}
+
+#[tauri::command]
+pub fn get_transcription_models(app: AppHandle) -> Result<TranscriptionModelsInfo, String> {
+    let directory = models_directory(&app)?;
+    let active_model_id = read_active_model_id(&app);
+    let models = MODEL_CATALOG.iter().map(|model| ModelInfo {
+        id: model.id.to_owned(),
+        label: model.label.to_owned(),
+        description: model.description.to_owned(),
+        size_bytes: model.bytes,
+        english_only: model.english_only,
+        downloaded: directory.join(model.filename).is_file(),
+        active: model.id == active_model_id,
+    }).collect();
+    Ok(TranscriptionModelsInfo {
+        models,
+        active_model_id,
+        models_directory: directory.to_string_lossy().into_owned(),
+    })
+}
+
+#[tauri::command]
+pub fn set_active_transcription_model(app: AppHandle, model_id: String) -> Result<(), String> {
+    let model = model_by_id(&model_id)?;
+    let path = model_path(&app, model)?;
+    if !path.is_file() {
+        return Err(format!("Download {} before selecting it.", model.label));
+    }
+    let settings_path = active_model_path(&app)?;
+    fs::write(&settings_path, model.id)
+        .map_err(|error| format!("Could not save the active model choice: {error}"))
+}
+
+#[tauri::command]
+pub fn delete_transcription_model(app: AppHandle, model_id: String) -> Result<(), String> {
+    let model = model_by_id(&model_id)?;
+    let path = model_path(&app, model)?;
+    if path.is_file() {
+        fs::remove_file(&path)
+            .map_err(|error| format!("Could not remove {}: {error}", model.label))?;
+    }
+    if read_active_model_id(&app) == model_id {
+        let replacement = MODEL_CATALOG
+            .iter()
+            .find(|candidate| candidate.id == DEFAULT_MODEL_ID)
+            .expect("default model is in the catalog");
+        let replacement_path = model_path(&app, replacement)?;
+        if replacement_path.is_file() {
+            fs::write(active_model_path(&app)?, replacement.id)
+                .map_err(|error| format!("Could not update the active model: {error}"))?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn download_transcription_model(
+    app: AppHandle,
+    state: State<'_, TranscriptionState>,
+    model_id: String,
+) -> Result<(), String> {
+    let state = state.inner().clone();
+    let cancel = TranscriptionState::begin_job(&state.download_cancel, "model download")?;
+    let worker_state = state.clone();
+    let worker_app = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let result = download_model(&worker_app, &model_id, &cancel);
+        TranscriptionState::finish_job(&worker_state.download_cancel, &cancel);
+        result
+    }).await.map_err(|error| format!("Model download task failed: {error}"))?;
+    result
+}
+
+#[tauri::command]
+pub fn cancel_transcription_model_download(state: State<'_, TranscriptionState>) {
+    state.cancel_download();
+}
+
+fn download_model(app: &AppHandle, model_id: &str, cancel: &Arc<AtomicBool>) -> Result<(), String> {
+    let model = model_by_id(model_id)?;
+    let destination = model_path(app, model)?;
+    if destination.is_file() {
+        return Ok(());
+    }
+    let partial = destination.with_extension("bin.part");
+    let _ = fs::remove_file(&partial);
+
+    let response = ureq::get(&format!("{MODEL_SOURCE_ROOT}/{}", model.filename))
+        .call()
+        .map_err(|error| format!("Could not download {}: {error}", model.label))?;
+    let total = response.header("Content-Length")
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(model.bytes);
+    let mut reader = response.into_reader();
+    let mut file = File::create(&partial)
+        .map_err(|error| format!("Could not create the model download: {error}"))?;
+    let mut hasher = Sha256::new();
+    let mut received = 0_u64;
+    let mut buffer = [0_u8; 128 * 1024];
+
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = fs::remove_file(&partial);
+            return Err("Model download cancelled.".to_owned());
+        }
+        let count = reader.read(&mut buffer)
+            .map_err(|error| format!("Model download interrupted: {error}"))?;
+        if count == 0 { break; }
+        file.write_all(&buffer[..count])
+            .map_err(|error| format!("Could not write the model file: {error}"))?;
+        hasher.update(&buffer[..count]);
+        received += count as u64;
+        let _ = app.emit("transcription-model-progress", ModelDownloadProgress {
+            model_id: model.id.to_owned(),
+            received_bytes: received,
+            total_bytes: total,
+            done: false,
+        });
+    }
+    file.flush().map_err(|error| format!("Could not finish writing the model: {error}"))?;
+    drop(file);
+
+    let digest = format!("{:x}", hasher.finalize());
+    if digest != model.sha256 {
+        let _ = fs::remove_file(&partial);
+        return Err(format!(
+            "The downloaded {} file failed its SHA-256 integrity check. Please retry.",
+            model.label
+        ));
+    }
+    if cancel.load(Ordering::Relaxed) {
+        let _ = fs::remove_file(&partial);
+        return Err("Model download cancelled.".to_owned());
+    }
+    fs::rename(&partial, &destination)
+        .map_err(|error| format!("Could not install {}: {error}", model.label))?;
+    let _ = app.emit("transcription-model-progress", ModelDownloadProgress {
+        model_id: model.id.to_owned(),
+        received_bytes: received,
+        total_bytes: total,
+        done: true,
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn transcribe_audio(
+    app: AppHandle,
+    state: State<'_, TranscriptionState>,
+    request: TranscriptionRequest,
+) -> Result<Vec<TranscriptionSegment>, String> {
+    let state = state.inner().clone();
+    let cancel = TranscriptionState::begin_job(&state.transcription_cancel, "transcription")?;
+    let worker_state = state.clone();
+    let worker_app = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let result = run_transcription(&worker_app, request, &cancel);
+        TranscriptionState::finish_job(&worker_state.transcription_cancel, &cancel);
+        result
+    }).await.map_err(|error| format!("Transcription task failed: {error}"))?;
+    result
+}
+
+#[tauri::command]
+pub fn cancel_transcription(state: State<'_, TranscriptionState>) {
+    state.cancel_transcription();
+}
+
+unsafe extern "C" fn abort_when_cancelled(user_data: *mut std::ffi::c_void) -> bool {
+    // The caller keeps this AtomicBool alive until Whisper's run has ended.
+    unsafe { (*(user_data as *const AtomicBool)).load(Ordering::Relaxed) }
+}
+
+fn run_transcription(
+    app: &AppHandle,
+    request: TranscriptionRequest,
+    cancel: &Arc<AtomicBool>,
+) -> Result<Vec<TranscriptionSegment>, String> {
+    if !request.source_start.is_finite() || request.source_start < 0.0 ||
+        !request.duration_seconds.is_finite() || request.duration_seconds <= 0.0 ||
+        request.duration_seconds > 6.0 * 60.0 * 60.0
+    {
+        return Err("Choose a valid clip range to transcribe.".to_owned());
+    }
+    let model = model_by_id(&request.model_id)?;
+    let model_path = model_path(app, model)?;
+    if !model_path.is_file() {
+        return Err(format!("Download {} before generating captions.", model.label));
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Transcription cancelled.".to_owned());
+    }
+
+    let _ = app.emit("transcription-progress", TranscriptionProgress {
+        stage: "Preparing audio".to_owned(),
+        progress: 0.02,
+    });
+    let media_path = Path::new(&request.media_path);
+    if !media_path.is_file() {
+        return Err("The selected source file could not be found.".to_owned());
+    }
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)
+        .map_err(|error| error.to_string())?.as_nanos();
+    let wav_path = std::env::temp_dir().join(format!(
+        "easyvideocut-transcription-{}-{stamp}.wav",
+        std::process::id()
+    ));
+    let extract = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-ss"])
+        .arg(format!("{:.6}", request.source_start))
+        .arg("-i")
+        .arg(media_path)
+        .arg("-t")
+        .arg(format!("{:.6}", request.duration_seconds))
+        .args(["-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-f", "wav"])
+        .arg(&wav_path)
+        .output()
+        .map_err(|error| format!("Could not start FFmpeg to prepare audio: {error}"))?;
+    if !extract.status.success() {
+        let _ = fs::remove_file(&wav_path);
+        return Err(format!(
+            "Could not read audio from this clip: {}",
+            String::from_utf8_lossy(&extract.stderr).lines().rev().take(8).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n")
+        ));
+    }
+
+    let samples = read_wav_samples(&wav_path);
+    let _ = fs::remove_file(&wav_path);
+    let samples = samples?;
+    if samples.is_empty() {
+        return Err("No audio samples were found in the selected clip.".to_owned());
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Transcription cancelled.".to_owned());
+    }
+
+    let _ = app.emit("transcription-progress", TranscriptionProgress {
+        stage: "Loading transcription model".to_owned(),
+        progress: 0.08,
+    });
+    let context_params = WhisperContextParameters::default();
+    let context = WhisperContext::new_with_params(
+        model_path.to_str().ok_or_else(|| "The model path is not valid UTF-8.".to_owned())?,
+        context_params,
+    ).map_err(|error| format!("Could not load {}: {error}", model.label))?;
+    let mut whisper_state = context.create_state()
+        .map_err(|error| format!("Could not initialize Whisper: {error}"))?;
+
+    let language = if model.english_only {
+        "en"
+    } else {
+        request.language.as_deref()
+            .filter(|value| !value.is_empty() && *value != "auto")
+            .unwrap_or("auto")
+    };
+    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 5 });
+    let threads = std::thread::available_parallelism()
+        .map(|count| count.get())
+        .unwrap_or(4)
+        .clamp(1, 8);
+    params.set_n_threads(threads as i32);
+    params.set_language(Some(language));
+    params.set_print_special(false);
+    params.set_print_progress(false);
+    params.set_print_realtime(false);
+    params.set_print_timestamps(false);
+    params.set_suppress_blank(true);
+    params.set_temperature(0.0);
+    params.set_temperature_inc(0.2);
+    unsafe {
+        params.set_abort_callback(Some(abort_when_cancelled));
+        params.set_abort_callback_user_data(Arc::as_ptr(cancel) as *mut std::ffi::c_void);
+    }
+    let progress_app = app.clone();
+    params.set_progress_callback_safe(move |percent| {
+        let _ = progress_app.emit("transcription-progress", TranscriptionProgress {
+            stage: "Transcribing audio".to_owned(),
+            progress: (0.1 + (percent.clamp(0, 100) as f32 / 100.0) * 0.88).clamp(0.1, 0.98),
+        });
+    });
+
+    if let Err(error) = whisper_state.full(params, &samples) {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Transcription cancelled.".to_owned());
+        }
+        return Err(format!("Whisper transcription failed: {error}"));
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Transcription cancelled.".to_owned());
+    }
+
+    let mut segments = Vec::new();
+    for segment in whisper_state.as_iter() {
+        let text = segment.to_str_lossy().unwrap_or_default().trim().to_owned();
+        let start = (segment.start_timestamp() as f64 / 100.0).clamp(0.0, request.duration_seconds);
+        let end = (segment.end_timestamp() as f64 / 100.0).clamp(start, request.duration_seconds);
+        if !text.is_empty() && end > start {
+            segments.push(TranscriptionSegment { start, end, text });
+        }
+    }
+    let _ = app.emit("transcription-progress", TranscriptionProgress {
+        stage: "Captions generated".to_owned(),
+        progress: 1.0,
+    });
+    Ok(segments)
+}
+
+fn read_wav_samples(path: &Path) -> Result<Vec<f32>, String> {
+    let mut reader = hound::WavReader::open(path)
+        .map_err(|error| format!("Could not read the prepared audio: {error}"))?;
+    let spec = reader.spec();
+    if spec.channels != 1 || spec.sample_rate != 16_000 || spec.bits_per_sample != 16 {
+        return Err("The prepared audio did not have the expected 16 kHz mono format.".to_owned());
+    }
+    reader.samples::<i16>()
+        .map(|sample| sample
+            .map(|value| value as f32 / 32768.0)
+            .map_err(|error| format!("Could not decode the prepared audio: {error}")))
+        .collect()
+}
