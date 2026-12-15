@@ -1,4 +1,5 @@
 import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 import {
@@ -64,6 +65,21 @@ import {
   type ExportResolution,
 } from "./core/export";
 
+import {
+  CAPTION_STYLE_PRESETS,
+  DEFAULT_CAPTION_STYLE_ID,
+  createCaptionCue,
+  getActiveCaptionCues,
+  getCaptionStyle,
+  type CaptionCue,
+  type CaptionStyle,
+} from "./core/captions";
+import CaptionsWorkspace, {
+  type CaptionModelOption,
+  type CaptionPanelSection,
+  type CaptionProgress,
+} from "./components/CaptionsWorkspace";
+
 type MediaItem = ProjectMedia & {
   url: string;
   path: string | null;
@@ -74,6 +90,12 @@ type MediaItem = ProjectMedia & {
 type ExportResponse = { outputPath: string; message: string };
 type RecentProject = { path: string; name: string; lastOpenedAt: string };
 type MediaToolsStatus = { ffmpegVersion: string; ffprobeVersion: string };
+type TranscriptionModelsResponse = {
+  models: CaptionModelOption[];
+  activeModelId: string;
+  modelsDirectory: string;
+};
+type NativeTranscriptionSegment = { start: number; end: number; text: string };
 type ExportSettings = {
   mode: ExportMode;
   resolution: ExportResolution;
@@ -291,6 +313,7 @@ export default function App() {
   const playheadDragRef = useRef(false);
   const mediaRef = useRef<MediaItem[]>([]);
   const clipsRef = useRef<TimelineClip[]>([]);
+  const captionsRef = useRef<CaptionCue[]>([]);
   const tracksRef = useRef<ProjectTrack[]>([initialTrack]);
   const videoRefs = useRef(new Map<string, HTMLVideoElement>());
   const audioRefs = useRef(new Map<string, HTMLAudioElement>());
@@ -298,10 +321,16 @@ export default function App() {
   const redoStackRef = useRef<TimelineClip[][]>([]);
   const [media, setMedia] = useState<MediaItem[]>([]);
   const [clips, setClips] = useState<TimelineClip[]>([]);
+  const [captions, setCaptions] = useState<CaptionCue[]>([]);
+  const [captionStyles, setCaptionStyles] = useState<CaptionStyle[]>(() => CAPTION_STYLE_PRESETS.map((style) => ({ ...style })));
   const [tracks, setTracks] = useState<ProjectTrack[]>([initialTrack]);
 
   const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
+  const [selectedCaptionId, setSelectedCaptionId] = useState<string | null>(null);
+  const [workspaceTab, setWorkspaceTab] = useState<"media" | "captions">("media");
+  const [captionSection, setCaptionSection] = useState<CaptionPanelSection>("captions");
+  const [defaultCaptionStyleId, setDefaultCaptionStyleId] = useState(DEFAULT_CAPTION_STYLE_ID);
   const [draggedClipId, setDraggedClipId] = useState<string | null>(null);
   const [clipDragPreview, setClipDragPreview] = useState<{
     clipId: string; timelineStart: number; sourceTrackId: string; targetTrackId: string;
@@ -335,14 +364,31 @@ export default function App() {
   const [showHome, setShowHome] = useState(true);
   const [hasActiveProject, setHasActiveProject] = useState(false);
   const [recentProjects, setRecentProjects] = useState<RecentProject[]>(() => readRecentProjects());
+  const [transcriptionModels, setTranscriptionModels] = useState<CaptionModelOption[]>([]);
+  const [activeTranscriptionModelId, setActiveTranscriptionModelId] = useState("base.en");
+  const [selectedTranscriptionModelId, setSelectedTranscriptionModelId] = useState("base.en");
+  const [transcriptionLanguage, setTranscriptionLanguage] = useState("auto");
+  const [isDownloadingModel, setIsDownloadingModel] = useState(false);
+  const [modelDownloadProgress, setModelDownloadProgress] = useState<CaptionProgress | null>(null);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [transcriptionProgress, setTranscriptionProgress] = useState<CaptionProgress | null>(null);
+  const [transcriptionError, setTranscriptionError] = useState("");
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
 
-  const duration = getTimelineDuration(clips);
+  const duration = Math.max(
+    getTimelineDuration(clips),
+    captions.reduce((end, caption) => Math.max(end, caption.end), 0),
+  );
   const clipsForTimelineLayout = clipResizePreview
     ? clips.map((clip) => clip.id === clipResizePreview.clipId ? clipResizePreview.clip : clip)
     : clips;
-  const timelineCanvasDuration = getTimelineCanvasDuration(clipsForTimelineLayout);
+  const captionEnd = captions.reduce((end, caption) => Math.max(end, caption.end), 0);
+  const timelineCanvasDuration = Math.max(
+    getTimelineCanvasDuration(clipsForTimelineLayout),
+    captionEnd + 30,
+    30,
+  );
   const timelineCanvasWidth = timelineTimeToPixels(timelineCanvasDuration, timelinePixelsPerSecond);
   const rulerStepSeconds = Math.max(5, Math.ceil(80 / timelinePixelsPerSecond / 5) * 5);
   const rulerTicks = Array.from(
@@ -350,6 +396,8 @@ export default function App() {
     (_, index) => index * rulerStepSeconds,
   );
   const selectedClip = clips.find((item) => item.id === selectedClipId) ?? null;
+  const selectedCaption = captions.find((item) => item.id === selectedCaptionId) ?? null;
+  const selectedCaptionStyle = getCaptionStyle(captionStyles, selectedCaption?.styleId ?? defaultCaptionStyleId);
   const selectedMedia = selectedClip ? media.find((item) => item.id === selectedClip.mediaId) ?? null : null;
   const selectedTrackKind = selectedClip
     ? tracks.find((track) => track.id === (selectedClip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.kind
@@ -357,7 +405,7 @@ export default function App() {
   const selectedTrackIsAudio = selectedTrackKind === "audio";
   const crop = selectedClip?.crop ?? DEFAULT_CROP_TRANSFORM;
   const orderedTracks = useMemo(() => [...tracks].sort((a, b) => {
-    const order: Record<TrackKind, number> = { video: 0, overlay: 1, audio: 2 };
+    const order: Record<TrackKind, number> = { video: 0, overlay: 1, caption: 2, audio: 3 };
     return order[a.kind] - order[b.kind];
   }), [tracks]);
   const timelineTracks = useMemo(() => {
@@ -374,6 +422,11 @@ export default function App() {
     .sort((a, b) => (orderedTracks.findIndex((track) => track.id === (a.trackId ?? DEFAULT_VIDEO_TRACK_ID)))
       - (orderedTracks.findIndex((track) => track.id === (b.trackId ?? DEFAULT_VIDEO_TRACK_ID)))),
   [clips, playhead, orderedTracks]);
+  const visibleCaptionTrackIds = useMemo(
+    () => new Set(tracks.filter((track) => track.kind === "caption" && track.visible !== false).map((track) => track.id)),
+    [tracks],
+  );
+  const activeCaptionCues = getActiveCaptionCues(captions, playhead, visibleCaptionTrackIds);
   const activeVisualClips = activeClips.filter((clip) => {
     const item = media.find((candidate) => candidate.id === clip.mediaId);
     const track = tracks.find((candidate) => candidate.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
@@ -1267,7 +1320,7 @@ export default function App() {
       let targetTrackId = drag.targetTrackId;
       if (drag.newTrack) {
         const nextTracks = [...tracksRef.current].sort((a, b) => {
-          const order: Record<TrackKind, number> = { video: 0, overlay: 1, audio: 2 };
+          const order: Record<TrackKind, number> = { video: 0, overlay: 1, caption: 2, audio: 3 };
           return order[a.kind] - order[b.kind];
         });
         const sourceIndex = nextTracks.findIndex((track) => track.id === drag.sourceTrackId);
