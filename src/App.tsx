@@ -1716,6 +1716,52 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    let unlistenDownload: (() => void) | undefined;
+    let unlistenTranscription: (() => void) | undefined;
+
+    void refreshTranscriptionModels().catch((error) => {
+      if (!disposed) setTranscriptionError(String(error));
+    });
+    void listen<{ modelId: string; receivedBytes: number; totalBytes: number; done: boolean }>(
+      "transcription-model-progress",
+      (event) => {
+        const payload = event.payload;
+        const progress = payload.totalBytes > 0
+          ? Math.min(1, payload.receivedBytes / payload.totalBytes)
+          : 0;
+        setModelDownloadProgress({
+          stage: payload.done ? "Model downloaded and verified" : "Downloading transcription model",
+          progress,
+          receivedBytes: payload.receivedBytes,
+          totalBytes: payload.totalBytes,
+        });
+      },
+    ).then((unlisten) => {
+      if (disposed) unlisten(); else unlistenDownload = unlisten;
+    }).catch((error) => {
+      if (!disposed) setTranscriptionError(String(error));
+    });
+    void listen<{ stage: string; progress: number }>("transcription-progress", (event) => {
+      setTranscriptionProgress({
+        stage: event.payload.stage,
+        progress: Math.max(0, Math.min(1, event.payload.progress)),
+      });
+    }).then((unlisten) => {
+      if (disposed) unlisten(); else unlistenTranscription = unlisten;
+    }).catch((error) => {
+      if (!disposed) setTranscriptionError(String(error));
+    });
+
+    return () => {
+      disposed = true;
+      unlistenDownload?.();
+      unlistenTranscription?.();
+    };
+  }, []);
+
+  useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       const isTextEntry = target && (
@@ -1727,7 +1773,10 @@ export default function App() {
 
       const key = event.key.toLowerCase();
       if (!event.ctrlKey && !event.metaKey && !event.altKey && (key === "delete" || key === "backspace")) {
-        if (selectedClipId) {
+        if (selectedCaptionId) {
+          event.preventDefault();
+          deleteSelectedCaption();
+        } else if (selectedClipId) {
           event.preventDefault();
           deleteSelectedClip();
         }
@@ -1750,7 +1799,117 @@ export default function App() {
     };
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, [historyState, projectName, projectId, projectCreatedAt, projectPath, exportSettings, selectedClipId, clips, playhead]);
+  }, [historyState, projectName, projectId, projectCreatedAt, projectPath, exportSettings, selectedClipId, selectedCaptionId, clips, captions, playhead]);
+
+  async function refreshTranscriptionModels() {
+    if (!isTauri()) return;
+    const info = await invoke<TranscriptionModelsResponse>("get_transcription_models");
+    setTranscriptionModels(info.models);
+    setActiveTranscriptionModelId(info.activeModelId);
+    setSelectedTranscriptionModelId((current) =>
+      info.models.some((model) => model.id === current) ? current : info.activeModelId,
+    );
+  }
+
+  async function activateTranscriptionModel() {
+    const selected = transcriptionModels.find((model) => model.id === selectedTranscriptionModelId);
+    if (!selected?.downloaded) {
+      setTranscriptionError("Download this model before selecting it.");
+      return;
+    }
+    try {
+      await invoke("set_active_transcription_model", { modelId: selectedTranscriptionModelId });
+      await refreshTranscriptionModels();
+      setTranscriptionError("");
+      setMessage(`${selected.label} is now the active transcription model.`);
+    } catch (error) {
+      setTranscriptionError(String(error));
+    }
+  }
+
+  async function downloadSelectedTranscriptionModel() {
+    if (!isTauri() || !selectedTranscriptionModelId) return;
+    setIsDownloadingModel(true);
+    setModelDownloadProgress({ stage: "Starting model download", progress: 0 });
+    setTranscriptionError("");
+    try {
+      await invoke("download_transcription_model", { modelId: selectedTranscriptionModelId });
+      await refreshTranscriptionModels();
+      setMessage("Transcription model downloaded and verified.");
+      setModelDownloadProgress({ stage: "Download complete", progress: 1 });
+    } catch (error) {
+      setTranscriptionError(String(error));
+      setModelDownloadProgress(null);
+    } finally {
+      setIsDownloadingModel(false);
+    }
+  }
+
+  async function generateAutoCaptions() {
+    if (!isTauri()) {
+      setTranscriptionError("Auto Captions are available in the desktop app.");
+      return;
+    }
+    if (!selectedClip || !selectedMedia || (selectedMedia.kind !== "video" && selectedMedia.kind !== "audio")) {
+      setTranscriptionError("Select a video or audio clip on the timeline first.");
+      return;
+    }
+    if (!selectedMedia.path) {
+      setTranscriptionError("Re-import this source with the desktop file picker before transcribing it.");
+      return;
+    }
+    const model = transcriptionModels.find((item) => item.id === selectedTranscriptionModelId);
+    if (!model?.downloaded) {
+      setTranscriptionError("Download the selected transcription model first.");
+      return;
+    }
+
+    setIsTranscribing(true);
+    setTranscriptionProgress({ stage: "Preparing audio", progress: 0 });
+    setTranscriptionError("");
+    setPlaying(false);
+    try {
+      if (activeTranscriptionModelId !== selectedTranscriptionModelId) {
+        await invoke("set_active_transcription_model", { modelId: selectedTranscriptionModelId });
+        setActiveTranscriptionModelId(selectedTranscriptionModelId);
+      }
+      const result = await invoke<NativeTranscriptionSegment[]>("transcribe_audio", {
+        request: {
+          mediaPath: selectedMedia.path,
+          sourceStart: selectedClip.sourceStart,
+          durationSeconds: getClipDuration(selectedClip),
+          modelId: selectedTranscriptionModelId,
+          language: transcriptionLanguage,
+        },
+      });
+      if (!result.length) {
+        setTranscriptionError("No speech was detected in the selected clip.");
+        return;
+      }
+      const track = ensureCaptionTrack();
+      const nextCaptions = result.map((segment) => {
+        const start = selectedClip.timelineStart + Math.max(0, segment.start);
+        return {
+          ...createCaptionCue(track.id, start, segment.text),
+          end: selectedClip.timelineStart + Math.max(segment.end, segment.start + 0.05),
+          styleId: defaultCaptionStyleId,
+        };
+      });
+      syncCaptions([...captionsRef.current, ...nextCaptions]);
+      setSelectedClipId(null);
+      setSelectedCaptionId(nextCaptions[0]?.id ?? null);
+      setWorkspaceTab("captions");
+      setCaptionSection("captions");
+      setTranscriptionProgress({ stage: "Captions generated", progress: 1 });
+      setMessage(`Generated ${nextCaptions.length} captions using ${model.label}.`);
+    } catch (error) {
+      setTranscriptionError(String(error));
+      setTranscriptionProgress(null);
+    } finally {
+      setIsTranscribing(false);
+      void refreshTranscriptionModels().catch(() => undefined);
+    }
+  }
 
   async function startExport() {
     if (!mediaTools.ready || !isTauri()) {
