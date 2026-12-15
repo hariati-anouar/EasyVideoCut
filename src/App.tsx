@@ -1726,159 +1726,6 @@ export default function App() {
             <div className="transport-right"><span>Canvas</span><strong>{ratio}</strong></div>
           </div>
 
-          <section className="timeline-panel">
-            <div className="timeline-header">
-              <div><strong>Timeline</strong><span className="timeline-subtitle">{clips.length} clips · {tracks.length} layers</span></div>
-              <div className="timeline-actions">
-                <button onClick={undoTimeline} disabled={!historyState.canUndo} title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
-                <button onClick={redoTimeline} disabled={!historyState.canRedo} title="Redo (Ctrl+Y)" aria-label="Redo">↷</button>
-                <button onClick={trimStart} disabled={!selectedClip} title="Trim start" aria-label="Trim start">◧</button>
-                <button onClick={splitAtPlayhead} disabled={!selectedClip} title="Split at playhead" aria-label="Split">✂</button>
-                <button onClick={trimEnd} disabled={!selectedClip} title="Trim end" aria-label="Trim end">◨</button>
-                <button
-                  type="button"
-                  className={snapEnabled ? "snap-toggle active" : "snap-toggle"}
-                  aria-pressed={snapEnabled}
-                  title={snapEnabled ? "Snapping is on · click to turn off" : "Snapping is off · click to turn on"}
-                  aria-label={snapEnabled ? "Turn snapping off" : "Turn snapping on"}
-                  onClick={() => setSnapEnabled((enabled) => !enabled)}
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M7 3v7a5 5 0 0 0 10 0V3" />
-                    <path d="M7 3H4v7a8 8 0 0 0 16 0V3h-3" />
-                    <path d="M4 6h3m10 0h3" />
-                  </svg>
-                </button>
-                <button className="delete-action" onClick={deleteSelectedClip} disabled={!selectedClip} title="Delete clip (Delete / Backspace)" aria-label="Delete clip">⌫</button>
-                <span className="toolbar-separator" />
-                <div className="timeline-zoom-controls" aria-label="Timeline zoom controls">
-                  <button type="button" onClick={() => setTimelinePixelsPerSecond((value) => Math.max(MIN_TIMELINE_PIXELS_PER_SECOND, Math.round((value / 1.25) * 2) / 2))} disabled={timelinePixelsPerSecond <= MIN_TIMELINE_PIXELS_PER_SECOND} title="Zoom out">−</button>
-                  <input
-                    aria-label="Timeline zoom"
-                    title="Timeline zoom"
-                    type="range"
-                    min={MIN_TIMELINE_PIXELS_PER_SECOND}
-                    max={MAX_TIMELINE_PIXELS_PER_SECOND}
-                    step="0.5"
-                    value={timelinePixelsPerSecond}
-                    onChange={(event) => setTimelinePixelsPerSecond(Number(event.target.value))}
-                  />
-                  <button type="button" onClick={() => setTimelinePixelsPerSecond((value) => Math.min(MAX_TIMELINE_PIXELS_PER_SECOND, Math.round((value * 1.25) * 2) / 2))} disabled={timelinePixelsPerSecond >= MAX_TIMELINE_PIXELS_PER_SECOND} title="Zoom in">＋</button>
-                </div>
-              </div>
-            </div>
-            <div className="timeline-scroll" ref={timelineScrollRef} onWheel={handleTimelineWheel}>
-              <div className="timeline-ruler" style={{ width: `${timelineCanvasWidth + TIMELINE_LABEL_WIDTH}px` }}>
-                <div className="ruler-label-spacer">TIME</div>
-                <div
-                  className="ruler-track"
-                  style={{ width: `${timelineCanvasWidth}px` }}
-                  onClick={(event) => updatePlayheadFromTrackPointer(event.clientX, event.currentTarget.getBoundingClientRect().left)}
-                >
-                  {rulerTicks.map((time) => <span
-                    className="ruler-tick"
-                    key={time}
-                    style={{ left: `${timelineTimeToPixels(time, timelinePixelsPerSecond)}px` }}
-                  >{formatTime(time)}</span>)}
-                </div>
-              </div>
-              <div className="track-list" style={{ width: `${timelineCanvasWidth + TIMELINE_LABEL_WIDTH}px` }}>
-                {timelineTracks.map((track) => {
-                  const isPendingTrack = track.id === clipDragPreview?.newTrack?.id;
-                  const rowClips = clips.filter((clip) =>
-                    (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === track.id,
-                  );
-                  const pendingClip = clipDragPreview &&
-                    clipDragPreview.targetTrackId === track.id &&
-                    clipDragPreview.targetTrackId !== clipDragPreview.sourceTrackId
-                    ? clips.find((clip) => clip.id === clipDragPreview.clipId)
-                    : null;
-                  const displayClips = pendingClip
-                    ? [...rowClips, { ...pendingClip, trackId: track.id }]
-                    : rowClips;
-                  return <div className={`track-area ${isPendingTrack ? "track-area-pending" : ""}`} key={track.id} data-track-id={track.id}>
-                    <div className="track-label">
-                      <span className="track-label-name">{isPendingTrack ? `NEW ${trackLabel(track)}` : trackLabel(track)}</span>
-                      {isPendingTrack ? <span className="track-pending-mark">＋</span> : <div className="track-controls">
-                        {track.kind !== "audio" && <button type="button" className={track.visible === false ? "track-control off" : "track-control"} title={track.visible === false ? "Show this track" : "Hide this track"} aria-label={track.visible === false ? "Show track" : "Hide track"} onClick={() => toggleTrackVisibility(track.id)}>
-                          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" />{track.visible === false && <path d="M4 4l16 16" />}</svg>
-                        </button>}
-                        {(track.kind === "video" || track.kind === "audio") && <button type="button" className={track.audioEnabled === false ? "track-control off" : "track-control"} title={track.audioEnabled === false ? "Enable track audio" : "Mute track audio"} aria-label={track.audioEnabled === false ? "Enable track audio" : "Mute track audio"} onClick={() => toggleTrackAudio(track.id)}>
-                          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9H3Z" />{track.audioEnabled === false ? <path d="m17 9 5 6m0-6-5 6" /> : <><path d="M16 9a4 4 0 0 1 0 6" /><path d="M18.5 6a8 8 0 0 1 0 12" /></>}</svg>
-                        </button>}
-                        <button type="button" className="track-control track-delete" title={`Delete ${track.name} and its clips`} aria-label={`Delete ${track.name}`} onClick={() => deleteTrack(track.id)}>
-                          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m3 3v7m6-7v7" /></svg>
-                        </button>
-                      </div>}
-                    </div>
-                    <div
-                      className={`track-content track-${track.kind} ${isPendingTrack ? "track-content-pending" : ""}`}
-                      data-track-id={track.id}
-                      style={{ width: `${timelineCanvasWidth}px` }}
-                      onClick={(event) => updatePlayheadFromTrackPointer(event.clientX, event.currentTarget.getBoundingClientRect().left)}
-                    >
-                      {displayClips.map((clip) => {
-                        const item = media.find((source) => source.id === clip.mediaId);
-                        if (!item) return null;
-                        const resizedClip = clipResizePreview?.clipId === clip.id ? clipResizePreview.clip : clip;
-                        const timelineStart = clipDragPreview?.clipId === clip.id ? clipDragPreview.timelineStart : resizedClip.timelineStart;
-                        const left = timelineTimeToPixels(timelineStart, timelinePixelsPerSecond);
-                        const clipDuration = getClipDuration(resizedClip);
-                        const width = timelineTimeToPixels(clipDuration, timelinePixelsPerSecond);
-                        return <button
-                          key={clip.id}
-                          type="button"
-                          className={`clip-block clip-${item.kind} ${selectedClipId === clip.id ? "selected" : ""} ${draggedClipId === clip.id ? "dragging" : ""}`}
-                          style={{ left: `${left}px`, width: `${Math.max(width, 7)}px` }}
-                          onPointerDown={(event) => beginClipDrag(event, clip)}
-                          onPointerMove={(event) => moveClipDragPointer(event, clip)}
-                          onPointerUp={(event) => finishClipDrag(event, clip)}
-                          onPointerCancel={(event) => finishClipDrag(event, clip)}
-                          onClick={(event) => event.stopPropagation()}
-                          title={`${item.fileName} · drag vertically to create a track, horizontally to move · ${formatTime(clipDuration)}`}
-                        >
-                          <span className="clip-film">{mediaIcon(item.kind)}</span>
-                          <span>{item.fileName}</span>
-                          <small>{formatTime(clipDuration)}</small>
-                          <span className="clip-resize-handle left"
-                            title="Drag to trim or extend the clip start" role="slider" aria-label="Clip start"
-                            aria-valuetext={formatTime(timelineStart)}
-                            onPointerDown={(event) => beginClipResize(event, resizedClip, "start")}
-                            onPointerMove={moveClipResize} onPointerUp={finishClipResize}
-                            onPointerCancel={finishClipResize} onClick={(event) => event.stopPropagation()} />
-                          <span className="clip-resize-handle right"
-                            title="Drag to trim or extend the clip end" role="slider" aria-label="Clip end"
-                            aria-valuetext={formatTime(getClipEnd(resizedClip))}
-                            onPointerDown={(event) => beginClipResize(event, resizedClip, "end")}
-                            onPointerMove={moveClipResize} onPointerUp={finishClipResize}
-                            onPointerCancel={finishClipResize} onClick={(event) => event.stopPropagation()} />
-                        </button>;
-                      })}
-                    </div>
-                  </div>;
-                })}
-              </div>
-              <div
-                className="timeline-playhead"
-                style={{
-                  left: `${TIMELINE_LABEL_WIDTH + timelineTimeToPixels(playhead, timelinePixelsPerSecond)}px`,
-                  height: `${28 + timelineTracks.length * 43 + Math.max(0, timelineTracks.length - 1) * 6}px`,
-                }}
-              >
-                <button
-                  type="button"
-                  className="timeline-playhead-handle"
-                  aria-label="Drag playhead"
-                  title={`${formatTime(playhead)} · Drag to seek`}
-                  onPointerDown={startPlayheadDrag}
-                  onPointerMove={movePlayheadDrag}
-                  onPointerUp={finishPlayheadDrag}
-                  onPointerCancel={finishPlayheadDrag}
-                />
-              </div>
-            </div>
-            <div className="status-message" role="status">{message}</div>
-          </section>
         </section>
 
         <aside className="inspector">
@@ -1944,6 +1791,176 @@ export default function App() {
           </> : <div className="inspector-empty">Select a clip on any layer to edit its timing and transform.</div>}
         </aside>
       </div>
+
+      <div
+        className="workspace-resize-handle"
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="Resize timeline area"
+        aria-valuemin={180}
+        aria-valuemax={Math.max(190, window.innerHeight - 330)}
+        aria-valuenow={timelinePanelHeight}
+        title="Drag up to expand the timeline, or down to expand the preview"
+        tabIndex={0}
+        onPointerDown={resizeTimelineFromPointerDown}
+        onPointerMove={resizeTimelineFromPointerMove}
+        onPointerUp={finishTimelineResize}
+        onPointerCancel={finishTimelineResize}
+        onKeyDown={handleTimelineResizeKeyDown}
+      />
+      <section className="timeline-panel" style={{ height: `${timelinePanelHeight}px` }}>
+          <div className="timeline-header">
+            <div><strong>Timeline</strong><span className="timeline-subtitle">{clips.length} clips · {tracks.length} layers</span></div>
+            <div className="timeline-actions">
+            <button onClick={undoTimeline} disabled={!historyState.canUndo} title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
+            <button onClick={redoTimeline} disabled={!historyState.canRedo} title="Redo (Ctrl+Y)" aria-label="Redo">↷</button>
+            <button onClick={trimStart} disabled={!selectedClip} title="Trim start" aria-label="Trim start">◧</button>
+            <button onClick={splitAtPlayhead} disabled={!selectedClip} title="Split at playhead" aria-label="Split">✂</button>
+            <button onClick={trimEnd} disabled={!selectedClip} title="Trim end" aria-label="Trim end">◨</button>
+            <button
+              type="button"
+              className={snapEnabled ? "snap-toggle active" : "snap-toggle"}
+              aria-pressed={snapEnabled}
+              title={snapEnabled ? "Snapping is on · click to turn off" : "Snapping is off · click to turn on"}
+              aria-label={snapEnabled ? "Turn snapping off" : "Turn snapping on"}
+              onClick={() => setSnapEnabled((enabled) => !enabled)}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M7 3v7a5 5 0 0 0 10 0V3" />
+              <path d="M7 3H4v7a8 8 0 0 0 16 0V3h-3" />
+              <path d="M4 6h3m10 0h3" />
+              </svg>
+            </button>
+            <button className="delete-action" onClick={deleteSelectedClip} disabled={!selectedClip} title="Delete clip (Delete / Backspace)" aria-label="Delete clip">⌫</button>
+            <span className="toolbar-separator" />
+            <div className="timeline-zoom-controls" aria-label="Timeline zoom controls">
+              <button type="button" onClick={() => setTimelinePixelsPerSecond((value) => Math.max(MIN_TIMELINE_PIXELS_PER_SECOND, Math.round((value / 1.25) * 2) / 2))} disabled={timelinePixelsPerSecond <= MIN_TIMELINE_PIXELS_PER_SECOND} title="Zoom out">−</button>
+              <input
+              aria-label="Timeline zoom"
+              title="Timeline zoom"
+              type="range"
+              min={MIN_TIMELINE_PIXELS_PER_SECOND}
+              max={MAX_TIMELINE_PIXELS_PER_SECOND}
+              step="0.5"
+              value={timelinePixelsPerSecond}
+              onChange={(event) => setTimelinePixelsPerSecond(Number(event.target.value))}
+              />
+              <button type="button" onClick={() => setTimelinePixelsPerSecond((value) => Math.min(MAX_TIMELINE_PIXELS_PER_SECOND, Math.round((value * 1.25) * 2) / 2))} disabled={timelinePixelsPerSecond >= MAX_TIMELINE_PIXELS_PER_SECOND} title="Zoom in">＋</button>
+            </div>
+            </div>
+          </div>
+          <div className="timeline-scroll" ref={timelineScrollRef} onWheel={handleTimelineWheel}>
+            <div className="timeline-ruler" style={{ width: `${timelineCanvasWidth + TIMELINE_LABEL_WIDTH}px` }}>
+            <div className="ruler-label-spacer">TIME</div>
+            <div
+              className="ruler-track"
+              style={{ width: `${timelineCanvasWidth}px` }}
+              onClick={(event) => updatePlayheadFromTrackPointer(event.clientX, event.currentTarget.getBoundingClientRect().left)}
+            >
+              {rulerTicks.map((time) => <span
+              className="ruler-tick"
+              key={time}
+              style={{ left: `${timelineTimeToPixels(time, timelinePixelsPerSecond)}px` }}
+              >{formatTime(time)}</span>)}
+            </div>
+            </div>
+            <div className="track-list" style={{ width: `${timelineCanvasWidth + TIMELINE_LABEL_WIDTH}px` }}>
+            {timelineTracks.map((track) => {
+              const isPendingTrack = track.id === clipDragPreview?.newTrack?.id;
+              const rowClips = clips.filter((clip) =>
+              (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === track.id,
+              );
+              const pendingClip = clipDragPreview &&
+              clipDragPreview.targetTrackId === track.id &&
+              clipDragPreview.targetTrackId !== clipDragPreview.sourceTrackId
+              ? clips.find((clip) => clip.id === clipDragPreview.clipId)
+              : null;
+              const displayClips = pendingClip
+              ? [...rowClips, { ...pendingClip, trackId: track.id }]
+              : rowClips;
+              return <div className={`track-area ${isPendingTrack ? "track-area-pending" : ""}`} key={track.id} data-track-id={track.id}>
+              <div className="track-label">
+                <span className="track-label-name">{isPendingTrack ? `NEW ${trackLabel(track)}` : trackLabel(track)}</span>
+                {isPendingTrack ? <span className="track-pending-mark">＋</span> : <div className="track-controls">
+                {track.kind !== "audio" && <button type="button" className={track.visible === false ? "track-control off" : "track-control"} title={track.visible === false ? "Show this track" : "Hide this track"} aria-label={track.visible === false ? "Show track" : "Hide track"} onClick={() => toggleTrackVisibility(track.id)}>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" />{track.visible === false && <path d="M4 4l16 16" />}</svg>
+                </button>}
+                {(track.kind === "video" || track.kind === "audio") && <button type="button" className={track.audioEnabled === false ? "track-control off" : "track-control"} title={track.audioEnabled === false ? "Enable track audio" : "Mute track audio"} aria-label={track.audioEnabled === false ? "Enable track audio" : "Mute track audio"} onClick={() => toggleTrackAudio(track.id)}>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9H3Z" />{track.audioEnabled === false ? <path d="m17 9 5 6m0-6-5 6" /> : <><path d="M16 9a4 4 0 0 1 0 6" /><path d="M18.5 6a8 8 0 0 1 0 12" /></>}</svg>
+                </button>}
+                <button type="button" className="track-control track-delete" title={`Delete ${track.name} and its clips`} aria-label={`Delete ${track.name}`} onClick={() => deleteTrack(track.id)}>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m3 3v7m6-7v7" /></svg>
+                </button>
+                </div>}
+              </div>
+              <div
+                className={`track-content track-${track.kind} ${isPendingTrack ? "track-content-pending" : ""}`}
+                data-track-id={track.id}
+                style={{ width: `${timelineCanvasWidth}px` }}
+                onClick={(event) => updatePlayheadFromTrackPointer(event.clientX, event.currentTarget.getBoundingClientRect().left)}
+              >
+                {displayClips.map((clip) => {
+                const item = media.find((source) => source.id === clip.mediaId);
+                if (!item) return null;
+                const resizedClip = clipResizePreview?.clipId === clip.id ? clipResizePreview.clip : clip;
+                const timelineStart = clipDragPreview?.clipId === clip.id ? clipDragPreview.timelineStart : resizedClip.timelineStart;
+                const left = timelineTimeToPixels(timelineStart, timelinePixelsPerSecond);
+                const clipDuration = getClipDuration(resizedClip);
+                const width = timelineTimeToPixels(clipDuration, timelinePixelsPerSecond);
+                return <button
+                  key={clip.id}
+                  type="button"
+                  className={`clip-block clip-${item.kind} ${selectedClipId === clip.id ? "selected" : ""} ${draggedClipId === clip.id ? "dragging" : ""}`}
+                  style={{ left: `${left}px`, width: `${Math.max(width, 7)}px` }}
+                  onPointerDown={(event) => beginClipDrag(event, clip)}
+                  onPointerMove={(event) => moveClipDragPointer(event, clip)}
+                  onPointerUp={(event) => finishClipDrag(event, clip)}
+                  onPointerCancel={(event) => finishClipDrag(event, clip)}
+                  onClick={(event) => event.stopPropagation()}
+                  title={`${item.fileName} · drag vertically to create a track, horizontally to move · ${formatTime(clipDuration)}`}
+                >
+                  <span className="clip-film">{mediaIcon(item.kind)}</span>
+                  <span>{item.fileName}</span>
+                  <small>{formatTime(clipDuration)}</small>
+                  <span className="clip-resize-handle left"
+                  title="Drag to trim or extend the clip start" role="slider" aria-label="Clip start"
+                  aria-valuetext={formatTime(timelineStart)}
+                  onPointerDown={(event) => beginClipResize(event, resizedClip, "start")}
+                  onPointerMove={moveClipResize} onPointerUp={finishClipResize}
+                  onPointerCancel={finishClipResize} onClick={(event) => event.stopPropagation()} />
+                  <span className="clip-resize-handle right"
+                  title="Drag to trim or extend the clip end" role="slider" aria-label="Clip end"
+                  aria-valuetext={formatTime(getClipEnd(resizedClip))}
+                  onPointerDown={(event) => beginClipResize(event, resizedClip, "end")}
+                  onPointerMove={moveClipResize} onPointerUp={finishClipResize}
+                  onPointerCancel={finishClipResize} onClick={(event) => event.stopPropagation()} />
+                </button>;
+                })}
+              </div>
+              </div>;
+            })}
+            </div>
+            <div
+            className="timeline-playhead"
+            style={{
+              left: `${TIMELINE_LABEL_WIDTH + timelineTimeToPixels(playhead, timelinePixelsPerSecond)}px`,
+              height: `${28 + timelineTracks.length * 43 + Math.max(0, timelineTracks.length - 1) * 6}px`,
+            }}
+            >
+            <button
+              type="button"
+              className="timeline-playhead-handle"
+              aria-label="Drag playhead"
+              title={`${formatTime(playhead)} · Drag to seek`}
+              onPointerDown={startPlayheadDrag}
+              onPointerMove={movePlayheadDrag}
+              onPointerUp={finishPlayheadDrag}
+              onPointerCancel={finishPlayheadDrag}
+            />
+            </div>
+          </div>
+          <div className="status-message" role="status">{message}</div>
+          </section>
 
       <footer className="app-footer">
         <span>EasyVideoCut <b>0.1.0</b></span>
