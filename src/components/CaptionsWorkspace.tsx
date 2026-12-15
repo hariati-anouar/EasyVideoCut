@@ -44,6 +44,9 @@ type Props = {
   transcriptionProgress: CaptionProgress | null;
   error: string;
   onAddCaption: () => void;
+  onImportSrt: () => void;
+  onExportSrt: () => void;
+  canExportSrt: boolean;
   onSelectCaption: (caption: CaptionCue) => void;
   onSelectStyle: (styleId: string) => void;
 };
@@ -84,7 +87,11 @@ export default function CaptionsWorkspace(props: Props) {
       {props.section === "captions" && <>
         <div className="caption-panel-toolbar">
           <div><strong>Subtitle list</strong><small>Timed text on your timeline</small></div>
-          <button type="button" className="caption-add-button" onClick={props.onAddCaption}>＋ Add caption</button>
+          <div className="caption-list-actions">
+            <button type="button" className="caption-small-action" onClick={props.onImportSrt} disabled={!props.isDesktop}>Import SRT</button>
+            <button type="button" className="caption-small-action" onClick={props.onExportSrt} disabled={!props.isDesktop || !props.canExportSrt}>Export SRT</button>
+            <button type="button" className="caption-add-button" onClick={props.onAddCaption}>＋ Add caption</button>
+          </div>
         </div>
         <div className="caption-cue-list">
           {sortedCaptions.length ? sortedCaptions.map((caption, index) => (
