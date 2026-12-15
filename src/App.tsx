@@ -72,6 +72,7 @@ type MediaItem = ProjectMedia & {
   thumbnailUrl?: string;
 };
 type ExportResponse = { outputPath: string; message: string };
+type RecentProject = { path: string; name: string; lastOpenedAt: string };
 type MediaToolsStatus = { ffmpegVersion: string; ffprobeVersion: string };
 type ExportSettings = {
   mode: ExportMode;
@@ -122,6 +123,8 @@ type PreviewTransformDrag = {
 };
 
 const ratios: AspectRatio[] = ["16:9", "9:16", "1:1", "4:5"];
+const RECENT_PROJECTS_STORAGE_KEY = "easyvideocut.recent-projects.v1";
+const MAX_RECENT_PROJECTS = 12;
 const TIMELINE_LABEL_WIDTH = 140;
 const PREVIEW_CENTER_SNAP_THRESHOLD_PX = 8;
 const initialTrack: ProjectTrack = { id: DEFAULT_VIDEO_TRACK_ID, name: "Video 1", kind: "video", visible: true, audioEnabled: true };
@@ -138,6 +141,34 @@ function mediaKindFromFile(file: File): MediaKind | null {
   if (file.type.startsWith("audio/")) return "audio";
   return null;
 }
+function readRecentProjects(): RecentProject[] {
+  try {
+    const stored = window.localStorage.getItem(RECENT_PROJECTS_STORAGE_KEY);
+    if (!stored) return [];
+    const parsed: unknown = JSON.parse(stored);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is RecentProject =>
+      item !== null && typeof item === "object" &&
+      typeof item.path === "string" &&
+      typeof item.name === "string" &&
+      typeof item.lastOpenedAt === "string"
+    ).slice(0, MAX_RECENT_PROJECTS);
+  } catch {
+    return [];
+  }
+}
+
+function getRecentProjectLocation(path: string): string {
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  return parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : path;
+}
+
+function formatRecentProjectDate(value: string): string {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "Recently opened";
+  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(date);
+}
+
 function mediaKindFromName(name: string): MediaKind {
   const extension = name.split(".").pop()?.toLowerCase() ?? "";
   if (["png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff"].includes(extension)) return "image";
@@ -301,6 +332,9 @@ export default function App() {
   const [projectId, setProjectId] = useState<string | null>(null);
   const [projectCreatedAt, setProjectCreatedAt] = useState<string | null>(null);
   const [projectPath, setProjectPath] = useState<string | null>(null);
+  const [showHome, setShowHome] = useState(true);
+  const [hasActiveProject, setHasActiveProject] = useState(false);
+  const [recentProjects, setRecentProjects] = useState<RecentProject[]>(() => readRecentProjects());
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
 
@@ -790,6 +824,57 @@ export default function App() {
     setMessage("Redo complete.");
   }
 
+  function persistRecentProjects(next: RecentProject[]) {
+    setRecentProjects(next);
+    try {
+      window.localStorage.setItem(RECENT_PROJECTS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Recent-project history is optional; project files remain the source of truth.
+    }
+  }
+
+  function rememberRecentProject(path: string, name: string) {
+    const next: RecentProject[] = [
+      { path, name, lastOpenedAt: new Date().toISOString() },
+      ...recentProjects.filter((item) => item.path.toLowerCase() !== path.toLowerCase()),
+    ].slice(0, MAX_RECENT_PROJECTS);
+    persistRecentProjects(next);
+  }
+
+  function removeRecentProject(path: string) {
+    persistRecentProjects(recentProjects.filter((item) => item.path.toLowerCase() !== path.toLowerCase()));
+  }
+
+  function confirmProjectReplacement(): boolean {
+    if (!hasActiveProject || (mediaRef.current.length === 0 && clipsRef.current.length === 0)) return true;
+    return window.confirm("Opening a different project or starting a new one will replace the current workspace. Save first if you need to keep these changes.");
+  }
+
+  function startNewProject() {
+    if (!confirmProjectReplacement()) return;
+    for (const item of mediaRef.current) {
+      if (item.url.startsWith("blob:")) URL.revokeObjectURL(item.url);
+    }
+    resetProjectState([], [], [initialTrack]);
+    setProjectName("Untitled project");
+    setProjectId(null);
+    setProjectCreatedAt(null);
+    setProjectPath(null);
+    setRatio("16:9");
+    setExportSettings({
+      mode: "video",
+      resolution: "original",
+      fps: "original",
+      customFps: 30,
+      format: "mp4",
+      audioFormat: "mp3",
+    });
+    setTimelinePixelsPerSecond(TIMELINE_PIXELS_PER_SECOND);
+    setHasActiveProject(true);
+    setShowHome(false);
+    setMessage("New project ready. Import video, images, or audio to start editing.");
+  }
+
   function buildProjectDocument(): ProjectDocument {
     const now = new Date().toISOString();
     const project = createEmptyProject(projectName, projectId ?? undefined, projectCreatedAt ?? now);
@@ -835,24 +920,16 @@ export default function App() {
       setProjectId(project.id);
       setProjectCreatedAt(project.createdAt);
       setProjectPath(path);
+      setHasActiveProject(true);
+      rememberRecentProject(path, project.name);
       setMessage("Project saved: " + path);
     } catch (error) {
       setMessage("Could not save project: " + String(error));
     }
   }
 
-  async function openProject() {
-    if (!isTauri()) {
-      setMessage("Opening project files is available in the desktop app.");
-      return;
-    }
+  async function restoreProjectFromPath(selectedPath: string): Promise<boolean> {
     try {
-      const selectedPath = await open({
-        multiple: false,
-        directory: false,
-        filters: [{ name: "EasyVideoCut project", extensions: ["evc"] }],
-      });
-      if (typeof selectedPath !== "string") return;
       const contents = await invoke<string>("load_project_file", { path: selectedPath });
       const project = parseProjectDocument(contents);
       const restoredMedia = await Promise.all(project.media.map(async (source) => {
@@ -899,10 +976,40 @@ export default function App() {
         format: project.settings.exportFormat,
         audioFormat: project.settings.audioFormat,
       });
+      setHasActiveProject(true);
+      setShowHome(false);
+      rememberRecentProject(selectedPath, project.name);
       setMessage("Project opened: " + project.name);
+      return true;
+    } catch (error) {
+      setMessage("Could not open project: " + String(error));
+      return false;
+    }
+  }
+
+  async function openProject() {
+    if (!isTauri()) {
+      setMessage("Opening project files is available in the desktop app.");
+      return;
+    }
+    if (!confirmProjectReplacement()) return;
+    try {
+      const selectedPath = await open({
+        multiple: false,
+        directory: false,
+        filters: [{ name: "EasyVideoCut project", extensions: ["evc"] }],
+      });
+      if (typeof selectedPath !== "string") return;
+      await restoreProjectFromPath(selectedPath);
     } catch (error) {
       setMessage("Could not open project: " + String(error));
     }
+  }
+
+  async function openRecentProject(path: string) {
+    if (!confirmProjectReplacement()) return;
+    const restored = await restoreProjectFromPath(path);
+    if (!restored) removeRecentProject(path);
   }
 
   function getSnapThresholdSeconds() {
