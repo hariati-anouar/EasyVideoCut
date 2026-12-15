@@ -350,8 +350,7 @@ export default function App() {
     listElement: HTMLDivElement;
     startClientX: number;
     startClientY: number;
-    startX: number;
-    startY: number;
+    scrollElement: HTMLDivElement;
     moved: boolean;
   } | null>(null);
   const suppressTimelineClickRef = useRef(false);
@@ -1423,20 +1422,20 @@ export default function App() {
   function beginCaptionMarquee(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return;
     const target = event.target as HTMLElement;
-    if (target.closest(".track-label, .track-control, .clip-block, .caption-timeline-block, .clip-resize-handle, .caption-resize-handle")) return;
-    const listElement = event.currentTarget;
+    if (target.closest(".timeline-ruler, .track-label, .track-control, .clip-block, .caption-timeline-block, .clip-resize-handle, .caption-resize-handle, .timeline-playhead-handle")) return;
+    const scrollElement = event.currentTarget;
+    const listElement = scrollElement.querySelector<HTMLDivElement>(".track-list");
+    if (!listElement) return;
     event.preventDefault();
-    const bounds = listElement.getBoundingClientRect();
     captionMarqueeRef.current = {
       pointerId: event.pointerId,
       listElement,
+      scrollElement,
       startClientX: event.clientX,
       startClientY: event.clientY,
-      startX: event.clientX - bounds.left,
-      startY: event.clientY - bounds.top,
       moved: false,
     };
-    event.currentTarget.setPointerCapture(event.pointerId);
+    scrollElement.setPointerCapture(event.pointerId);
   }
 
   function moveCaptionMarquee(event: ReactPointerEvent<HTMLDivElement>) {
@@ -1447,14 +1446,11 @@ export default function App() {
     if (!drag.moved && Math.abs(deltaX) < 4 && Math.abs(deltaY) < 4) return;
     drag.moved = true;
     event.preventDefault();
-    const bounds = drag.listElement.getBoundingClientRect();
-    const currentX = event.clientX - bounds.left;
-    const currentY = event.clientY - bounds.top;
     setCaptionMarqueeRect({
-      left: Math.min(drag.startX, currentX),
-      top: Math.min(drag.startY, currentY),
-      width: Math.abs(currentX - drag.startX),
-      height: Math.abs(currentY - drag.startY),
+      left: Math.min(drag.startClientX, event.clientX),
+      top: Math.min(drag.startClientY, event.clientY),
+      width: Math.abs(event.clientX - drag.startClientX),
+      height: Math.abs(event.clientY - drag.startClientY),
     });
   }
 
@@ -1501,8 +1497,8 @@ export default function App() {
     }
     captionMarqueeRef.current = null;
     setCaptionMarqueeRect(null);
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
+    if (drag.scrollElement.hasPointerCapture(event.pointerId)) {
+      drag.scrollElement.releasePointerCapture(event.pointerId);
     }
   }
 
@@ -1511,8 +1507,8 @@ export default function App() {
     if (!drag || drag.pointerId !== event.pointerId) return;
     captionMarqueeRef.current = null;
     setCaptionMarqueeRect(null);
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
+    if (drag.scrollElement.hasPointerCapture(event.pointerId)) {
+      drag.scrollElement.releasePointerCapture(event.pointerId);
     }
   }
 
@@ -3310,7 +3306,15 @@ export default function App() {
               <button type="button" onClick={() => setTimelinePixelsPerSecond((value) => Math.min(MAX_TIMELINE_PIXELS_PER_SECOND, Math.round((value * 1.25) * 2) / 2))} disabled={timelinePixelsPerSecond >= MAX_TIMELINE_PIXELS_PER_SECOND} title="Zoom in">＋</button>
             </div>
           </div>
-          <div className="timeline-scroll" ref={timelineScrollRef} onWheel={handleTimelineWheel}>
+          <div
+            className="timeline-scroll"
+            ref={timelineScrollRef}
+            onWheel={handleTimelineWheel}
+            onPointerDown={beginCaptionMarquee}
+            onPointerMove={moveCaptionMarquee}
+            onPointerUp={finishCaptionMarquee}
+            onPointerCancel={cancelCaptionMarquee}
+          >
             <div className="timeline-ruler" style={{ width: `${timelineCanvasWidth + TIMELINE_LABEL_WIDTH}px` }}>
             <div className="ruler-label-spacer">TIME</div>
             <div
@@ -3328,10 +3332,6 @@ export default function App() {
             <div
               className="track-list"
               style={{ width: `${timelineCanvasWidth + TIMELINE_LABEL_WIDTH}px` }}
-              onPointerDown={beginCaptionMarquee}
-              onPointerMove={moveCaptionMarquee}
-              onPointerUp={finishCaptionMarquee}
-              onPointerCancel={cancelCaptionMarquee}
             >
             {timelineTracks.map((track) => {
               const isPendingTrack = track.id === clipDragPreview?.newTrack?.id
