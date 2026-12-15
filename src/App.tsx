@@ -728,7 +728,7 @@ export default function App() {
       });
       syncCaptions(nextCaptions);
     }
-    const primary = captionsRef.current.find((caption) => caption.id === selectedCaptionId)
+    const primary = selectedCues.find((caption) => caption.id === selectedCaptionId)
       ?? selectedCues[0];
     if (primary) setDefaultCaptionStyleId(replacements.get(primary.styleId) ?? primary.styleId);
   }
@@ -1515,9 +1515,12 @@ export default function App() {
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     if (!selectedCaptionIds.includes(caption.id)) selectCaption(caption);
+    // Selecting in "selected only" mode may clone its style. Drag the latest
+    // cue from the ref so the subsequent timing/track update keeps that clone.
+    const dragCaption = captionsRef.current.find((item) => item.id === caption.id) ?? caption;
     const row = event.currentTarget.closest<HTMLElement>(".track-area");
     const rowBounds = row?.getBoundingClientRect();
-    const sourceTrackId = caption.trackId;
+    const sourceTrackId = dragCaption.trackId;
     captionDragRef.current = {
       captionId: caption.id,
       startX: event.clientX,
@@ -1527,13 +1530,13 @@ export default function App() {
       targetTrackId: sourceTrackId,
       newTrack: null,
       insertBefore: false,
-      initialCaption: caption,
-      nextCaption: caption,
+      initialCaption: dragCaption,
+      nextCaption: dragCaption,
       moved: false,
     };
     setWorkspaceTab("captions");
     setCaptionSection("captions");
-    setCaptionTimelinePreview(caption);
+    setCaptionTimelinePreview(dragCaption);
     setCaptionDragPreview(null);
     suppressCaptionClickRef.current = false;
   }
