@@ -381,3 +381,6 @@
 .caption-alignment-controls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
 .caption-alignment-controls button{border:1px solid #3c4150;border-radius:5px;background:#242832;color:#aeb4c1;padding:7px 4px;font-size:8px}
 .caption-alignment-controls button.selected{border-color:#8175ca;background:#332f4b;color:#ddd6ff}
+
+.caption-remove-model{width:100%;margin-top:7px;border:1px solid #57404a;border-radius:7px;background:#2d2229;color:#d9a6ac;padding:8px;font-size:9px;font-weight:600}
+.caption-remove-model:hover:not(:disabled){border-color:#8b5662;background:#3d2932;color:#f0c0c4}
