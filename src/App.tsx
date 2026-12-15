@@ -407,7 +407,6 @@ export default function App() {
   );
   const selectedClip = clips.find((item) => item.id === selectedClipId) ?? null;
   const selectedCaption = captions.find((item) => item.id === selectedCaptionId) ?? null;
-  const selectedCaptionStyle = getCaptionStyle(captionStyles, selectedCaption?.styleId ?? defaultCaptionStyleId);
   const selectedMedia = selectedClip ? media.find((item) => item.id === selectedClip.mediaId) ?? null : null;
   const selectedTrackKind = selectedClip
     ? tracks.find((track) => track.id === (selectedClip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.kind
@@ -669,14 +668,12 @@ export default function App() {
     };
     syncCaptions([...captionsRef.current, cue]);
     setSelectedCaptionId(cue.id);
-    setSelectedClipId(null);
     setWorkspaceTab("captions");
     setCaptionSection("captions");
     setMessage("Caption added. Edit its text and timing in the Inspector.");
   }
   function selectCaption(caption: CaptionCue) {
     setSelectedCaptionId(caption.id);
-    setSelectedClipId(null);
     setPlayhead(caption.start);
     setWorkspaceTab("captions");
     setCaptionSection("captions");
@@ -701,10 +698,6 @@ export default function App() {
   function chooseCaptionStyle(styleId: string) {
     setDefaultCaptionStyleId(styleId);
     if (selectedCaptionId) updateCaption(selectedCaptionId, { styleId });
-  }
-  function applyCaptionStyleToAll(styleId: string) {
-    setDefaultCaptionStyleId(styleId);
-    syncCaptions(captionsRef.current.map((caption) => ({ ...caption, styleId })));
   }
   function syncHistoryState() {
     setHistoryState({
@@ -1037,6 +1030,7 @@ export default function App() {
     project.clips = clipsRef.current;
     project.captions = captionsRef.current;
     project.captionStyles = captionStyles;
+    project.defaultCaptionStyleId = defaultCaptionStyleId;
     return project;
   }
 
@@ -1097,9 +1091,7 @@ export default function App() {
       }
       resetProjectState(restoredMedia, restoredClips, restoredTracks, project.captions);
       setCaptionStyles(project.captionStyles);
-      setDefaultCaptionStyleId(project.captionStyles.some((style) => style.id === defaultCaptionStyleId)
-        ? defaultCaptionStyleId
-        : DEFAULT_CAPTION_STYLE_ID);
+      setDefaultCaptionStyleId(project.defaultCaptionStyleId);
       for (const item of restoredMedia) {
         if (item.kind !== "video") continue;
         void createVideoThumbnail(item.url).then((thumbnailUrl) => {
