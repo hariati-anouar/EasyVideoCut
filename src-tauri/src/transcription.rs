@@ -487,6 +487,17 @@ fn apply_worker_output(
     }
 }
 
+fn unexpected_worker_exit_message(stage: &str, exit_code: Option<i32>) -> String {
+    if cfg!(target_os = "windows") && exit_code == Some(-1_073_741_795) {
+        return format!(
+            "Whisper worker hit Windows STATUS_ILLEGAL_INSTRUCTION (0xC000001D) during '{stage}'. The native CPU backend may be using instructions this PC does not support. Rebuild with the portable AVX2 baseline and reinstall."
+        );
+    }
+    format!(
+        "Whisper worker exited unexpectedly during '{stage}' (exit code: {exit_code:?}). EasyVideoCut stayed open."
+    )
+}
+
 fn run_transcription_worker(
     app: &AppHandle,
     payload: WorkerRequest,
@@ -565,10 +576,7 @@ fn run_transcription_worker(
                         apply_worker_output(app, &line, &mut last_stage, &mut final_result);
                     }
                     if final_result.is_none() {
-                        return Err(format!(
-                            "Whisper worker stopped during '{last_stage}' (exit code: {:?}). EasyVideoCut stayed open; try Tiny/Base or a shorter clip.",
-                            status.code()
-                        ));
+                        return Err(unexpected_worker_exit_message(&last_stage, status.code()));
                     }
                     break;
                 }
@@ -577,10 +585,7 @@ fn run_transcription_worker(
                 let status = child.wait()
                     .map_err(|error| format!("Could not finish transcription worker: {error}"))?;
                 if final_result.is_none() {
-                    return Err(format!(
-                        "Whisper worker exited during '{last_stage}' (exit code: {:?}). EasyVideoCut stayed open.",
-                        status.code()
-                    ));
+                    return Err(unexpected_worker_exit_message(&last_stage, status.code()));
                 }
                 break;
             }
@@ -591,10 +596,7 @@ fn run_transcription_worker(
     let status = child.wait()
         .map_err(|error| format!("Could not collect transcription worker result: {error}"))?;
     if !status.success() {
-        return Err(format!(
-            "Whisper worker exited unexpectedly during '{last_stage}' (exit code: {:?}). EasyVideoCut stayed open.",
-            status.code()
-        ));
+        return Err(unexpected_worker_exit_message(&last_stage, status.code()));
     }
     final_result.unwrap_or_else(|| Err(format!(
         "Transcription worker ended without a result during '{last_stage}'."
