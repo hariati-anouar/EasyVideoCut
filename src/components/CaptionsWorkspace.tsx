@@ -80,7 +80,7 @@ export default function CaptionsWorkspace(props: Props) {
     <aside className="sidebar captions-sidebar">
       <div className="caption-panel-heading">
         <div>
-          <div className="section-heading">TEXT</div>
+          <div className="section-heading">CAPTIONS</div>
           <span className="media-library-subtitle">Create, generate and style subtitles</span>
         </div>
         <span className="media-count">{props.captions.length}</span>
