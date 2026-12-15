@@ -1547,9 +1547,17 @@ export default function App() {
               onClick={() => addExistingMediaToTimeline(item)}
               title={`Click to add another ${item.kind} clip to the timeline`}
             >
-              <span className="media-thumb">{mediaIcon(item.kind)}</span>
-              <span className="media-name" title={item.fileName}>{item.fileName}</span>
-              <small>{item.kind === "image" ? "Image" : item.kind === "audio" ? "Audio" : "Video"}</small>
+              <span className={`media-thumb media-thumb-${item.kind}`}>
+                {item.kind === "image" ? <img src={item.url} alt="" loading="lazy" draggable={false} />
+                  : item.kind === "video" && item.thumbnailUrl ? <img src={item.thumbnailUrl} alt="" loading="lazy" draggable={false} />
+                  : item.kind === "audio" ? <svg viewBox="0 0 40 28" aria-hidden="true"><path d="M2 14h2m3-6v12m4-16v20m4-13v6m4-10v14m4-18v22m4-13v6m4-9v12m4-7v2m3-5v8" /></svg>
+                  : <span className="media-thumb-fallback">{mediaIcon(item.kind)}</span>}
+                {item.kind === "video" && item.thumbnailUrl && <span className="media-thumb-play">▶</span>}
+              </span>
+              <span className="media-info">
+                <span className="media-name" title={item.fileName}>{item.fileName}</span>
+                <small>{item.kind === "image" ? "IMAGE" : item.kind === "audio" ? "AUDIO" : "VIDEO"}</small>
+              </span>
             </button>
           )) : <div className="empty-media">Imported video, images, and audio will appear here.</div>}
           <button className="import-button" onClick={() => void chooseMedia()}>＋ Import media</button>
