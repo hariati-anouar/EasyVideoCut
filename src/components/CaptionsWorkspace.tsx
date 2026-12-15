@@ -52,6 +52,9 @@ type Props = {
   canExportSrt: boolean;
   onSelectCaption: (caption: CaptionCue) => void;
   onSelectStyle: (styleId: string) => void;
+  onCreateStyle: () => void;
+  onRenameStyle: (styleId: string, name: string) => void;
+  onDeleteStyle: (styleId: string) => void;
   onUpdateStyle: (styleId: string, patch: Partial<CaptionStyle>) => void;
 };
 
@@ -207,6 +210,7 @@ export default function CaptionsWorkspace(props: Props) {
       {props.section === "styles" && <>
         <div className="caption-panel-toolbar">
           <div><strong>Caption Styles</strong><small>Choose the look of your subtitles</small></div>
+          <button type="button" className="caption-add-button" onClick={props.onCreateStyle}>＋ New Style</button>
         </div>
         <div className="caption-style-list">
           {props.styles.map((style) => (
@@ -235,6 +239,9 @@ export default function CaptionsWorkspace(props: Props) {
         </div>
         {selectedStyle && <div className="caption-style-editor">
           <div className="caption-style-editor-heading"><strong>Edit {selectedStyle.name}</strong><small>Changes apply to every caption using this style.</small></div>
+          <label className="caption-style-name-input">Name
+            <input type="text" maxLength={40} value={selectedStyle.name} onChange={(event) => props.onRenameStyle(selectedStyle.id, event.target.value)} />
+          </label>
           <label className="caption-style-range">
             <span>Font size <strong>{selectedStyle.fontSize}px</strong></span>
             <input type="range" min="16" max="80" step="1" value={selectedStyle.fontSize} onChange={(event) => props.onUpdateStyle(selectedStyle.id, { fontSize: Number(event.target.value) })} />
@@ -263,6 +270,7 @@ export default function CaptionsWorkspace(props: Props) {
               </button>
             ))}
           </div>
+          {selectedStyle.id.startsWith("custom-") && <button type="button" className="caption-delete-button caption-style-delete" onClick={() => props.onDeleteStyle(selectedStyle.id)}>Delete custom style</button>}
         </div>}
         <div className="caption-panel-footnote">Your style edits are saved with the project and previewed live.</div>
       </>}
