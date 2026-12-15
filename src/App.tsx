@@ -68,7 +68,6 @@ import {
 import {
   CAPTION_STYLE_PRESETS,
   DEFAULT_CAPTION_STYLE_ID,
-  addCaptionGaps,
   collectCaptionSnapPoints,
   createCaptionCue,
   getActiveCaptionCues,
@@ -143,7 +142,7 @@ type CaptionDragState = {
   moved: boolean;
 };
 type CaptionResizeDrag = { captionId: string; edge: "start" | "end"; startX: number; initialCaption: CaptionCue; nextCaption: CaptionCue; moved: boolean };
-type CaptionFontSizeDrag = { startY: number; styleIds: string[]; initialSizes: Record<string, number>; moved: boolean };
+type CaptionFontSizeDrag = { startX: number; startY: number; styleIds: string[]; initialSizes: Record<string, number>; moved: boolean };
 type TimelineHistorySnapshot = { clips: TimelineClip[]; captions: CaptionCue[]; captionStyles: CaptionStyle[] };
 type PreviewTransformDraft = {
   clipId: string;
@@ -1573,7 +1572,9 @@ export default function App() {
     const duration = drag.initialCaption.end - drag.initialCaption.start;
     const raw = Math.max(0, drag.initialCaption.start + timelineDeltaPixelsToTime(deltaX, timelinePixelsPerSecond));
     const start = Math.max(0, snapCaptionStartTime(raw, duration, drag.captionId));
-    drag.nextCaption = { ...drag.initialCaption, trackId: drag.targetTrackId, start, end: start + duration };
+    // Keep the dragged DOM node in its original lane until pointer-up.
+    // Moving it into another row during capture can cancel the active drag.
+    drag.nextCaption = { ...drag.initialCaption, trackId: drag.sourceTrackId, start, end: start + duration };
     setCaptionTimelinePreview(drag.nextCaption);
     setCaptionDragPreview({
       captionId: drag.captionId,
@@ -1691,7 +1692,7 @@ export default function App() {
     ]));
     pushTimelineHistory();
     syncHistoryState();
-    captionFontSizeDragRef.current = { startY: event.clientY, styleIds, initialSizes, moved: false };
+    captionFontSizeDragRef.current = { startX: event.clientX, startY: event.clientY, styleIds, initialSizes, moved: false };
     event.currentTarget.setPointerCapture(event.pointerId);
   }
   function moveCaptionFontSizeResize(event: ReactPointerEvent<HTMLButtonElement>) {
@@ -1700,7 +1701,8 @@ export default function App() {
     event.preventDefault();
     event.stopPropagation();
     const anchorSize = drag.initialSizes[drag.styleIds[0]] ?? 36;
-    const size = Math.max(8, Math.min(160, Math.round(anchorSize + (drag.startY - event.clientY) * 0.35)));
+    const outwardDelta = (event.clientX - drag.startX) + (event.clientY - drag.startY);
+    const size = Math.max(8, Math.min(160, Math.round(anchorSize + outwardDelta * 0.25)));
     drag.moved = drag.moved || drag.styleIds.some((id) => drag.initialSizes[id] !== size);
     setCaptionStyles((styles) => styles.map((style) =>
       drag.styleIds.includes(style.id) ? { ...style, fontSize: size } : style,
@@ -2412,14 +2414,14 @@ export default function App() {
         return;
       }
       const track = ensureCaptionTrack();
-      const nextCaptions = addCaptionGaps(result.map((segment) => {
+      const nextCaptions = result.map((segment) => {
         const start = selectedClip.timelineStart + Math.max(0, segment.start);
         return {
           ...createCaptionCue(track.id, start, segment.text),
           end: selectedClip.timelineStart + Math.max(segment.end, segment.start + 0.05),
           styleId: defaultCaptionStyleId,
         };
-      }));
+      });
       commitCaptions([...captionsRef.current, ...nextCaptions]);
       setSelectedClipId(null);
       setSelectedCaptionId(nextCaptions[0]?.id ?? null);
@@ -2859,11 +2861,14 @@ export default function App() {
                     textShadow: style.outlineWidth > 0
                       ? `-${style.outlineWidth}px -${style.outlineWidth}px 0 ${style.outlineColor}, ${style.outlineWidth}px -${style.outlineWidth}px 0 ${style.outlineColor}, -${style.outlineWidth}px ${style.outlineWidth}px 0 ${style.outlineColor}, ${style.outlineWidth}px ${style.outlineWidth}px 0 ${style.outlineColor}`
                       : "0 1px 3px #000a",
-                    outline: selectedCaptionId === caption.id ? "1px dashed #8f83ff" : "none",
+                    outline: "none",
                     cursor: "pointer",
                     pointerEvents: "auto",
                   }}
                 >
+                  {selectedCaptionIds.includes(caption.id) && <span className="caption-selection-frame" aria-hidden="true">
+                    <i className="top-left" /><i className="top-right" /><i className="bottom-left" /><i className="bottom-right" />
+                  </span>}
                   {caption.text}
                   {selectedCaptionId === caption.id && <button
                     type="button"
@@ -3172,12 +3177,11 @@ export default function App() {
               const rowClips = clips.filter((clip) =>
               (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === track.id,
               );
-              const rowCaptions = captions.filter((caption) =>
-                caption.trackId === track.id && caption.id !== captionTimelinePreview?.id,
+              const rowCaptions = captions.filter((caption) => caption.trackId === track.id);
+              // Update the moving block in place; never re-parent it until pointer-up.
+              const displayCaptions = rowCaptions.map((caption) =>
+                captionTimelinePreview?.id === caption.id ? captionTimelinePreview : caption,
               );
-              const displayCaptions = captionTimelinePreview?.trackId === track.id
-                ? [...rowCaptions, captionTimelinePreview]
-                : rowCaptions;
               const pendingClip = clipDragPreview &&
               clipDragPreview.targetTrackId === track.id &&
               clipDragPreview.targetTrackId !== clipDragPreview.sourceTrackId
@@ -3207,7 +3211,21 @@ export default function App() {
                 style={{ width: `${timelineCanvasWidth}px` }}
                 onClick={(event) => updatePlayheadFromTrackPointer(event.clientX, event.currentTarget.getBoundingClientRect().left)}
               >
-                {track.kind === "caption" ? displayCaptions.map((caption) => {
+                {track.kind === "caption" ? <>
+                {track.kind === "caption" && captionDragPreview
+                  && captionDragPreview.targetTrackId === track.id
+                  && captionDragPreview.targetTrackId !== captionDragPreview.sourceTrackId
+                  && captionTimelinePreview && <div
+                    className="caption-drop-preview"
+                    style={{
+                      left: `${timelineTimeToPixels(captionTimelinePreview.start, timelinePixelsPerSecond)}px`,
+                      width: `${Math.max(timelineTimeToPixels(captionTimelinePreview.end - captionTimelinePreview.start, timelinePixelsPerSecond), 24)}px`,
+                    }}
+                    aria-hidden="true"
+                  >
+                    <span>{captionTimelinePreview.text || "Subtitle"}</span>
+                  </div>}
+                  {displayCaptions.map((caption) => {
                   const displayCaption = captionTimelinePreview?.id === caption.id ? captionTimelinePreview : caption;
                   const left = timelineTimeToPixels(displayCaption.start, timelinePixelsPerSecond);
                   const width = timelineTimeToPixels(displayCaption.end - displayCaption.start, timelinePixelsPerSecond);
@@ -3240,7 +3258,8 @@ export default function App() {
                       onPointerMove={moveCaptionResize} onPointerUp={finishCaptionResize}
                       onPointerCancel={finishCaptionResize} onClick={(event) => event.stopPropagation()} />
                   </button>;
-                }) : displayClips.map((clip) => {
+                  })}
+                </> : displayClips.map((clip) => {
                 const item = media.find((source) => source.id === clip.mediaId);
                 if (!item) return null;
                 const resizedClip = clipResizePreview?.clipId === clip.id ? clipResizePreview.clip : clip;
