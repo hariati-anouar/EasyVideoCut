@@ -27,6 +27,9 @@ jobs:
       - name: Install frontend dependencies
         run: npm install
 
+      - name: Rebuild Whisper with the portable CPU baseline
+        run: cargo clean -p whisper-rs-sys --manifest-path src-tauri/Cargo.toml
+
       - name: Build Windows NSIS installer
         run: npm run tauri:build
 
