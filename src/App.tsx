@@ -3310,7 +3310,7 @@ export default function App() {
             className="timeline-scroll"
             ref={timelineScrollRef}
             onWheel={handleTimelineWheel}
-            onPointerDown={beginCaptionMarquee}
+            onPointerDownCapture={beginCaptionMarquee}
             onPointerMove={moveCaptionMarquee}
             onPointerUp={finishCaptionMarquee}
             onPointerCancel={cancelCaptionMarquee}
