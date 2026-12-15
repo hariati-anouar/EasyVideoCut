@@ -68,6 +68,7 @@ import {
 import {
   CAPTION_STYLE_PRESETS,
   DEFAULT_CAPTION_STYLE_ID,
+  collectCaptionSnapPoints,
   createCaptionCue,
   getActiveCaptionCues,
   parseSrt,
@@ -360,7 +361,7 @@ export default function App() {
   const [previewTransformDraft, setPreviewTransformDraft] = useState<PreviewTransformDraft | null>(null);
   const [timelinePixelsPerSecond, setTimelinePixelsPerSecond] = useState(TIMELINE_PIXELS_PER_SECOND);
   const [timelinePanelHeight, setTimelinePanelHeight] = useState(300);
-  const [mediaPanelWidth, setMediaPanelWidth] = useState(220);
+  const [mediaPanelWidth, setMediaPanelWidth] = useState(320);
   const [inspectorPanelWidth, setInspectorPanelWidth] = useState(240);
   const [transformTab, setTransformTab] = useState<"resize" | "crop">("resize");
   const [ratio, setRatio] = useState<AspectRatio>("16:9");
@@ -534,7 +535,10 @@ export default function App() {
     const workspaceWidth = workspaceRef.current?.getBoundingClientRect().width ?? window.innerWidth;
     if (!drag) return;
     const delta = event.clientX - drag.startX;
-    const maximum = Math.max(drag.panel === "media" ? 155 : 170, Math.min(420, workspaceWidth * 0.28));
+    const maximum = Math.max(
+      drag.panel === "media" ? 155 : 170,
+      Math.min(drag.panel === "media" ? 480 : 420, workspaceWidth * (drag.panel === "media" ? 0.36 : 0.28)),
+    );
     const nextWidth = Math.max(
       drag.panel === "media" ? 155 : 170,
       Math.min(maximum, drag.startWidth + (drag.panel === "media" ? delta : -delta)),
@@ -553,7 +557,10 @@ export default function App() {
   function handlePanelResizeKeyDown(panel: "media" | "inspector", event: ReactKeyboardEvent<HTMLDivElement>) {
     const step = event.shiftKey ? 40 : 16;
     const workspaceWidth = workspaceRef.current?.getBoundingClientRect().width ?? window.innerWidth;
-    const maximum = Math.max(panel === "media" ? 155 : 170, Math.min(420, workspaceWidth * 0.28));
+    const maximum = Math.max(
+      panel === "media" ? 155 : 170,
+      Math.min(panel === "media" ? 480 : 420, workspaceWidth * (panel === "media" ? 0.36 : 0.28)),
+    );
     const update = (current: number, change: number) => Math.max(panel === "media" ? 155 : 170, Math.min(maximum, current + change));
     if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
       event.preventDefault();
@@ -1221,13 +1228,7 @@ export default function App() {
   }
 
   function getCaptionSnapPoints(excludeCaptionId: string) {
-    const excluded = captionsRef.current.find((item) => item.id === excludeCaptionId);
-    const playheadIsOwnEdge = excluded && (Math.abs(playhead - excluded.start) < 0.01 || Math.abs(playhead - excluded.end) < 0.01);
-    return [
-      ...(playheadIsOwnEdge ? [] : [playhead]),
-      ...getTimelineSnapPoints(),
-      ...captionsRef.current.filter((item) => item.id !== excludeCaptionId).flatMap((item) => [item.start, item.end]),
-    ];
+    return collectCaptionSnapPoints(captionsRef.current, getTimelineSnapPoints(), playhead, excludeCaptionId);
   }
   function snapCaptionEdgeTime(value: number, captionId: string) {
     return snapEnabled ? snapTimeToPoints(value, getCaptionSnapPoints(captionId), getSnapThresholdSeconds()) : value;
@@ -1239,7 +1240,8 @@ export default function App() {
 
   function snapTimelineTime(value: number, excludeClipId?: string) {
     if (!snapEnabled) return value;
-    return snapTimeToPoints(value, getTimelineSnapPoints(excludeClipId), getSnapThresholdSeconds());
+    const captionEdges = captionsRef.current.flatMap((caption) => [caption.start, caption.end]);
+    return snapTimeToPoints(value, [...getTimelineSnapPoints(excludeClipId), ...captionEdges], getSnapThresholdSeconds());
   }
 
   function handleTimelineWheel(event: ReactWheelEvent<HTMLDivElement>) {
@@ -1453,15 +1455,14 @@ export default function App() {
     event.preventDefault();
     event.stopPropagation();
     const delta = timelineDeltaPixelsToTime(event.clientX - drag.startX, timelinePixelsPerSecond);
-    const points = getCaptionSnapPoints(drag.captionId);
     if (drag.edge === "start") {
       const raw = drag.initialCaption.start + delta;
-      const snapped = snapEnabled ? snapTimeToPoints(raw, points, getSnapThresholdSeconds()) : raw;
+      const snapped = snapCaptionEdgeTime(raw, drag.captionId);
       const start = Math.min(drag.initialCaption.end - MIN_CAPTION_DURATION_SECONDS, Math.max(0, snapped));
       drag.nextCaption = { ...drag.initialCaption, start };
     } else {
       const raw = drag.initialCaption.end + delta;
-      const snapped = snapEnabled ? snapTimeToPoints(raw, points, getSnapThresholdSeconds()) : raw;
+      const snapped = snapCaptionEdgeTime(raw, drag.captionId);
       const end = Math.max(drag.initialCaption.start + MIN_CAPTION_DURATION_SECONDS, snapped);
       drag.nextCaption = { ...drag.initialCaption, end };
     }
@@ -2368,7 +2369,7 @@ export default function App() {
             <span className="workspace-tab-icon">▧</span> Media
           </button>
           <button type="button" className={workspaceTab === "captions" ? "workspace-tab active" : "workspace-tab"} aria-current={workspaceTab === "captions" ? "page" : undefined} onClick={() => setWorkspaceTab("captions")}>
-            <span className="workspace-tab-icon">◷</span> Captions
+            <span className="workspace-tab-icon">T</span> Text
           </button>
           <button type="button" className="workspace-tab" disabled title="Transitions are planned for a future update">
             <span className="workspace-tab-icon">⇄</span> Transitions <small>Soon</small>
@@ -2391,7 +2392,7 @@ export default function App() {
       <div
         ref={workspaceRef}
         className="workspace"
-        style={{ gridTemplateColumns: `minmax(155px, min(${mediaPanelWidth}px, 28vw)) 7px minmax(230px, 1fr) 7px minmax(170px, min(${inspectorPanelWidth}px, 28vw))` }}
+        style={{ gridTemplateColumns: `minmax(155px, min(${mediaPanelWidth}px, 36vw)) 7px minmax(230px, 1fr) 7px minmax(170px, min(${inspectorPanelWidth}px, 28vw))` }}
       >
         {workspaceTab === "media" ? (
         <aside className="sidebar">
@@ -2484,9 +2485,9 @@ export default function App() {
           className="panel-resize-handle"
           role="separator"
           aria-orientation="vertical"
-          aria-label={workspaceTab === "media" ? "Resize Media Library panel" : "Resize Captions panel"}
+          aria-label={workspaceTab === "media" ? "Resize Media Library panel" : "Resize Text panel"}
           aria-valuemin={155}
-          aria-valuemax={420}
+          aria-valuemax={480}
           aria-valuenow={mediaPanelWidth}
           title="Drag to resize Media Library"
           tabIndex={0}
