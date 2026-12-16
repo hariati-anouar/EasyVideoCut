@@ -1,4 +1,5 @@
 import type { CropTransform } from "./crop.ts";
+import { MIN_CAPTION_DURATION_SECONDS, type CaptionCue } from "./captions.ts";
 
 export interface ImageOverlayTransform {
   scale: number;
@@ -281,6 +282,81 @@ export function trimClipEndAtTime(
     throw new RangeError("A clip must retain at least 0.04 seconds.");
   }
   return { ...clip, sourceEnd };
+}
+
+/** The edge of selected timeline items to trim at the playhead. */
+export type TimelineTrimEdge = "start" | "end";
+
+export interface TimelineTrimResult {
+  clips: TimelineClip[];
+  captions: CaptionCue[];
+  trimmedClipIds: string[];
+  trimmedCaptionIds: string[];
+}
+
+/**
+ * Trim every selected clip and caption at one playhead position.
+ * Items that do not contain the trim point, or would become too short,
+ * are left unchanged. Caption snapping is provided by the UI so this
+ * operation remains deterministic and easy to test.
+ */
+export function trimTimelineSelectionAtTime(
+  clips: readonly TimelineClip[],
+  captions: readonly CaptionCue[],
+  clipIds: readonly string[],
+  captionIds: readonly string[],
+  timelineTime: number,
+  edge: TimelineTrimEdge,
+  snapCaptionTime: (time: number, captionId: string) => number = (time) => time,
+): TimelineTrimResult {
+  const selectedClipIds = new Set(clipIds);
+  const selectedCaptionIds = new Set(captionIds);
+  const trimmedClipIds: string[] = [];
+  const trimmedCaptionIds: string[] = [];
+
+  const nextClips = clips.map((clip) => {
+    if (!selectedClipIds.has(clip.id)) return clip;
+
+    const offset = timelineTime - clip.timelineStart;
+    const duration = getClipDuration(clip);
+    if (
+      !Number.isFinite(offset) ||
+      !Number.isFinite(duration) ||
+      offset < MIN_CLIP_DURATION_SECONDS ||
+      offset > duration - MIN_CLIP_DURATION_SECONDS
+    ) return clip;
+
+    const next = edge === "start"
+      ? trimClipStartAtTime(clip, timelineTime)
+      : trimClipEndAtTime(clip, timelineTime);
+    if (
+      next.sourceStart !== clip.sourceStart ||
+      next.sourceEnd !== clip.sourceEnd ||
+      next.timelineStart !== clip.timelineStart
+    ) trimmedClipIds.push(clip.id);
+    return next;
+  });
+
+  const nextCaptions = captions.map((caption) => {
+    if (!selectedCaptionIds.has(caption.id)) return caption;
+
+    const edgeTime = snapCaptionTime(timelineTime, caption.id);
+    if (
+      !Number.isFinite(edgeTime) ||
+      edgeTime - caption.start < MIN_CAPTION_DURATION_SECONDS ||
+      caption.end - edgeTime < MIN_CAPTION_DURATION_SECONDS
+    ) return caption;
+
+    const next = edge === "start"
+      ? { ...caption, start: edgeTime }
+      : { ...caption, end: edgeTime };
+    if (next.start !== caption.start || next.end !== caption.end) {
+      trimmedCaptionIds.push(caption.id);
+    }
+    return next;
+  });
+
+  return { clips: nextClips, captions: nextCaptions, trimmedClipIds, trimmedCaptionIds };
 }
 
 /** Change a still image's timeline duration without treating it as source footage. */
