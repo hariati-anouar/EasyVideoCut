@@ -24,6 +24,7 @@ import {
   timelineTimeToSourceTime,
   trimClipEndAtTime,
   trimClipStartAtTime,
+  trimTimelineSelectionAtTime,
   setImageClipDuration,
   resizeClipStartAtTime,
   resizeClipEndAtTime,
@@ -412,4 +413,132 @@ test("image overlays can move beyond the canvas without changing their legacy pl
 test("image overlay center snapping adjusts free offsets on each axis", () => {
   assert.equal(snapImageOverlayOffsetToCenter(DEFAULT_IMAGE_OVERLAY, "x", -1, 1000, 12), 0);
   assert.equal(snapImageOverlayOffsetToCenter(DEFAULT_IMAGE_OVERLAY, "y", -10, 1000, 12), null);
+});
+
+
+test("trims every selected clip and subtitle at the playhead together", () => {
+  const video: TimelineClip = {
+    ...sampleClip,
+    id: "selected-video",
+    sourceStart: 10,
+    sourceEnd: 20,
+    timelineStart: 0,
+  };
+  const image: TimelineClip = {
+    ...sampleClip,
+    id: "selected-image",
+    trackId: "image-1",
+    sourceStart: 0,
+    sourceEnd: 5,
+    timelineStart: 2,
+  };
+  const unrelated: TimelineClip = {
+    ...sampleClip,
+    id: "unrelated-audio",
+    trackId: "audio-1",
+    sourceStart: 0,
+    sourceEnd: 8,
+    timelineStart: 1,
+  };
+  const subtitle = {
+    id: "selected-subtitle",
+    trackId: "caption-1",
+    start: 1,
+    end: 9,
+    text: "Selected caption",
+    styleId: "classic",
+  };
+
+  const result = trimTimelineSelectionAtTime(
+    [video, image, unrelated],
+    [subtitle],
+    [video.id, image.id],
+    [subtitle.id],
+    4,
+    "start",
+  );
+  const clipsById = new Map(result.clips.map((clip) => [clip.id, clip]));
+
+  assert.equal(clipsById.get(video.id)?.timelineStart, 4);
+  assert.equal(clipsById.get(video.id)?.sourceStart, 14);
+  assert.equal(clipsById.get(image.id)?.timelineStart, 4);
+  assert.equal(clipsById.get(image.id)?.sourceStart, 2);
+  assert.deepEqual(clipsById.get(unrelated.id), unrelated);
+  assert.equal(result.captions[0].start, 4);
+  assert.deepEqual(result.trimmedClipIds, [video.id, image.id]);
+  assert.deepEqual(result.trimmedCaptionIds, [subtitle.id]);
+});
+
+test("trims the end of selected clips and subtitles together", () => {
+  const video: TimelineClip = {
+    ...sampleClip,
+    id: "end-video",
+    sourceStart: 5,
+    sourceEnd: 15,
+    timelineStart: 0,
+  };
+  const audio: TimelineClip = {
+    ...sampleClip,
+    id: "end-audio",
+    trackId: "audio-1",
+    sourceStart: 2,
+    sourceEnd: 10,
+    timelineStart: 1,
+  };
+  const subtitle = {
+    id: "end-subtitle",
+    trackId: "caption-1",
+    start: 1,
+    end: 9,
+    text: "End caption",
+    styleId: "classic",
+  };
+
+  const result = trimTimelineSelectionAtTime(
+    [video, audio],
+    [subtitle],
+    [video.id, audio.id],
+    [subtitle.id],
+    6,
+    "end",
+  );
+  const clipsById = new Map(result.clips.map((clip) => [clip.id, clip]));
+
+  assert.equal(clipsById.get(video.id)?.sourceEnd, 11);
+  assert.equal(clipsById.get(audio.id)?.sourceEnd, 7);
+  assert.equal(result.captions[0].end, 6);
+  assert.equal(result.trimmedClipIds.length, 2);
+  assert.equal(result.trimmedCaptionIds.length, 1);
+});
+
+test("group trim leaves selected items unchanged when the playhead is outside them", () => {
+  const clip: TimelineClip = {
+    ...sampleClip,
+    id: "out-of-range-clip",
+    timelineStart: 0,
+    sourceStart: 0,
+    sourceEnd: 10,
+  };
+  const subtitle = {
+    id: "out-of-range-subtitle",
+    trackId: "caption-1",
+    start: 1,
+    end: 5,
+    text: "Do not shorten this caption",
+    styleId: "classic",
+  };
+
+  const result = trimTimelineSelectionAtTime(
+    [clip],
+    [subtitle],
+    [clip.id],
+    [subtitle.id],
+    12,
+    "end",
+  );
+
+  assert.deepEqual(result.clips[0], clip);
+  assert.deepEqual(result.captions[0], subtitle);
+  assert.deepEqual(result.trimmedClipIds, []);
+  assert.deepEqual(result.trimmedCaptionIds, []);
 });
