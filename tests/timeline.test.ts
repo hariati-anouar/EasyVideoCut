@@ -98,11 +98,11 @@ test("returns null for a playhead in an empty timeline", () => {
   assert.equal(timelineTimeToSourceTime([], 1), null);
 });
 
-test("moving a clip uses the exact drop time without pushing other clips", () => {
+test("moving a clip to an occupied track stops after the existing clip", () => {
   const overlay: TimelineClip = { ...sampleClip, id: "overlay", trackId: "overlay-1", timelineStart: 2 };
   const moved = moveClip([sampleClip, overlay], "clip-1", "overlay-1", 5);
   assert.equal(moved[0].trackId, "overlay-1");
-  assert.equal(moved[0].timelineStart, 5);
+  assert.equal(moved[0].timelineStart, getClipEnd(overlay));
   assert.equal(moved[1].timelineStart, 2);
 });
 
@@ -262,8 +262,8 @@ test("group movement does not push unrelated clips on its original lanes", () =>
 });
 
 test("moving a clip group left clamps at zero and preserves its relative timing", () => {
-  const first = { ...sampleClip, id: "left-first", timelineStart: 4 };
-  const second = { ...sampleClip, id: "left-second", timelineStart: 7 };
+  const first = { ...sampleClip, id: "left-first", sourceStart: 0, sourceEnd: 2, timelineStart: 4 };
+  const second = { ...sampleClip, id: "left-second", sourceStart: 0, sourceEnd: 3, timelineStart: 7 };
   const moved = moveClipsTogether([first, second], [first.id, second.id], "video-1", -20);
   assert.deepEqual(moved.map((clip) => clip.timelineStart), [0, 3]);
 });
@@ -708,7 +708,7 @@ test("same-track audio clips cannot be placed over another audio clip", () => {
 
   const moved = moveClip([moving, existing], moving.id, "audio", 2);
   assert.equal(moved[0].timelineStart, 4);
-  assert.equal(getClipEnd(moved[0]), existing.timelineStart + getClipDuration(existing));
+  assert.equal(moved[0].timelineStart, getClipEnd(existing));
 });
 
 test("clips may overlap when they are on different tracks", () => {
