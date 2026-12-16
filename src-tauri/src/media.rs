@@ -407,7 +407,7 @@ fn validate_request(request: &ExportRequest) -> Result<(), String> {
         if !media_ids.contains(clip.media_id.as_str()) {
             return Err("A timeline clip references missing media.".to_string());
         }
-        if !["video", "overlay", "audio"].contains(&clip.track_kind.as_str()) {
+        if !["video", "overlay", "audio", "caption"].contains(&clip.track_kind.as_str()) {
             return Err("A timeline clip has an unsupported track type.".to_string());
         }
         if !clip.source_start.is_finite()

@@ -1742,7 +1742,7 @@ export default function App() {
       timelineStarts: drag.nextClipStarts,
       sourceTrackId: drag.initialClips[0].trackId ?? DEFAULT_VIDEO_TRACK_ID,
       targetTrackId: drag.targetTrackId,
-      newTrack: drag.newTrack,
+      newTrack: null,
       insertBefore: drag.insertBefore,
     } : null);
     setCaptionDragPreview({
@@ -1774,7 +1774,7 @@ export default function App() {
       if (drag.clipIds.length) {
         movedClips = drag.clipIds.length > 1
           ? moveClipsTogether(clipsRef.current, drag.clipIds, targetTrackId, actualDelta)
-          : moveClip(clipsRef.current, drag.clipIds[0], targetTrackId, actualDelta + (drag.initialClips[0].timelineStart - drag.initialCaptions[0].start));
+          : moveClip(clipsRef.current, drag.clipIds[0], targetTrackId, drag.initialClips[0].timelineStart + actualDelta);
         const before = drag.initialClips.find((item) => item.id === drag.clipIds[0]);
         const after = movedClips.find((item) => item.id === drag.clipIds[0]);
         if (before && after) actualDelta = after.timelineStart - before.timelineStart;
@@ -2037,22 +2037,25 @@ export default function App() {
         targetTrackId = drag.newTrack.id;
       }
 
-      const movedClips = drag.clipIds.length > 1
-        ? moveClipsTogether(clipsRef.current, drag.clipIds, targetTrackId, drag.nextTimelineStart - drag.startTimeline)
-        : moveClip(clipsRef.current, drag.clipId, targetTrackId, drag.nextTimelineStart);
       const originalPrimary = drag.initialClips.find((item) => item.id === drag.clipId);
-      const movedPrimary = movedClips.find((item) => item.id === drag.clipId);
-      const actualDelta = originalPrimary && movedPrimary
-        ? movedPrimary.timelineStart - originalPrimary.timelineStart
-        : drag.nextTimelineStart - drag.startTimeline;
-      const movedCaptions = drag.captionIds.length
-        ? captionsRef.current.map((item) => drag.captionIds.includes(item.id)
-          ? { ...item, trackId: targetTrackId, start: item.start + actualDelta, end: item.end + actualDelta }
-          : item)
-        : captionsRef.current;
-
-      if (drag.captionIds.length) commitTimelineItems(movedClips, movedCaptions);
-      else commitClips(movedClips);
+      const singleClipOnly = drag.clipIds.length === 1 && drag.captionIds.length === 0;
+      let actualDelta = drag.nextTimelineStart - drag.startTimeline;
+      if (singleClipOnly) {
+        moveClipToTrack(drag.clipId, targetTrackId, drag.nextTimelineStart);
+      } else {
+        const movedClips = drag.clipIds.length > 1
+          ? moveClipsTogether(clipsRef.current, drag.clipIds, targetTrackId, actualDelta)
+          : moveClip(clipsRef.current, drag.clipId, targetTrackId, drag.nextTimelineStart);
+        const movedPrimary = movedClips.find((item) => item.id === drag.clipId);
+        if (originalPrimary && movedPrimary) actualDelta = movedPrimary.timelineStart - originalPrimary.timelineStart;
+        const movedCaptions = drag.captionIds.length
+          ? captionsRef.current.map((item) => drag.captionIds.includes(item.id)
+            ? { ...item, trackId: targetTrackId, start: item.start + actualDelta, end: item.end + actualDelta }
+            : item)
+          : captionsRef.current;
+        if (drag.captionIds.length) commitTimelineItems(movedClips, movedCaptions);
+        else commitClips(movedClips);
+      }
       setSelectedClipId(drag.clipId);
       setSelectedClipIds(drag.clipIds);
       if (drag.captionIds.length) {
@@ -3607,7 +3610,7 @@ export default function App() {
                       onPointerCancel={finishCaptionResize} onClick={(event) => event.stopPropagation()} />
                   </button>;
                   })}
-                </>}
+                </>
                 {displayClips.map((clip) => {
                 const item = media.find((source) => source.id === clip.mediaId);
                 if (!item) return null;
