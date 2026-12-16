@@ -679,8 +679,10 @@ export default function App() {
     syncMedia(mediaRef.current.filter((item) => item.id !== mediaId));
     syncTracks(nextTracks);
     resetClips(nextClips);
+    const remainingSelectedClipIds = selectedClipIds.filter((id) => !removedClipIds.has(id));
+    setSelectedClipIds(remainingSelectedClipIds);
     if (selectedClipId && removedClipIds.has(selectedClipId)) {
-      setSelectedClipId(nextClips[0]?.id ?? null);
+      setSelectedClipId(remainingSelectedClipIds.at(-1) ?? nextClips[0]?.id ?? null);
     }
     setPlayhead(Math.min(playhead, getTimelineDuration(nextClips)));
     if (source.url.startsWith("blob:")) URL.revokeObjectURL(source.url);
@@ -701,9 +703,16 @@ export default function App() {
     syncTracks(nextTracks);
     if (trackClips.length) resetClips(nextClips);
     if (trackCaptions.length) syncCaptions(nextCaptions);
-    if (selectedClipId && trackClips.some((clip) => clip.id === selectedClipId)) setSelectedClipId(nextClips[0]?.id ?? null);
-    if (selectedCaptionId && trackCaptions.some((caption) => caption.id === selectedCaptionId)) setSelectedCaptionId(null);
-    if (trackCaptions.length) setSelectedCaptionIds((ids) => ids.filter((id) => !trackCaptions.some((caption) => caption.id === id)));
+    const remainingClipIds = selectedClipIds.filter((id) => !trackClips.some((clip) => clip.id === id));
+    const remainingCaptionIds = selectedCaptionIds.filter((id) => !trackCaptions.some((caption) => caption.id === id));
+    setSelectedClipIds(remainingClipIds);
+    setSelectedCaptionIds(remainingCaptionIds);
+    if (selectedClipId && trackClips.some((clip) => clip.id === selectedClipId)) {
+      setSelectedClipId(remainingClipIds.at(-1) ?? nextClips[0]?.id ?? null);
+    }
+    if (selectedCaptionId && trackCaptions.some((caption) => caption.id === selectedCaptionId)) {
+      setSelectedCaptionId(remainingCaptionIds.at(-1) ?? null);
+    }
     setPlayhead(Math.min(playhead, Math.max(
       getTimelineDuration(nextClips),
       nextCaptions.reduce((end, caption) => Math.max(end, caption.end), 0),
@@ -925,6 +934,7 @@ export default function App() {
     syncCaptions(nextCaptions);
     syncTracks(nextTracks);
     setSelectedClipId(nextClips[0]?.id ?? null);
+    setSelectedClipIds([]);
     setSelectedCaptionId(null);
     setSelectedCaptionIds([]);
     setPlayhead(0);
@@ -1131,7 +1141,10 @@ export default function App() {
     syncClips(previous.clips);
     syncCaptions(previous.captions);
     setCaptionStyles(previous.captionStyles);
-    if (selectedClipId && !previous.clips.some((item) => item.id === selectedClipId)) setSelectedClipId(previous.clips[0]?.id ?? null);
+    const currentClipIds = selectedClipIds.length ? selectedClipIds : selectedClipId ? [selectedClipId] : [];
+    const restoredClipIds = currentClipIds.filter((id) => previous.clips.some((item) => item.id === id));
+    setSelectedClipIds(restoredClipIds);
+    setSelectedClipId(restoredClipIds.at(-1) ?? null);
     const restoredCaptionIds = selectedCaptionIds.filter((id) => previous.captions.some((item) => item.id === id));
     setSelectedCaptionIds(restoredCaptionIds);
     if (selectedCaptionId && !restoredCaptionIds.includes(selectedCaptionId)) {
@@ -1150,7 +1163,10 @@ export default function App() {
     syncClips(next.clips);
     syncCaptions(next.captions);
     setCaptionStyles(next.captionStyles);
-    if (selectedClipId && !next.clips.some((item) => item.id === selectedClipId)) setSelectedClipId(next.clips[0]?.id ?? null);
+    const currentClipIds = selectedClipIds.length ? selectedClipIds : selectedClipId ? [selectedClipId] : [];
+    const restoredClipIds = currentClipIds.filter((id) => next.clips.some((item) => item.id === id));
+    setSelectedClipIds(restoredClipIds);
+    setSelectedClipId(restoredClipIds.at(-1) ?? null);
     const restoredCaptionIds = selectedCaptionIds.filter((id) => next.captions.some((item) => item.id === id));
     setSelectedCaptionIds(restoredCaptionIds);
     if (selectedCaptionId && !restoredCaptionIds.includes(selectedCaptionId)) {
@@ -3496,7 +3512,11 @@ export default function App() {
             <div
               className="ruler-track"
               style={{ width: `${timelineCanvasWidth}px` }}
-              onClick={(event) => updatePlayheadFromTrackPointer(event.clientX, event.currentTarget.getBoundingClientRect().left)}
+              onClick={(event) => {
+                clearTimelineSelection();
+                setMessage("Selection cleared.");
+                updatePlayheadFromTrackPointer(event.clientX, event.currentTarget.getBoundingClientRect().left);
+              }}
             >
               {rulerTicks.map((time) => <span
               className="ruler-tick"
