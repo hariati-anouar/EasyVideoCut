@@ -11,6 +11,7 @@ import {
   MIN_TIMELINE_PIXELS_PER_SECOND,
   MAX_TIMELINE_PIXELS_PER_SECOND,
   moveClip,
+  constrainTimelineMoveDelta,
   moveClipsTogether,
   moveClipsTogetherPreservingTracks,
   extractAudioFromClip,
@@ -213,8 +214,9 @@ test("dropping onto an occupied section does not silently shift the other segmen
   const inserted = moveClip([moving, first, second, third], "inserted", "video-1", 2);
   assert.deepEqual(
     inserted.map((clip) => ({ id: clip.id, start: clip.timelineStart })),
-    [{ id: "inserted", start: 2 }, { id: "first", start: 0 }, { id: "second", start: 3 }, { id: "third", start: 6 }],
+    [{ id: "inserted", start: 9 }, { id: "first", start: 0 }, { id: "second", start: 3 }, { id: "third", start: 6 }],
   );
+  // The clip is dropped after the occupied section instead of overlapping it.
 });
 
 test("moves a selected clip group together without pushing destination clips", () => {
@@ -224,8 +226,8 @@ test("moves a selected clip group together without pushing destination clips", (
   const moved = moveClipsTogether([first, second, obstacle], [first.id, second.id], "overlay-1", 6);
   const byId = new Map(moved.map((clip) => [clip.id, clip]));
   assert.equal(byId.get(first.id)?.trackId, "overlay-1");
-  assert.equal(byId.get(first.id)?.timelineStart, 6);
-  assert.equal(byId.get(second.id)?.timelineStart, 9);
+  assert.equal(byId.get(first.id)?.timelineStart, 3);
+  assert.equal(byId.get(second.id)?.timelineStart, 6);
   assert.equal(byId.get(obstacle.id)?.timelineStart, 8);
 });
 
@@ -255,7 +257,7 @@ test("group movement does not push unrelated clips on its original lanes", () =>
   const moving = { ...sampleClip, id: "moving", trackId: "video-1", sourceStart: 0, sourceEnd: 2, timelineStart: 1 };
   const obstacle = { ...sampleClip, id: "obstacle", trackId: "video-1", sourceStart: 0, sourceEnd: 3, timelineStart: 4 };
   const moved = moveClipsTogetherPreservingTracks([moving, obstacle], [moving.id], 5);
-  assert.equal(moved[0].timelineStart, 6);
+  assert.equal(moved[0].timelineStart, 2);
   assert.equal(moved[1].timelineStart, 4);
 });
 
@@ -658,4 +660,172 @@ test("group resize clamps to the tightest selected source limit", () => {
   assert.equal(clipsById.get(image.id)?.sourceEnd, 7);
   assert.equal(getClipEnd(clipsById.get(video.id)!), 9);
   assert.equal(getClipEnd(clipsById.get(image.id)!), 9);
+});
+
+
+test("same-track image clips stop at the neighboring clip instead of overlapping", () => {
+  const first = {
+    ...sampleClip,
+    id: "first-image",
+    trackId: "images",
+    sourceStart: 0,
+    sourceEnd: 4,
+    timelineStart: 0,
+  };
+  const second = {
+    ...sampleClip,
+    id: "second-image",
+    trackId: "images",
+    sourceStart: 4,
+    sourceEnd: 7,
+    timelineStart: 6,
+  };
+
+  const moved = moveClip([first, second], second.id, "images", 2);
+  const movedSecond = moved.find((clip) => clip.id === second.id)!;
+  assert.equal(movedSecond.timelineStart, 4);
+  assert.equal(getClipEnd(movedSecond), 7);
+  assert.equal(movedSecond.timelineStart, getClipEnd(first));
+});
+
+test("same-track audio clips cannot be placed over another audio clip", () => {
+  const moving = {
+    ...sampleClip,
+    id: "moving-audio",
+    trackId: "audio",
+    sourceStart: 0,
+    sourceEnd: 3,
+    timelineStart: 10,
+  };
+  const existing = {
+    ...sampleClip,
+    id: "existing-audio",
+    trackId: "audio",
+    sourceStart: 3,
+    sourceEnd: 7,
+    timelineStart: 0,
+  };
+
+  const moved = moveClip([moving, existing], moving.id, "audio", 2);
+  assert.equal(moved[0].timelineStart, 4);
+  assert.equal(getClipEnd(moved[0]), existing.timelineStart + getClipDuration(existing));
+});
+
+test("clips may overlap when they are on different tracks", () => {
+  const image = {
+    ...sampleClip,
+    id: "image",
+    trackId: "images",
+    sourceStart: 0,
+    sourceEnd: 4,
+    timelineStart: 0,
+  };
+  const audio = {
+    ...sampleClip,
+    id: "audio",
+    trackId: "audio",
+    sourceStart: 0,
+    sourceEnd: 4,
+    timelineStart: 8,
+  };
+
+  const moved = moveClip([image, audio], audio.id, "audio", 1);
+  assert.equal(moved[1].timelineStart, 1);
+});
+
+test("moving selected clips together stops before an occupied part of the destination track", () => {
+  const first = {
+    ...sampleClip,
+    id: "group-first",
+    trackId: "video",
+    sourceStart: 0,
+    sourceEnd: 2,
+    timelineStart: 0,
+  };
+  const second = {
+    ...sampleClip,
+    id: "group-second",
+    trackId: "video",
+    sourceStart: 0,
+    sourceEnd: 2,
+    timelineStart: 3,
+  };
+  const obstacle = {
+    ...sampleClip,
+    id: "lane-obstacle",
+    trackId: "video",
+    sourceStart: 0,
+    sourceEnd: 3,
+    timelineStart: 8,
+  };
+
+  const moved = moveClipsTogether([first, second, obstacle], [first.id, second.id], "video", 6);
+  const byId = new Map(moved.map((clip) => [clip.id, clip]));
+  assert.equal(byId.get(first.id)?.timelineStart, 3);
+  assert.equal(byId.get(second.id)?.timelineStart, 6);
+  assert.equal(getClipEnd(byId.get(second.id)!), byId.get(obstacle.id)!.timelineStart);
+});
+
+test("collision limits are calculated independently for every retained track in a selection", () => {
+  const image = {
+    ...sampleClip,
+    id: "moving-image",
+    trackId: "images",
+    sourceStart: 0,
+    sourceEnd: 2,
+    timelineStart: 0,
+  };
+  const audio = {
+    ...sampleClip,
+    id: "moving-audio",
+    trackId: "audio",
+    sourceStart: 0,
+    sourceEnd: 2,
+    timelineStart: 0,
+  };
+  const imageObstacle = {
+    ...sampleClip,
+    id: "image-obstacle",
+    trackId: "images",
+    sourceStart: 0,
+    sourceEnd: 2,
+    timelineStart: 5,
+  };
+  const audioObstacle = {
+    ...sampleClip,
+    id: "audio-obstacle",
+    trackId: "audio",
+    sourceStart: 0,
+    sourceEnd: 2,
+    timelineStart: 4,
+  };
+
+  const delta = constrainTimelineMoveDelta(
+    [image, audio, imageObstacle, audioObstacle],
+    [image.id, audio.id],
+    5,
+  );
+  assert.equal(delta, 2);
+});
+
+test("snap exclusion and collision prevention do not treat clips on other tracks as obstacles", () => {
+  const image = {
+    ...sampleClip,
+    id: "image",
+    trackId: "images",
+    sourceStart: 0,
+    sourceEnd: 4,
+    timelineStart: 0,
+  };
+  const audio = {
+    ...sampleClip,
+    id: "audio",
+    trackId: "audio",
+    sourceStart: 0,
+    sourceEnd: 4,
+    timelineStart: 2,
+  };
+
+  const delta = constrainTimelineMoveDelta([image, audio], [image.id], 2);
+  assert.equal(delta, 2);
 });

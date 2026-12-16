@@ -485,11 +485,99 @@ export function resizeSelectedClipsByDelta(
 }
 
 /**
- * Move a clip to the exact pointer-selected time and lane.
+ * Clamp a shared move delta so selected clips never overlap other clips in
+ * their destination tracks. Clips on separate tracks remain independent.
  *
- * Clips may overlap intentionally; automatic insertion/pushing is not snapping
- * and made the magnet toggle feel unpredictable. The UI snap setting is the
- * only thing that aligns a dragged clip to nearby edges or the playhead.
+ * When a destination position would overlap an obstacle, the clip stops at
+ * the nearest edge in the direction of travel. Moving groups keep their exact
+ * relative spacing because every selected clip receives the same delta.
+ */
+export function constrainTimelineMoveDelta(
+  clips: readonly TimelineClip[],
+  clipIds: readonly string[],
+  timelineDelta: number,
+  targetTrackIds: Readonly<Record<string, string>> = {},
+): number {
+  if (!Number.isFinite(timelineDelta)) {
+    throw new RangeError("A clip group must move by a finite timeline offset.");
+  }
+
+  const movingIds = new Set(clipIds);
+  const moving = clips.filter((clip) => movingIds.has(clip.id));
+  if (!moving.length) return timelineDelta;
+
+  const targetTrack = (clip: TimelineClip) =>
+    targetTrackIds[clip.id] ?? clip.trackId ?? DEFAULT_VIDEO_TRACK_ID;
+
+  // Selected clips that would be placed on the same lane must already have
+  // non-overlapping relative ranges; a shared offset cannot separate them.
+  const selectedByTrack = new Map<string, TimelineClip[]>();
+  for (const clip of moving) {
+    const trackId = targetTrack(clip);
+    const group = selectedByTrack.get(trackId) ?? [];
+    group.push(clip);
+    selectedByTrack.set(trackId, group);
+  }
+  for (const group of selectedByTrack.values()) {
+    const ordered = [...group].sort((a, b) => a.timelineStart - b.timelineStart);
+    for (let index = 1; index < ordered.length; index += 1) {
+      if (ordered[index].timelineStart < getClipEnd(ordered[index - 1]) - 0.000001) {
+        return 0;
+      }
+    }
+  }
+
+  // Convert every potential collision into a forbidden range for the shared
+  // delta. The range is open: touching clip edges is allowed, overlap is not.
+  const forbidden: Array<{ start: number; end: number }> = [];
+  for (const clip of moving) {
+    const trackId = targetTrack(clip);
+    for (const obstacle of clips) {
+      if (movingIds.has(obstacle.id) || targetTrack(obstacle) !== trackId) continue;
+      const start = obstacle.timelineStart - getClipEnd(clip);
+      const end = getClipEnd(obstacle) - clip.timelineStart;
+      if (start < end) forbidden.push({ start, end });
+    }
+  }
+  if (!forbidden.length) return Math.max(
+    -Math.min(...moving.map((clip) => clip.timelineStart)),
+    timelineDelta,
+  );
+
+  forbidden.sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged: Array<{ start: number; end: number }> = [];
+  for (const range of forbidden) {
+    const previous = merged.at(-1);
+    if (previous && range.start <= previous.end) {
+      previous.end = Math.max(previous.end, range.end);
+    } else {
+      merged.push({ ...range });
+    }
+  }
+
+  const collision = merged.find((range) =>
+    timelineDelta > range.start + 0.000001 &&
+    timelineDelta < range.end - 0.000001,
+  );
+  const safeDelta = !collision
+    ? timelineDelta
+    : timelineDelta > 0
+      ? (collision.start >= 0 ? collision.start : collision.end)
+      : timelineDelta < 0
+        ? (collision.end <= 0 ? collision.end : collision.start)
+        : Math.abs(collision.start) <= Math.abs(collision.end)
+          ? collision.start
+          : collision.end;
+
+  return Math.max(
+    -Math.min(...moving.map((clip) => clip.timelineStart)),
+    safeDelta,
+  );
+}
+
+/**
+ * Move one clip to the requested time and lane without allowing it to overlap
+ * another clip already on that destination lane.
  */
 export function moveClip(
   clips: readonly TimelineClip[],
@@ -500,27 +588,33 @@ export function moveClip(
   if (!Number.isFinite(timelineStart) || timelineStart < 0) {
     throw new RangeError("A clip must start at or after 00:00.");
   }
-  if (!clips.some((clip) => clip.id === clipId)) return [...clips];
+  const moving = clips.find((clip) => clip.id === clipId);
+  if (!moving) return [...clips];
+  const delta = constrainTimelineMoveDelta(
+    clips,
+    [clipId],
+    timelineStart - moving.timelineStart,
+    { [clipId]: trackId },
+  );
   return clips.map((clip) =>
-    clip.id === clipId ? { ...clip, trackId, timelineStart } : clip,
+    clip.id === clipId
+      ? { ...clip, trackId, timelineStart: moving.timelineStart + delta }
+      : clip,
   );
 }
 
-/** Move a selected group by one exact time delta onto the requested lane. */
+/** Move a selected group by one shared delta onto the requested lane. */
 export function moveClipsTogether(
   clips: readonly TimelineClip[],
   clipIds: readonly string[],
   trackId: string,
   timelineDelta: number,
 ): TimelineClip[] {
-  if (!Number.isFinite(timelineDelta)) {
-    throw new RangeError("A clip group must move by a finite timeline offset.");
-  }
   const movingIds = new Set(clipIds);
   const moving = clips.filter((clip) => movingIds.has(clip.id));
   if (!moving.length) return clips.map((clip) => ({ ...clip }));
-  const firstStart = Math.min(...moving.map((clip) => clip.timelineStart));
-  const delta = Math.max(-firstStart, timelineDelta);
+  const targetTrackIds = Object.fromEntries(moving.map((clip) => [clip.id, trackId]));
+  const delta = constrainTimelineMoveDelta(clips, clipIds, timelineDelta, targetTrackIds);
   return clips.map((clip) => movingIds.has(clip.id)
     ? { ...clip, trackId, timelineStart: clip.timelineStart + delta }
     : clip);
@@ -528,22 +622,18 @@ export function moveClipsTogether(
 
 /**
  * Move a selection across several lanes without flattening its track layout.
- * Selected clips retain their original track IDs and share the exact same
- * time offset. Existing clips are not silently pushed out of the way.
+ * All selected clips keep their original lanes and exact relative spacing,
+ * while the shared move is clamped to avoid overlaps on every affected lane.
  */
 export function moveClipsTogetherPreservingTracks(
   clips: readonly TimelineClip[],
   clipIds: readonly string[],
   timelineDelta: number,
 ): TimelineClip[] {
-  if (!Number.isFinite(timelineDelta)) {
-    throw new RangeError("A clip group must move by a finite timeline offset.");
-  }
   const movingIds = new Set(clipIds);
   const moving = clips.filter((clip) => movingIds.has(clip.id));
   if (!moving.length) return clips.map((clip) => ({ ...clip }));
-  const firstStart = Math.min(...moving.map((clip) => clip.timelineStart));
-  const delta = Math.max(-firstStart, timelineDelta);
+  const delta = constrainTimelineMoveDelta(clips, clipIds, timelineDelta);
   return clips.map((clip) => movingIds.has(clip.id)
     ? { ...clip, timelineStart: clip.timelineStart + delta }
     : clip);

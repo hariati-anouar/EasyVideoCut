@@ -17,6 +17,7 @@ import {
   MIN_TIMELINE_PIXELS_PER_SECOND,
   MAX_TIMELINE_PIXELS_PER_SECOND,
   getTrackDuration,
+  constrainTimelineMoveDelta,
   moveClip,
   moveClipsTogether,
   moveClipsTogetherPreservingTracks,
@@ -1410,7 +1411,9 @@ export default function App() {
   }
 
   function getSnapThresholdSeconds() {
-    return Math.max(0.08, Math.min(0.45, 8 / timelinePixelsPerSecond));
+    // A very small 1 px increase makes snapping easier to catch without
+    // changing the feel of the timeline.
+    return Math.max(0.09, Math.min(0.48, 9 / timelinePixelsPerSecond));
   }
 
   function getTimelineSnapPoints(excludeClipIds?: string | readonly string[]) {
@@ -2099,7 +2102,18 @@ export default function App() {
       ...drag.initialClips.map((item) => item.timelineStart),
       ...drag.initialCaptions.map((item) => item.start),
     );
-    const delta = Math.max(-earliest, snappedStart - drag.startTimeline);
+    const requestedDelta = snappedStart - drag.startTimeline;
+    const targetTrackIds = Object.fromEntries(drag.initialClips.map((item) => [
+      item.id,
+      drag.preserveTrackLayout ? (item.trackId ?? DEFAULT_VIDEO_TRACK_ID) : drag.targetTrackId,
+    ]));
+    const collisionSafeDelta = constrainTimelineMoveDelta(
+      clipsRef.current,
+      drag.clipIds,
+      requestedDelta,
+      targetTrackIds,
+    );
+    const delta = Math.max(-earliest, collisionSafeDelta);
     drag.nextTimelineStart = drag.startTimeline + delta;
     drag.nextTimelineStarts = Object.fromEntries(
       drag.initialClips.map((item) => [item.id, item.timelineStart + delta]),
