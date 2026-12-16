@@ -768,8 +768,10 @@ export default function App() {
     const primaryId = nextIds.includes(caption.id) ? caption.id : nextIds[nextIds.length - 1] ?? null;
     setSelectedCaptionIds(nextIds);
     setSelectedCaptionId(primaryId);
-    setSelectedClipId(null);
-    setSelectedClipIds([]);
+    if (!additive) {
+      setSelectedClipId(null);
+      setSelectedClipIds([]);
+    }
     if (styleEditingScope === "selected" && nextIds.length) {
       isolateCaptionStylesForSelection(nextIds);
     } else if (primaryId) {
@@ -886,6 +888,14 @@ export default function App() {
     const compactTracks = pruneEmptyTracks(tracksRef.current, clipsRef.current, next);
     if (compactTracks.length !== tracksRef.current.length) syncTracks(compactTracks);
     syncCaptions(next);
+    syncHistoryState();
+  }
+  function commitTimelineItems(nextClips: TimelineClip[], nextCaptions: CaptionCue[]) {
+    pushTimelineHistory();
+    const compactTracks = pruneEmptyTracks(tracksRef.current, nextClips, nextCaptions);
+    if (compactTracks.length !== tracksRef.current.length) syncTracks(compactTracks);
+    syncClips(nextClips);
+    syncCaptions(nextCaptions);
     syncHistoryState();
   }
   function resetClips(next: TimelineClip[]) {
@@ -1419,6 +1429,13 @@ export default function App() {
     updatePlayhead(snapTimelineTime(rawTime));
   }
 
+  function clearTimelineSelection() {
+    setSelectedClipId(null);
+    setSelectedClipIds([]);
+    setSelectedCaptionId(null);
+    setSelectedCaptionIds([]);
+  }
+
   function updatePlayheadFromHandlePointer(clientX: number) {
     const timeline = timelineScrollRef.current;
     if (!timeline) return;
@@ -1503,6 +1520,9 @@ export default function App() {
         : "Selection cleared.");
       suppressTimelineClickRef.current = true;
       window.setTimeout(() => { suppressTimelineClickRef.current = false; }, 0);
+    } else {
+      clearTimelineSelection();
+      setMessage("Selection cleared.");
     }
     captionMarqueeRef.current = null;
     setCaptionMarqueeRect(null);
@@ -2081,38 +2101,61 @@ export default function App() {
   }
 
   function splitAtPlayhead() {
-    if (selectedCaption) {
-      if (playhead <= selectedCaption.start + MIN_CAPTION_DURATION_SECONDS || playhead >= selectedCaption.end - MIN_CAPTION_DURATION_SECONDS) {
-        setMessage("Move the playhead inside the selected caption before splitting.");
-        return;
+    const clipIds = selectedClipIds.length ? selectedClipIds : selectedClipId ? [selectedClipId] : [];
+    const captionIds = selectedCaptionIds.length ? selectedCaptionIds : selectedCaptionId ? [selectedCaptionId] : [];
+    const hasSelection = clipIds.length > 0 || captionIds.length > 0;
+    const targetClipIds = [...clipIds];
+    if (!hasSelection) {
+      const clipAtPlayhead = findClipAtTimelineTime(clipsRef.current, playhead);
+      if (clipAtPlayhead) targetClipIds.push(clipAtPlayhead.id);
+    }
+
+    let splitClipCount = 0;
+    const nextClipSelection: string[] = [];
+    const nextClips = clipsRef.current.flatMap((clip) => {
+      if (!targetClipIds.includes(clip.id)) return [clip];
+      const parts = splitClip(clip, playhead);
+      if (!parts) {
+        nextClipSelection.push(clip.id);
+        return [clip];
       }
-      const first: CaptionCue = { ...selectedCaption, end: playhead };
-      const second: CaptionCue = { ...selectedCaption, id: makeId(), start: playhead };
-      commitCaptions(captionsRef.current.flatMap((item) => item.id === selectedCaption.id ? [first, second] : [item]));
-      setSelectedCaptionId(second.id);
-      setSelectedCaptionIds([second.id]);
-      setSelectedClipId(null);
-      setMessage("Caption split into two editable subtitles.");
+      splitClipCount += 1;
+      nextClipSelection.push(parts[1].id);
+      return parts;
+    });
+
+    let splitCaptionCount = 0;
+    const nextCaptionSelection: string[] = [];
+    const nextCaptions = captionsRef.current.flatMap((caption) => {
+      if (!captionIds.includes(caption.id)
+        || playhead <= caption.start + MIN_CAPTION_DURATION_SECONDS
+        || playhead >= caption.end - MIN_CAPTION_DURATION_SECONDS) {
+        if (captionIds.includes(caption.id)) nextCaptionSelection.push(caption.id);
+        return [caption];
+      }
+      splitCaptionCount += 1;
+      const first: CaptionCue = { ...caption, end: playhead };
+      const second: CaptionCue = { ...caption, id: makeId(), start: playhead };
+      nextCaptionSelection.push(second.id);
+      return [first, second];
+    });
+
+    if (!splitClipCount && !splitCaptionCount) {
+      setMessage(hasSelection
+        ? "Move the playhead inside at least one selected clip or subtitle before splitting."
+        : "Move the playhead inside a clip before splitting.");
       return;
     }
-    const target = clipsRef.current.find((clip) =>
-      selectedClipId === clip.id && playhead > clip.timelineStart && playhead < getClipEnd(clip),
-    ) ?? findClipAtTimelineTime(clipsRef.current, playhead);
-    if (!target) {
-      setMessage("Move the playhead inside a clip before splitting.");
-      return;
+    commitTimelineItems(nextClips, nextCaptions);
+    setSelectedClipIds(nextClipSelection);
+    setSelectedClipId(nextClipSelection.at(-1) ?? null);
+    setSelectedCaptionIds(nextCaptionSelection);
+    setSelectedCaptionId(nextCaptionSelection.at(-1) ?? null);
+    if (splitCaptionCount) {
+      setWorkspaceTab("captions");
+      setCaptionSection("captions");
     }
-    const split = splitClip(target, playhead);
-    if (!split) {
-      setMessage("Move the playhead further inside the clip before splitting.");
-      return;
-    }
-    commitClips(clipsRef.current.flatMap((item) => item.id === target.id ? split : [item]));
-    setSelectedClipId(split[1].id);
-    setSelectedClipIds([split[1].id]);
-    setSelectedCaptionId(null);
-    setSelectedCaptionIds([]);
-    setMessage("Clip split into two separate segments.");
+    setMessage(`Split ${splitClipCount} clip${splitClipCount === 1 ? "" : "s"} and ${splitCaptionCount} subtitle${splitCaptionCount === 1 ? "" : "s"}.`);
   }
 
   function trimStart() {
@@ -2150,12 +2193,31 @@ export default function App() {
     }
   }
   function deleteSelectedClip() {
-    if (!selectedClip) return;
-    const next = removeClip(clipsRef.current, selectedClip.id);
+    const ids = new Set(selectedClipIds.length ? selectedClipIds : selectedClipId ? [selectedClipId] : []);
+    if (!ids.size) return;
+    const next = [...ids].reduce((current, id) => removeClip(current, id), clipsRef.current);
     commitClips(next);
-    setSelectedClipId(next[0]?.id ?? null);
+    setSelectedClipId(null);
+    setSelectedClipIds([]);
     setPlayhead(Math.min(playhead, getTimelineDuration(next)));
-    setMessage("Clip removed from the timeline.");
+    setMessage(`${ids.size} clip${ids.size === 1 ? "" : "s"} deleted.`);
+  }
+  function deleteSelectedTimelineItems() {
+    const clipIds = new Set(selectedClipIds.length ? selectedClipIds : selectedClipId ? [selectedClipId] : []);
+    const captionIds = new Set(selectedCaptionIds.length ? selectedCaptionIds : selectedCaptionId ? [selectedCaptionId] : []);
+    if (clipIds.size && captionIds.size) {
+      const nextClips = clipsRef.current.filter((clip) => !clipIds.has(clip.id));
+      const nextCaptions = captionsRef.current.filter((caption) => !captionIds.has(caption.id));
+      commitTimelineItems(nextClips, nextCaptions);
+      setSelectedClipId(null); setSelectedClipIds([]);
+      setSelectedCaptionId(null); setSelectedCaptionIds([]);
+      setPlayhead((current) => Math.min(current, Math.max(getTimelineDuration(nextClips), nextCaptions.reduce((end, cue) => Math.max(end, cue.end), 0))));
+      setMessage(`Deleted ${clipIds.size} clips and ${captionIds.size} subtitles.`);
+    } else if (clipIds.size) {
+      deleteSelectedClip();
+    } else if (captionIds.size) {
+      deleteSelectedCaption();
+    }
   }
 
   function moveClipToTrack(clipId: string, trackId: string, timelineStart: number) {
@@ -2329,12 +2391,9 @@ export default function App() {
 
       const key = event.key.toLowerCase();
       if (!event.ctrlKey && !event.metaKey && !event.altKey && (key === "delete" || key === "backspace")) {
-        if (selectedCaptionId) {
+        if (selectedCaptionId || selectedClipId) {
           event.preventDefault();
-          deleteSelectedCaption();
-        } else if (selectedClipId) {
-          event.preventDefault();
-          deleteSelectedClip();
+          deleteSelectedTimelineItems();
         }
         return;
       }
@@ -2355,7 +2414,7 @@ export default function App() {
     };
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, [historyState, projectName, projectId, projectCreatedAt, projectPath, exportSettings, selectedClipId, selectedCaptionId, clips, captions, playhead]);
+  }, [historyState, projectName, projectId, projectCreatedAt, projectPath, exportSettings, selectedClipId, selectedClipIds, selectedCaptionId, selectedCaptionIds, clips, captions, playhead]);
 
   async function importSrtFile() {
     if (!isTauri()) return;
@@ -3298,7 +3357,7 @@ export default function App() {
                   <path d="M4 6h3m10 0h3" />
                 </svg>
               </button>
-              <button type="button" className="delete-action" onClick={() => selectedCaptionId ? deleteSelectedCaption() : deleteSelectedClip()} disabled={!selectedClip && !selectedCaption} title="Delete selected item (Delete / Backspace)" aria-label="Delete selected item">⌫</button>
+              <button type="button" className="delete-action" onClick={deleteSelectedTimelineItems} disabled={!selectedClip && !selectedCaption} title="Delete all selected items (Delete / Backspace)" aria-label="Delete selected items">⌫</button>
             </div>
             <div className="timeline-zoom-controls" aria-label="Timeline zoom controls">
               <button type="button" onClick={() => setTimelinePixelsPerSecond((value) => Math.max(MIN_TIMELINE_PIXELS_PER_SECOND, Math.round((value / 1.25) * 2) / 2))} disabled={timelinePixelsPerSecond <= MIN_TIMELINE_PIXELS_PER_SECOND} title="Zoom out">−</button>
@@ -3386,6 +3445,8 @@ export default function App() {
                     event.stopPropagation();
                     return;
                   }
+                  clearTimelineSelection();
+                  setMessage("Selection cleared.");
                   updatePlayheadFromTrackPointer(event.clientX, event.currentTarget.getBoundingClientRect().left);
                 }}
               >
@@ -3464,8 +3525,6 @@ export default function App() {
                         : [...selectedClipIds, clip.id];
                       setSelectedClipIds(nextIds);
                       setSelectedClipId(nextIds.at(-1) ?? null);
-                      setSelectedCaptionId(null);
-                      setSelectedCaptionIds([]);
                       setMessage(`${nextIds.length} clips selected.`);
                     }
                   }}
