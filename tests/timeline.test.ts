@@ -925,6 +925,45 @@ test("rearranging into a clip moves the whole clip and its tail without splittin
   assert.equal(result.some((clip) => clip.id.includes("-left") || clip.id.includes("-right")), false);
 });
 
+
+test("moving a split segment forward into its neighbor inserts after the neighbor without splitting", () => {
+  const first = {
+    ...sampleClip,
+    id: "split-first",
+    trackId: "video",
+    sourceStart: 0,
+    sourceEnd: 2,
+    timelineStart: 0,
+  };
+  const second = {
+    ...sampleClip,
+    id: "split-second",
+    trackId: "video",
+    sourceStart: 2,
+    sourceEnd: 4,
+    timelineStart: 2,
+  };
+  const third = {
+    ...sampleClip,
+    id: "following",
+    trackId: "video",
+    sourceStart: 4,
+    sourceEnd: 6,
+    timelineStart: 4,
+  };
+
+  const result = rearrangeClipWithinTrack([first, second, third], first.id, 3);
+  const byId = new Map(result.map((clip) => [clip.id, clip]));
+
+  // The forward drag lands after the neighboring half, preserving its cut.
+  assert.equal(byId.get(second.id)?.timelineStart, 0);
+  assert.equal(byId.get(first.id)?.timelineStart, 2);
+  assert.equal(byId.get(third.id)?.timelineStart, 4);
+  assert.equal(byId.get(first.id)?.sourceStart, first.sourceStart);
+  assert.equal(byId.get(first.id)?.sourceEnd, first.sourceEnd);
+  assert.equal(result.length, 3);
+});
+
 test("rearranging into a short gap only pushes the overlapping clips by the missing space", () => {
   const moving = {
     ...sampleClip,
