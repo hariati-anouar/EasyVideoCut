@@ -110,6 +110,10 @@ type ExportSettings = {
 };
 type ClipDragState = {
   clipId: string;
+  clipIds: string[];
+  initialClips: TimelineClip[];
+  captionIds: string[];
+  initialCaptions: CaptionCue[];
   sourceTrackId: string;
   targetTrackId: string;
   startX: number;
@@ -117,6 +121,8 @@ type ClipDragState = {
   sourceRowCenterY: number;
   startTimeline: number;
   nextTimelineStart: number;
+  nextTimelineStarts: Record<string, number>;
+  nextCaptions: CaptionCue[];
   newTrack: ProjectTrack | null;
   insertBefore: boolean;
   moved: boolean;
@@ -131,6 +137,12 @@ type ClipResizeDrag = {
 };
 type CaptionDragState = {
   captionId: string;
+  captionIds: string[];
+  initialCaptions: CaptionCue[];
+  nextCaptions: CaptionCue[];
+  clipIds: string[];
+  initialClips: TimelineClip[];
+  nextClipStarts: Record<string, number>;
   startX: number;
   startY: number;
   sourceRowCenterY: number;
@@ -138,8 +150,6 @@ type CaptionDragState = {
   targetTrackId: string;
   newTrack: ProjectTrack | null;
   insertBefore: boolean;
-  initialCaption: CaptionCue;
-  nextCaption: CaptionCue;
   moved: boolean;
 };
 type CaptionResizeDrag = { captionId: string; edge: "start" | "end"; startX: number; initialCaption: CaptionCue; nextCaption: CaptionCue; moved: boolean };
@@ -386,14 +396,14 @@ export default function App() {
   const [defaultCaptionStyleId, setDefaultCaptionStyleId] = useState(DEFAULT_CAPTION_STYLE_ID);
   const [draggedClipId, setDraggedClipId] = useState<string | null>(null);
   const [clipDragPreview, setClipDragPreview] = useState<{
-    clipId: string; timelineStart: number; sourceTrackId: string; targetTrackId: string;
-    newTrack: ProjectTrack | null; insertBefore: boolean;
+    clipId: string; clipIds: string[]; timelineStart: number; timelineStarts: Record<string, number>;
+    sourceTrackId: string; targetTrackId: string; newTrack: ProjectTrack | null; insertBefore: boolean;
   } | null>(null);
   const [clipResizePreview, setClipResizePreview] = useState<{ clipId: string; clip: TimelineClip } | null>(null);
   const [captionDragPreview, setCaptionDragPreview] = useState<{
-    captionId: string; sourceTrackId: string; targetTrackId: string; newTrack: ProjectTrack | null; insertBefore: boolean;
+    captionId: string; captionIds: string[]; sourceTrackId: string; targetTrackId: string; newTrack: ProjectTrack | null; insertBefore: boolean;
   } | null>(null);
-  const [captionTimelinePreview, setCaptionTimelinePreview] = useState<CaptionCue | null>(null);
+  const [captionTimelinePreview, setCaptionTimelinePreview] = useState<CaptionCue[] | null>(null);
   const [previewTransformDraft, setPreviewTransformDraft] = useState<PreviewTransformDraft | null>(null);
   const [timelinePixelsPerSecond, setTimelinePixelsPerSecond] = useState(TIMELINE_PIXELS_PER_SECOND);
   const [captionMarqueeRect, setCaptionMarqueeRect] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
@@ -1646,19 +1656,28 @@ export default function App() {
   }
 
   function beginCaptionDrag(event: ReactPointerEvent<HTMLButtonElement>, caption: CaptionCue) {
-    // Ctrl/Cmd/Shift-click is reserved for multi-select; it should not start a drag.
     if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
-    if (!selectedCaptionIds.includes(caption.id)) selectCaption(caption);
-    // Selecting in "selected only" mode may clone its style. Drag the latest
-    // cue from the ref so the subsequent timing/track update keeps that clone.
-    const dragCaption = captionsRef.current.find((item) => item.id === caption.id) ?? caption;
+    const keepGroup = selectedCaptionIds.includes(caption.id);
+    if (!keepGroup) selectCaption(caption);
+    const captionIds = keepGroup ? selectedCaptionIds : [caption.id];
+    const initialCaptions = captionsRef.current.filter((item) => captionIds.includes(item.id));
+    const groupCaptions = initialCaptions.length ? initialCaptions : [caption];
+    const initialClips = keepGroup ? clipsRef.current.filter((item) => selectedClipIds.includes(item.id)) : [];
+    const primary = groupCaptions.find((item) => item.id === caption.id) ?? groupCaptions[0];
+    const sourceTrackId = primary.trackId;
     const row = event.currentTarget.closest<HTMLElement>(".track-area");
     const rowBounds = row?.getBoundingClientRect();
-    const sourceTrackId = dragCaption.trackId;
+
     captionDragRef.current = {
-      captionId: caption.id,
+      captionId: primary.id,
+      captionIds: groupCaptions.map((item) => item.id),
+      initialCaptions: groupCaptions,
+      nextCaptions: groupCaptions,
+      clipIds: initialClips.map((item) => item.id),
+      initialClips,
+      nextClipStarts: Object.fromEntries(initialClips.map((item) => [item.id, item.timelineStart])),
       startX: event.clientX,
       startY: event.clientY,
       sourceRowCenterY: rowBounds ? rowBounds.top + rowBounds.height / 2 : event.clientY,
@@ -1666,16 +1685,16 @@ export default function App() {
       targetTrackId: sourceTrackId,
       newTrack: null,
       insertBefore: false,
-      initialCaption: dragCaption,
-      nextCaption: dragCaption,
       moved: false,
     };
     setWorkspaceTab("captions");
     setCaptionSection("captions");
-    setCaptionTimelinePreview(dragCaption);
+    setCaptionTimelinePreview(groupCaptions);
     setCaptionDragPreview(null);
+    setClipDragPreview(null);
     suppressCaptionClickRef.current = false;
   }
+
   function moveCaptionDragPointer(event: ReactPointerEvent<HTMLButtonElement>, caption: CaptionCue) {
     const drag = captionDragRef.current;
     if (!drag || drag.captionId !== caption.id) return;
@@ -1687,12 +1706,9 @@ export default function App() {
     const hoveredRow = document.elementFromPoint(event.clientX, event.clientY)
       ?.closest(".track-area[data-track-id]") as HTMLElement | null;
     const hoveredTrackId = hoveredRow?.dataset.trackId;
-    const hoveredTrack = hoveredTrackId
-      ? tracksRef.current.find((track) => track.id === hoveredTrackId)
-      : undefined;
+    const hoveredTrack = hoveredTrackId ? tracksRef.current.find((track) => track.id === hoveredTrackId) : undefined;
     const verticalOffset = event.clientY - drag.sourceRowCenterY;
-
-    if (hoveredTrack?.kind === "caption") {
+    if (hoveredTrack) {
       drag.newTrack = null;
       drag.targetTrackId = hoveredTrack.id;
       drag.insertBefore = false;
@@ -1706,50 +1722,84 @@ export default function App() {
       drag.insertBefore = false;
     }
 
-    const duration = drag.initialCaption.end - drag.initialCaption.start;
-    const raw = Math.max(0, drag.initialCaption.start + timelineDeltaPixelsToTime(deltaX, timelinePixelsPerSecond));
-    const start = Math.max(0, snapCaptionStartTime(raw, duration, drag.captionId));
-    // Keep the dragged DOM node in its original lane until pointer-up.
-    // Moving it into another row during capture can cancel the active drag.
-    drag.nextCaption = { ...drag.initialCaption, trackId: drag.sourceTrackId, start, end: start + duration };
-    setCaptionTimelinePreview(drag.nextCaption);
+    const primary = drag.initialCaptions.find((item) => item.id === drag.captionId) ?? drag.initialCaptions[0];
+    const raw = Math.max(0, primary.start + timelineDeltaPixelsToTime(deltaX, timelinePixelsPerSecond));
+    const snappedStart = Math.max(0, snapCaptionStartTime(raw, primary.end - primary.start, drag.captionId));
+    const earliest = Math.min(
+      ...drag.initialCaptions.map((item) => item.start),
+      ...drag.initialClips.map((item) => item.timelineStart),
+    );
+    const delta = Math.max(-earliest, snappedStart - primary.start);
+    drag.nextCaptions = drag.initialCaptions.map((item) => ({
+      ...item, start: item.start + delta, end: item.end + delta,
+    }));
+    drag.nextClipStarts = Object.fromEntries(drag.initialClips.map((item) => [item.id, item.timelineStart + delta]));
+    setCaptionTimelinePreview(drag.nextCaptions);
+    setClipDragPreview(drag.initialClips.length ? {
+      clipId: drag.initialClips[0].id,
+      clipIds: drag.clipIds,
+      timelineStart: drag.nextClipStarts[drag.initialClips[0].id],
+      timelineStarts: drag.nextClipStarts,
+      sourceTrackId: drag.initialClips[0].trackId ?? DEFAULT_VIDEO_TRACK_ID,
+      targetTrackId: drag.targetTrackId,
+      newTrack: drag.newTrack,
+      insertBefore: drag.insertBefore,
+    } : null);
     setCaptionDragPreview({
       captionId: drag.captionId,
+      captionIds: drag.captionIds,
       sourceTrackId: drag.sourceTrackId,
       targetTrackId: drag.targetTrackId,
       newTrack: drag.newTrack,
       insertBefore: drag.insertBefore,
     });
   }
+
   function finishCaptionDrag(event: ReactPointerEvent<HTMLButtonElement>, caption: CaptionCue) {
     const drag = captionDragRef.current;
     if (!drag || drag.captionId !== caption.id) return;
     if (drag.moved) {
       let targetTrackId = drag.targetTrackId;
       if (drag.newTrack) {
-        const nextTracks = [...tracksRef.current].sort((a, b) => {
-          const order: Record<TrackKind, number> = { video: 0, overlay: 1, caption: 2, audio: 3 };
-          return order[a.kind] - order[b.kind];
-        });
+        const nextTracks = [...tracksRef.current];
         const sourceIndex = nextTracks.findIndex((track) => track.id === drag.sourceTrackId);
         const insertAt = sourceIndex < 0 ? nextTracks.length : sourceIndex + (drag.insertBefore ? 0 : 1);
         nextTracks.splice(insertAt, 0, drag.newTrack);
         syncTracks(nextTracks);
         targetTrackId = drag.newTrack.id;
       }
-      const movedCaption = { ...drag.nextCaption, trackId: targetTrackId };
-      commitCaptions(captionsRef.current.map((item) => item.id === drag.captionId ? movedCaption : item));
-      setSelectedCaptionId(caption.id);
-      setSelectedCaptionIds([caption.id]);
+
+      let movedClips = clipsRef.current;
+      let actualDelta = drag.nextCaptions[0].start - drag.initialCaptions[0].start;
+      if (drag.clipIds.length) {
+        movedClips = drag.clipIds.length > 1
+          ? moveClipsTogether(clipsRef.current, drag.clipIds, targetTrackId, actualDelta)
+          : moveClip(clipsRef.current, drag.clipIds[0], targetTrackId, actualDelta + (drag.initialClips[0].timelineStart - drag.initialCaptions[0].start));
+        const before = drag.initialClips.find((item) => item.id === drag.clipIds[0]);
+        const after = movedClips.find((item) => item.id === drag.clipIds[0]);
+        if (before && after) actualDelta = after.timelineStart - before.timelineStart;
+      }
+      const movedCaptionIds = new Set(drag.captionIds);
+      const movedCaptions = captionsRef.current.map((item) => movedCaptionIds.has(item.id)
+        ? { ...item, trackId: targetTrackId, start: item.start + actualDelta, end: item.end + actualDelta }
+        : item);
+      if (drag.clipIds.length) commitTimelineItems(movedClips, movedCaptions);
+      else commitCaptions(movedCaptions);
+
+      setSelectedCaptionId(drag.captionId);
+      setSelectedCaptionIds(drag.captionIds);
+      if (drag.clipIds.length) {
+        setSelectedClipId(drag.clipIds.at(-1) ?? null);
+        setSelectedClipIds(drag.clipIds);
+      }
       suppressCaptionClickRef.current = true;
       window.setTimeout(() => { suppressCaptionClickRef.current = false; }, 0);
-      setMessage(drag.newTrack
-        ? `Created ${drag.newTrack.name} and moved the subtitle.`
-        : `Subtitle moved to ${tracksRef.current.find((track) => track.id === targetTrackId)?.name ?? "caption track"}.`);
+      setMessage(`Moved ${drag.captionIds.length} subtitles${drag.clipIds.length ? ` and ${drag.clipIds.length} clips` : ""} together to ${tracksRef.current.find((track) => track.id === targetTrackId)?.name ?? "the selected layer"}.`);
     }
     captionDragRef.current = null;
     setCaptionTimelinePreview(null);
     setCaptionDragPreview(null);
+    setClipDragPreview(null);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   }
   function beginCaptionResize(event: ReactPointerEvent<HTMLSpanElement>, caption: CaptionCue, edge: "start" | "end") {
@@ -1861,26 +1911,45 @@ export default function App() {
     if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
+
+    const keepGroup = selectedClipIds.includes(clip.id);
+    const clipIds = keepGroup ? selectedClipIds : [clip.id];
+    const initialClips = clipsRef.current.filter((item) => clipIds.includes(item.id));
+    const groupClips = initialClips.length ? initialClips : [clip];
+    const captionIds = keepGroup ? selectedCaptionIds : [];
+    const initialCaptions = captionsRef.current.filter((item) => captionIds.includes(item.id));
+    const sourceTrackId = clip.trackId ?? DEFAULT_VIDEO_TRACK_ID;
     setSelectedClipId(clip.id);
-    setSelectedClipIds([clip.id]);
-    setSelectedCaptionId(null);
-    setSelectedCaptionIds([]);
+    setSelectedClipIds(groupClips.map((item) => item.id));
+    if (!keepGroup) {
+      setSelectedCaptionId(null);
+      setSelectedCaptionIds([]);
+    }
+
     const row = event.currentTarget.closest<HTMLElement>(".track-area");
     const rowBounds = row?.getBoundingClientRect();
     clipDragRef.current = {
       clipId: clip.id,
-      sourceTrackId: clip.trackId ?? DEFAULT_VIDEO_TRACK_ID,
-      targetTrackId: clip.trackId ?? DEFAULT_VIDEO_TRACK_ID,
+      clipIds: groupClips.map((item) => item.id),
+      initialClips: groupClips,
+      captionIds,
+      initialCaptions,
+      sourceTrackId,
+      targetTrackId: sourceTrackId,
       startX: event.clientX,
       startY: event.clientY,
       sourceRowCenterY: rowBounds ? rowBounds.top + rowBounds.height / 2 : event.clientY,
       startTimeline: clip.timelineStart,
       nextTimelineStart: clip.timelineStart,
+      nextTimelineStarts: Object.fromEntries(groupClips.map((item) => [item.id, item.timelineStart])),
+      nextCaptions: initialCaptions,
       newTrack: null,
       insertBefore: false,
       moved: false,
     };
     setDraggedClipId(clip.id);
+    setCaptionTimelinePreview(initialCaptions.length ? initialCaptions : null);
+    setCaptionDragPreview(null);
     setClipDragPreview(null);
   }
 
@@ -1898,20 +1967,16 @@ export default function App() {
     const hoveredRow = document.elementFromPoint(event.clientX, event.clientY)
       ?.closest(".track-area[data-track-id]") as HTMLElement | null;
     const hoveredTrackId = hoveredRow?.dataset.trackId;
-    const hoveredTrack = hoveredTrackId
-      ? tracksRef.current.find((track) => track.id === hoveredTrackId)
-      : undefined;
+    const hoveredTrack = hoveredTrackId ? tracksRef.current.find((track) => track.id === hoveredTrackId) : undefined;
 
-    if (hoveredTrack?.kind === kind) {
-      // Move into an existing track of the same media type.
+    if (hoveredTrack) {
       drag.newTrack = null;
       drag.targetTrackId = hoveredTrack.id;
       drag.insertBefore = false;
     } else if (Math.abs(verticalOffset) >= 24) {
-      // Empty space (or a different media type) creates a new matching track.
       if (!drag.newTrack || drag.newTrack.kind !== kind) drag.newTrack = createTrack(kind);
-      drag.insertBefore = verticalOffset < 0;
       drag.targetTrackId = drag.newTrack.id;
+      drag.insertBefore = verticalOffset < 0;
     } else {
       drag.newTrack = null;
       drag.targetTrackId = drag.sourceTrackId;
@@ -1919,19 +1984,38 @@ export default function App() {
     }
 
     const rawStart = Math.max(0, drag.startTimeline + timelineDeltaPixelsToTime(deltaX, timelinePixelsPerSecond));
-    drag.nextTimelineStart = snapEnabled
-      ? Math.max(0, snapClipStartTime(
-        rawStart,
-        getClipDuration(clip),
-        clipsRef.current,
-        clip.id,
-        [playhead],
-        getSnapThresholdSeconds(),
-      ))
+    const snappedStart = snapEnabled
+      ? Math.max(0, snapClipStartTime(rawStart, getClipDuration(clip), clipsRef.current, clip.id, [playhead], getSnapThresholdSeconds()))
       : rawStart;
+    const earliest = Math.min(
+      ...drag.initialClips.map((item) => item.timelineStart),
+      ...drag.initialCaptions.map((item) => item.start),
+    );
+    const delta = Math.max(-earliest, snappedStart - drag.startTimeline);
+    drag.nextTimelineStart = drag.startTimeline + delta;
+    drag.nextTimelineStarts = Object.fromEntries(
+      drag.initialClips.map((item) => [item.id, item.timelineStart + delta]),
+    );
+    drag.nextCaptions = drag.initialCaptions.map((item) => ({
+      ...item,
+      start: item.start + delta,
+      end: item.end + delta,
+    }));
+
+    setCaptionTimelinePreview(drag.nextCaptions.length ? drag.nextCaptions : null);
+    setCaptionDragPreview(drag.initialCaptions.length ? {
+      captionId: drag.initialCaptions[0].id,
+      captionIds: drag.captionIds,
+      sourceTrackId: drag.initialCaptions[0].trackId,
+      targetTrackId: drag.targetTrackId,
+      newTrack: drag.newTrack,
+      insertBefore: drag.insertBefore,
+    } : null);
     setClipDragPreview({
-      clipId: clip.id,
+      clipId: drag.clipId,
+      clipIds: drag.clipIds,
       timelineStart: drag.nextTimelineStart,
+      timelineStarts: drag.nextTimelineStarts,
       sourceTrackId: drag.sourceTrackId,
       targetTrackId: drag.targetTrackId,
       newTrack: drag.newTrack,
@@ -1945,25 +2029,45 @@ export default function App() {
     if (drag.moved) {
       let targetTrackId = drag.targetTrackId;
       if (drag.newTrack) {
-        const nextTracks = [...tracksRef.current].sort((a, b) => {
-          const order: Record<TrackKind, number> = { video: 0, overlay: 1, caption: 2, audio: 3 };
-          return order[a.kind] - order[b.kind];
-        });
+        const nextTracks = [...tracksRef.current];
         const sourceIndex = nextTracks.findIndex((track) => track.id === drag.sourceTrackId);
         const insertAt = sourceIndex < 0 ? nextTracks.length : sourceIndex + (drag.insertBefore ? 0 : 1);
         nextTracks.splice(insertAt, 0, drag.newTrack);
         syncTracks(nextTracks);
         targetTrackId = drag.newTrack.id;
-        setMessage(`Created ${drag.newTrack.name} while moving the clip.`);
       }
-      moveClipToTrack(drag.clipId, targetTrackId, drag.nextTimelineStart);
+
+      const movedClips = drag.clipIds.length > 1
+        ? moveClipsTogether(clipsRef.current, drag.clipIds, targetTrackId, drag.nextTimelineStart - drag.startTimeline)
+        : moveClip(clipsRef.current, drag.clipId, targetTrackId, drag.nextTimelineStart);
+      const originalPrimary = drag.initialClips.find((item) => item.id === drag.clipId);
+      const movedPrimary = movedClips.find((item) => item.id === drag.clipId);
+      const actualDelta = originalPrimary && movedPrimary
+        ? movedPrimary.timelineStart - originalPrimary.timelineStart
+        : drag.nextTimelineStart - drag.startTimeline;
+      const movedCaptions = drag.captionIds.length
+        ? captionsRef.current.map((item) => drag.captionIds.includes(item.id)
+          ? { ...item, trackId: targetTrackId, start: item.start + actualDelta, end: item.end + actualDelta }
+          : item)
+        : captionsRef.current;
+
+      if (drag.captionIds.length) commitTimelineItems(movedClips, movedCaptions);
+      else commitClips(movedClips);
+      setSelectedClipId(drag.clipId);
+      setSelectedClipIds(drag.clipIds);
+      if (drag.captionIds.length) {
+        setSelectedCaptionId(drag.captionIds.at(-1) ?? null);
+        setSelectedCaptionIds(drag.captionIds);
+      }
+      setMessage(`Moved ${drag.clipIds.length} clip${drag.clipIds.length === 1 ? "" : "s"}${drag.captionIds.length ? ` and ${drag.captionIds.length} subtitles` : ""} together to ${tracksRef.current.find((track) => track.id === targetTrackId)?.name ?? "the selected layer"}.`);
     } else {
       setSelectedClipId(clip.id);
-      setSelectedCaptionId(null);
-      setSelectedCaptionIds([]);
+      setSelectedClipIds(drag.clipIds);
     }
     clipDragRef.current = null;
     setClipDragPreview(null);
+    setCaptionDragPreview(null);
+    setCaptionTimelinePreview(null);
     setDraggedClipId(null);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   }
@@ -3404,32 +3508,34 @@ export default function App() {
             {timelineTracks.map((track) => {
               const isPendingTrack = track.id === clipDragPreview?.newTrack?.id
                 || track.id === captionDragPreview?.newTrack?.id;
-              const rowClips = clips.filter((clip) =>
-              (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === track.id,
-              );
+              const rowClips = clips.filter((clip) => (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === track.id)
+                .map((clip) => {
+                  const previewStart = clipDragPreview?.targetTrackId === track.id && clipDragPreview.clipIds.includes(clip.id)
+                    ? clipDragPreview.timelineStarts[clip.id]
+                    : undefined;
+                  return previewStart !== undefined ? { ...clip, trackId: track.id, timelineStart: previewStart } : clip;
+                });
               const rowCaptions = captions.filter((caption) => caption.trackId === track.id);
-              // Update the moving block in place; never re-parent it until pointer-up.
               const displayCaptions = rowCaptions.map((caption) =>
-                captionTimelinePreview?.id === caption.id ? captionTimelinePreview : caption,
+                captionTimelinePreview?.find((preview) => preview.id === caption.id) ?? caption,
               );
-              const pendingClip = clipDragPreview &&
-              clipDragPreview.targetTrackId === track.id &&
-              clipDragPreview.targetTrackId !== clipDragPreview.sourceTrackId
-              ? clips.find((clip) => clip.id === clipDragPreview.clipId)
-              : null;
-              const displayClips = pendingClip
-              ? [...rowClips, { ...pendingClip, trackId: track.id }]
-              : rowClips;
+              const pendingClips = clipDragPreview?.targetTrackId === track.id
+                ? clipDragPreview.clipIds
+                  .map((id) => clips.find((clip) => clip.id === id))
+                  .filter((clip): clip is TimelineClip => Boolean(clip) && (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) !== track.id)
+                  .map((clip) => ({ ...clip, trackId: track.id, timelineStart: clipDragPreview.timelineStarts[clip.id] ?? clip.timelineStart }))
+                : [];
+              const displayClips = [...rowClips, ...pendingClips];
               return <div className={`track-area ${isPendingTrack ? "track-area-pending" : ""}`} key={track.id} data-track-id={track.id}>
               <div className="track-label">
                 <span className="track-label-name">{isPendingTrack ? `NEW ${trackLabel(track)}` : trackLabel(track)}</span>
                 {isPendingTrack ? <span className="track-pending-mark">＋</span> : <div className="track-controls">
-                {track.kind !== "audio" && <button type="button" className={track.visible === false ? "track-control off" : "track-control"} title={track.visible === false ? "Show this track" : "Hide this track"} aria-label={track.visible === false ? "Show track" : "Hide track"} onClick={() => toggleTrackVisibility(track.id)}>
+                <button type="button" className={track.visible === false ? "track-control off" : "track-control"} title={track.visible === false ? "Show this track" : "Hide this track"} aria-label={track.visible === false ? "Show track" : "Hide track"} onClick={() => toggleTrackVisibility(track.id)}>
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" />{track.visible === false && <path d="M4 4l16 16" />}</svg>
-                </button>}
-                {(track.kind === "video" || track.kind === "audio") && <button type="button" className={track.audioEnabled === false ? "track-control off" : "track-control"} title={track.audioEnabled === false ? "Enable track audio" : "Mute track audio"} aria-label={track.audioEnabled === false ? "Enable track audio" : "Mute track audio"} onClick={() => toggleTrackAudio(track.id)}>
+                </button>
+                <button type="button" className={track.audioEnabled === false ? "track-control off" : "track-control"} title={track.audioEnabled === false ? "Enable track audio" : "Mute track audio"} aria-label={track.audioEnabled === false ? "Enable track audio" : "Mute track audio"} onClick={() => toggleTrackAudio(track.id)}>
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9H3Z" />{track.audioEnabled === false ? <path d="m17 9 5 6m0-6-5 6" /> : <><path d="M16 9a4 4 0 0 1 0 6" /><path d="M18.5 6a8 8 0 0 1 0 12" /></>}</svg>
-                </button>}
+                </button>
                 <button type="button" className="track-control track-delete" title={`Delete ${track.name} and its clips`} aria-label={`Delete ${track.name}`} onClick={() => deleteTrack(track.id)}>
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m3 3v7m6-7v7" /></svg>
                 </button>
@@ -3450,25 +3556,27 @@ export default function App() {
                   updatePlayheadFromTrackPointer(event.clientX, event.currentTarget.getBoundingClientRect().left);
                 }}
               >
-                {track.kind === "caption" ? <>
-                {track.kind === "caption" && captionDragPreview
-                  && captionDragPreview.targetTrackId === track.id
+                <>
+                {captionDragPreview?.targetTrackId === track.id
                   && captionDragPreview.targetTrackId !== captionDragPreview.sourceTrackId
-                  && captionTimelinePreview && <div
-                    className="caption-drop-preview"
-                    style={{
-                      left: `${timelineTimeToPixels(captionTimelinePreview.start, timelinePixelsPerSecond)}px`,
-                      width: `${Math.max(timelineTimeToPixels(captionTimelinePreview.end - captionTimelinePreview.start, timelinePixelsPerSecond), 24)}px`,
-                    }}
-                    aria-hidden="true"
-                  >
-                    <span>{captionTimelinePreview.text || "Subtitle"}</span>
-                  </div>}
+                  && captionTimelinePreview
+                    .filter((preview) => !rowCaptions.some((caption) => caption.id === preview.id))
+                    .map((preview) => <div
+                      key={preview.id}
+                      className="caption-drop-preview"
+                      style={{
+                        left: `${timelineTimeToPixels(preview.start, timelinePixelsPerSecond)}px`,
+                        width: `${Math.max(timelineTimeToPixels(preview.end - preview.start, timelinePixelsPerSecond), 24)}px`,
+                      }}
+                      aria-hidden="true"
+                    >
+                      <span>{preview.text || "Subtitle"}</span>
+                    </div>)}
                   {displayCaptions.map((caption) => {
-                  const displayCaption = captionTimelinePreview?.id === caption.id ? captionTimelinePreview : caption;
+                  const displayCaption = captionTimelinePreview?.find((preview) => preview.id === caption.id) ?? caption;
                   const left = timelineTimeToPixels(displayCaption.start, timelinePixelsPerSecond);
                   const width = timelineTimeToPixels(displayCaption.end - displayCaption.start, timelinePixelsPerSecond);
-                  const dragging = captionTimelinePreview?.id === caption.id;
+                  const dragging = Boolean(captionTimelinePreview?.some((preview) => preview.id === caption.id));
                   return <button
                     key={caption.id}
                     data-caption-id={caption.id}
@@ -3499,11 +3607,12 @@ export default function App() {
                       onPointerCancel={finishCaptionResize} onClick={(event) => event.stopPropagation()} />
                   </button>;
                   })}
-                </> : displayClips.map((clip) => {
+                </>}
+                {displayClips.map((clip) => {
                 const item = media.find((source) => source.id === clip.mediaId);
                 if (!item) return null;
                 const resizedClip = clipResizePreview?.clipId === clip.id ? clipResizePreview.clip : clip;
-                const timelineStart = clipDragPreview?.clipId === clip.id ? clipDragPreview.timelineStart : resizedClip.timelineStart;
+                const timelineStart = resizedClip.timelineStart;
                 const left = timelineTimeToPixels(timelineStart, timelinePixelsPerSecond);
                 const clipDuration = getClipDuration(resizedClip);
                 const width = timelineTimeToPixels(clipDuration, timelinePixelsPerSecond);
@@ -3511,7 +3620,7 @@ export default function App() {
                   key={clip.id}
                   data-clip-id={clip.id}
                   type="button"
-                  className={`clip-block clip-${item.kind} ${selectedClipIds.includes(clip.id) || selectedClipId === clip.id ? "selected" : ""} ${draggedClipId === clip.id ? "dragging" : ""}`}
+                  className={`clip-block clip-${item.kind} ${selectedClipIds.includes(clip.id) || selectedClipId === clip.id ? "selected" : ""} ${draggedClipId === clip.id || clipDragPreview?.clipIds.includes(clip.id) ? "dragging" : ""}`}
                   style={{ left: `${left}px`, width: `${Math.max(width, 7)}px` }}
                   onPointerDown={(event) => beginClipDrag(event, clip)}
                   onPointerMove={(event) => moveClipDragPointer(event, clip)}
