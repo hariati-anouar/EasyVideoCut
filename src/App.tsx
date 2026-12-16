@@ -469,7 +469,6 @@ export default function App() {
   const selectedCaptionCount = selectedCaptionIds.length || (selectedCaption ? 1 : 0);
   const selectedMedia = selectedClip ? media.find((item) => item.id === selectedClip.mediaId) ?? null : null;
   const selectedClipKind = selectedClip ? getTimelineClipKind(selectedClip, selectedMedia ?? undefined) : null;
-  const selectedTrackIsAudio = selectedClipKind === "audio";
   const crop = selectedClip?.crop ?? DEFAULT_CROP_TRANSFORM;
   const orderedTracks = useMemo(() => [...tracks], [tracks]);
   const timelineTracks = useMemo(() => {
