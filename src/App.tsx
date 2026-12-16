@@ -3526,7 +3526,7 @@ export default function App() {
               const pendingClips = clipDragPreview?.targetTrackId === track.id
                 ? clipDragPreview.clipIds
                   .map((id) => clips.find((clip) => clip.id === id))
-                  .filter((clip): clip is TimelineClip => Boolean(clip) && (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) !== track.id)
+                  .filter((clip): clip is TimelineClip => clip !== undefined && (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) !== track.id)
                   .map((clip) => ({ ...clip, trackId: track.id, timelineStart: clipDragPreview.timelineStarts[clip.id] ?? clip.timelineStart }))
                 : [];
               const displayClips = [...rowClips, ...pendingClips];
@@ -3563,8 +3563,7 @@ export default function App() {
                 <>
                 {captionDragPreview?.targetTrackId === track.id
                   && captionDragPreview.targetTrackId !== captionDragPreview.sourceTrackId
-                  && captionTimelinePreview
-                    .filter((preview) => !rowCaptions.some((caption) => caption.id === preview.id))
+                  && captionTimelinePreview?.filter((preview) => !rowCaptions.some((caption) => caption.id === preview.id))
                     .map((preview) => <div
                       key={preview.id}
                       className="caption-drop-preview"
