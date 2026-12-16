@@ -436,6 +436,49 @@ export function moveClipsTogether(
 }
 
 /**
+ * Move a selection across several lanes without flattening its track layout.
+ * Selected clips retain their original track IDs and share one time offset.
+ */
+export function moveClipsTogetherPreservingTracks(
+  clips: readonly TimelineClip[],
+  clipIds: readonly string[],
+  timelineDelta: number,
+): TimelineClip[] {
+  if (!Number.isFinite(timelineDelta)) {
+    throw new RangeError("A clip group must move by a finite timeline offset.");
+  }
+  const movingIds = new Set(clipIds);
+  const moving = clips.filter((clip) => movingIds.has(clip.id));
+  if (!moving.length) return clips.map((clip) => ({ ...clip }));
+
+  const firstStart = Math.min(...moving.map((clip) => clip.timelineStart));
+  let delta = Math.max(-firstStart, timelineDelta);
+
+  // A group moves as one unit; if any member would collide on its own lane,
+  // shift the entire group right until every member has a clear destination.
+  for (let attempt = 0; attempt <= clips.length; attempt += 1) {
+    let requiredShift = 0;
+    for (const movingClip of moving) {
+      const trackId = movingClip.trackId ?? DEFAULT_VIDEO_TRACK_ID;
+      const proposedStart = movingClip.timelineStart + delta;
+      const proposedEnd = proposedStart + getClipDuration(movingClip);
+      for (const obstacle of clips) {
+        if (movingIds.has(obstacle.id) || (obstacle.trackId ?? DEFAULT_VIDEO_TRACK_ID) !== trackId) continue;
+        if (proposedStart < getClipEnd(obstacle) && proposedEnd > obstacle.timelineStart) {
+          requiredShift = Math.max(requiredShift, getClipEnd(obstacle) - proposedStart);
+        }
+      }
+    }
+    if (requiredShift <= 0) break;
+    delta += requiredShift + 0.000001;
+  }
+
+  return clips.map((clip) => movingIds.has(clip.id)
+    ? { ...clip, timelineStart: clip.timelineStart + delta }
+    : clip);
+}
+
+/**
  * Creates an aligned audio clip from a video segment and disables the embedded
  * audio on the original video segment to prevent duplicate playback/export.
  */

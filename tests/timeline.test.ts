@@ -12,6 +12,7 @@ import {
   MAX_TIMELINE_PIXELS_PER_SECOND,
   moveClip,
   moveClipsTogether,
+  moveClipsTogetherPreservingTracks,
   extractAudioFromClip,
   getImageOverlayPositionPercent,
   snapImageOverlayOffsetToCenter,
@@ -225,6 +226,20 @@ test("moves a selected clip group together and preserves relative timing", () =>
   assert.equal(byId.get(first.id)?.timelineStart, 3);
   assert.equal(byId.get(second.id)?.timelineStart, 6);
   assert.equal(byId.get(obstacle.id)?.timelineStart, 13);
+});
+
+test("moving a selection across tracks preserves each clip's original lane", () => {
+  const video = { ...sampleClip, id: "selected-video", trackId: "video-1", sourceStart: 0, sourceEnd: 2, timelineStart: 1 };
+  const audio = { ...sampleClip, id: "selected-audio", trackId: "audio-1", sourceStart: 0, sourceEnd: 3, timelineStart: 4 };
+  const obstacle = { ...sampleClip, id: "audio-obstacle", trackId: "audio-1", sourceStart: 3, sourceEnd: 5, timelineStart: 12 };
+  const moved = moveClipsTogetherPreservingTracks([video, audio, obstacle], [video.id, audio.id], 2);
+  const byId = new Map(moved.map((clip) => [clip.id, clip]));
+
+  assert.equal(byId.get(video.id)?.trackId, "video-1");
+  assert.equal(byId.get(audio.id)?.trackId, "audio-1");
+  assert.equal(byId.get(video.id)?.timelineStart, 3);
+  assert.equal(byId.get(audio.id)?.timelineStart, 6);
+  assert.equal(byId.get(obstacle.id)?.timelineStart, 12);
 });
 
 test("moving a clip group left clamps at zero and preserves its relative timing", () => {

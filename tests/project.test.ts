@@ -20,6 +20,9 @@ test("creates a predictable empty project document", () => {
   assert.equal(project.name, "Test edit");
   assert.deepEqual(project.media, []);
   assert.deepEqual(project.clips, []);
+  assert.equal(project.tracks.length, 1);
+  assert.equal(project.tracks[0].name, "Track 1");
+  assert.equal(project.tracks[0].kind, "general");
   assert.equal(project.settings.aspectRatio, "16:9");
   assert.equal(project.settings.exportResolution, "1080p");
 });

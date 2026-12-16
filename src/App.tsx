@@ -22,6 +22,7 @@ import {
   getTrackDuration,
   moveClip,
   moveClipsTogether,
+  moveClipsTogetherPreservingTracks,
   removeClip,
   splitClip,
   trimClipEndAtTime,
@@ -125,6 +126,7 @@ type ClipDragState = {
   nextCaptions: CaptionCue[];
   newTrack: ProjectTrack | null;
   insertBefore: boolean;
+  preserveTrackLayout: boolean;
   moved: boolean;
 };
 type ClipResizeDrag = {
@@ -150,6 +152,7 @@ type CaptionDragState = {
   targetTrackId: string;
   newTrack: ProjectTrack | null;
   insertBefore: boolean;
+  preserveTrackLayout: boolean;
   moved: boolean;
 };
 type CaptionResizeDrag = { captionId: string; edge: "start" | "end"; startX: number; initialCaption: CaptionCue; nextCaption: CaptionCue; moved: boolean };
@@ -180,13 +183,8 @@ const MAX_RECENT_PROJECTS = 12;
 const TIMELINE_LABEL_WIDTH = 140;
 const PREVIEW_CENTER_SNAP_THRESHOLD_PX = 8;
 const MIN_CAPTION_DURATION_SECONDS = 0.05;
-const initialTrack: ProjectTrack = { id: DEFAULT_VIDEO_TRACK_ID, name: "Video 1", kind: "video", visible: true, audioEnabled: true };
-const initialTracks: ProjectTrack[] = [
-  { id: "track-caption-main", name: "Captions 1", kind: "caption", visible: true, audioEnabled: true },
-  { id: "track-overlay-main", name: "Overlay 1", kind: "overlay", visible: true, audioEnabled: true },
-  initialTrack,
-  { id: "track-audio-main", name: "Audio 1", kind: "audio", visible: true, audioEnabled: true },
-];
+const initialTrack: ProjectTrack = { id: DEFAULT_VIDEO_TRACK_ID, name: "Track 1", kind: "general", visible: true, audioEnabled: true };
+const initialTracks: ProjectTrack[] = [initialTrack];
 const formatTime = (seconds: number) => {
   if (!Number.isFinite(seconds)) return "00:00";
   const safe = Math.max(0, seconds);
@@ -398,6 +396,7 @@ export default function App() {
   const [clipDragPreview, setClipDragPreview] = useState<{
     clipId: string; clipIds: string[]; timelineStart: number; timelineStarts: Record<string, number>;
     sourceTrackId: string; targetTrackId: string; newTrack: ProjectTrack | null; insertBefore: boolean;
+    preserveTrackLayout?: boolean; sourceTrackIds?: Record<string, string>;
   } | null>(null);
   const [clipResizePreview, setClipResizePreview] = useState<{ clipId: string; clip: TimelineClip } | null>(null);
   const [captionDragPreview, setCaptionDragPreview] = useState<{
@@ -645,10 +644,14 @@ export default function App() {
     syncTracks(tracksRef.current.map((item) => item.id === trackId ? { ...item, audioEnabled } : item));
     setMessage(audioEnabled ? track.name + " audio enabled." : track.name + " audio muted.");
   }
+  function trackPrefix(kind: TrackKind): string {
+    return kind === "video" ? "Video"
+      : kind === "overlay" ? "Images"
+        : kind === "audio" ? "Audio"
+          : kind === "caption" ? "Captions" : "Track";
+  }
   function createTrack(kind: TrackKind): ProjectTrack {
-    const prefix = kind === "video" ? "Video"
-      : kind === "overlay" ? "Overlay"
-        : kind === "audio" ? "Audio" : "Captions";
+    const prefix = trackPrefix(kind);
     let number = 1;
     while (tracksRef.current.some((track) => track.name === `${prefix} ${number}`)) number += 1;
     return {
@@ -658,6 +661,41 @@ export default function App() {
       visible: true,
       audioEnabled: true,
     };
+  }
+  function isTrackEmpty(trackId: string): boolean {
+    return !clipsRef.current.some((clip) => (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === trackId)
+      && !captionsRef.current.some((caption) => caption.trackId === trackId);
+  }
+  function canDropOnTrack(track: ProjectTrack, kind: TrackKind): boolean {
+    return track.kind === kind || (track.kind === "general" && isTrackEmpty(track.id));
+  }
+  function claimTrackKind(trackId: string, kind: TrackKind): boolean {
+    const track = tracksRef.current.find((item) => item.id === trackId);
+    if (!track) return false;
+    if (track.kind === kind) return true;
+    if (track.kind !== "general" || !isTrackEmpty(trackId)) return false;
+    const prefix = trackPrefix(kind);
+    let number = 1;
+    while (tracksRef.current.some((item) => item.id !== trackId && item.name === `${prefix} ${number}`)) number += 1;
+    syncTracks(tracksRef.current.map((item) => item.id === trackId
+      ? { ...item, name: `${prefix} ${number}`, kind }
+      : item));
+    return true;
+  }
+  function trackKindForMedia(kind: MediaKind): TrackKind {
+    return kind === "image" ? "overlay" : kind === "audio" ? "audio" : "video";
+  }
+  function getOrCreateTrack(kind: TrackKind): ProjectTrack {
+    const existing = tracksRef.current.find((track) => track.kind === kind);
+    if (existing) return existing;
+    const general = tracksRef.current.find((track) => track.kind === "general" && isTrackEmpty(track.id));
+    if (general) {
+      claimTrackKind(general.id, kind);
+      return tracksRef.current.find((track) => track.id === general.id) ?? general;
+    }
+    const created = createTrack(kind);
+    syncTracks([...tracksRef.current, created]);
+    return created;
   }
   function deleteMediaSource(mediaId: string) {
     const source = mediaRef.current.find((item) => item.id === mediaId);
@@ -728,11 +766,7 @@ export default function App() {
     setCaptions(next);
   }
   function ensureCaptionTrack(): ProjectTrack {
-    const existing = tracksRef.current.find((track) => track.kind === "caption");
-    if (existing) return existing;
-    const created = createTrack("caption");
-    syncTracks([...tracksRef.current, created]);
-    return created;
+    return getOrCreateTrack("caption");
   }
   function isolateCaptionStylesForSelection(captionIds: readonly string[]) {
     const selectedIds = new Set(captionIds);
@@ -944,13 +978,8 @@ export default function App() {
   async function addMediaSource(fileName: string, url: string, path: string | null, kind: MediaKind, restoredId?: string) {
     try {
       const item = await probeMedia(fileName, url, path, kind, restoredId);
-      const trackKind: TrackKind = kind === "video" ? "video" : kind === "image" ? "overlay" : "audio";
-      let track = tracksRef.current.find((candidate) => candidate.kind === trackKind);
-      if (!track) {
-        track = createTrack(trackKind);
-        syncTracks([...tracksRef.current, track]);
-      }
-
+      const trackKind = trackKindForMedia(kind);
+      const track = getOrCreateTrack(trackKind);
       const trackId = track.id;
       const trackEnd = getTrackDuration(clipsRef.current, trackId);
       const timelineStart = kind === "video" ? trackEnd : playhead;
@@ -993,12 +1022,8 @@ export default function App() {
   }
 
   function addExistingMediaToTimeline(item: MediaItem) {
-    const kind: TrackKind = item.kind === "image" ? "overlay" : item.kind === "audio" ? "audio" : "video";
-    let track = tracksRef.current.find((candidate) => candidate.kind === kind);
-    if (!track) {
-      track = createTrack(kind);
-      syncTracks([...tracksRef.current, track]);
-    }
+    const kind = trackKindForMedia(item.kind ?? "video");
+    const track = getOrCreateTrack(kind);
     const timelineStart = kind === "video" ? getTrackDuration(clipsRef.current, track.id) : playhead;
     const clip: TimelineClip = {
       id: makeId(),
@@ -1110,11 +1135,7 @@ export default function App() {
       return;
     }
 
-    let audioTrack = tracksRef.current.find((track) => track.kind === "audio");
-    if (!audioTrack) {
-      audioTrack = createTrack("audio");
-      syncTracks([...tracksRef.current, audioTrack]);
-    }
+    const audioTrack = getOrCreateTrack("audio");
 
     const audioClipId = makeId();
     try {
@@ -1307,14 +1328,6 @@ export default function App() {
         return { ...item, durationSeconds: source.durationSeconds };
       }));
       const restoredTracks = [...(project.tracks.length ? project.tracks : initialTracks)];
-      for (const defaultTrack of initialTracks) {
-        if (restoredTracks.some((track) => track.kind === defaultTrack.kind)) continue;
-        const defaultIndex = initialTracks.findIndex((track) => track.kind === defaultTrack.kind);
-        const followingKinds = new Set(initialTracks.slice(defaultIndex + 1).map((track) => track.kind));
-        const insertAt = restoredTracks.findIndex((track) => followingKinds.has(track.kind));
-        if (insertAt >= 0) restoredTracks.splice(insertAt, 0, defaultTrack);
-        else restoredTracks.push(defaultTrack);
-      }
       const restoredClips = project.clips.map((clip) => ({
         ...clip,
         trackId: clip.trackId ?? DEFAULT_VIDEO_TRACK_ID,
@@ -1683,6 +1696,14 @@ export default function App() {
     const initialClips = keepGroup ? clipsRef.current.filter((item) => selectedClipIds.includes(item.id)) : [];
     const primary = groupCaptions.find((item) => item.id === caption.id) ?? groupCaptions[0];
     const sourceTrackId = primary.trackId;
+    const groupTrackIds = new Set([
+      ...groupCaptions.map((item) => item.trackId),
+      ...initialClips.map((item) => item.trackId ?? DEFAULT_VIDEO_TRACK_ID),
+    ]);
+    const groupKinds = new Set<string>([
+      "caption",
+      ...initialClips.map((item) => mediaRef.current.find((source) => source.id === item.mediaId)?.kind ?? "video"),
+    ]);
     const row = event.currentTarget.closest<HTMLElement>(".track-area");
     const rowBounds = row?.getBoundingClientRect();
 
@@ -1701,6 +1722,7 @@ export default function App() {
       targetTrackId: sourceTrackId,
       newTrack: null,
       insertBefore: false,
+      preserveTrackLayout: groupTrackIds.size > 1 || groupKinds.size > 1,
       moved: false,
     };
     setWorkspaceTab("captions");
@@ -1724,7 +1746,11 @@ export default function App() {
     const hoveredTrackId = hoveredRow?.dataset.trackId;
     const hoveredTrack = hoveredTrackId ? tracksRef.current.find((track) => track.id === hoveredTrackId) : undefined;
     const verticalOffset = event.clientY - drag.sourceRowCenterY;
-    if (hoveredTrack) {
+    if (drag.preserveTrackLayout) {
+      drag.newTrack = null;
+      drag.targetTrackId = drag.sourceTrackId;
+      drag.insertBefore = false;
+    } else if (hoveredTrack && canDropOnTrack(hoveredTrack, "caption")) {
       drag.newTrack = null;
       drag.targetTrackId = hoveredTrack.id;
       drag.insertBefore = false;
@@ -1760,6 +1786,8 @@ export default function App() {
       targetTrackId: drag.targetTrackId,
       newTrack: null,
       insertBefore: drag.insertBefore,
+      preserveTrackLayout: drag.preserveTrackLayout,
+      sourceTrackIds: Object.fromEntries(drag.initialClips.map((item) => [item.id, item.trackId ?? DEFAULT_VIDEO_TRACK_ID])),
     } : null);
     setCaptionDragPreview({
       captionId: drag.captionId,
@@ -1768,6 +1796,7 @@ export default function App() {
       targetTrackId: drag.targetTrackId,
       newTrack: drag.newTrack,
       insertBefore: drag.insertBefore,
+      preserveTrackLayout: drag.preserveTrackLayout,
     });
   }
 
@@ -1776,7 +1805,7 @@ export default function App() {
     if (!drag || drag.captionId !== caption.id) return;
     if (drag.moved) {
       let targetTrackId = drag.targetTrackId;
-      if (drag.newTrack) {
+      if (drag.newTrack && !drag.preserveTrackLayout) {
         const nextTracks = [...tracksRef.current];
         const sourceIndex = nextTracks.findIndex((track) => track.id === drag.sourceTrackId);
         const insertAt = sourceIndex < 0 ? nextTracks.length : sourceIndex + (drag.insertBefore ? 0 : 1);
@@ -1785,22 +1814,43 @@ export default function App() {
         targetTrackId = drag.newTrack.id;
       }
 
-      let movedClips = clipsRef.current;
       let actualDelta = drag.nextCaptions[0].start - drag.initialCaptions[0].start;
-      if (drag.clipIds.length) {
-        movedClips = drag.clipIds.length > 1
-          ? moveClipsTogether(clipsRef.current, drag.clipIds, targetTrackId, actualDelta)
-          : moveClip(clipsRef.current, drag.clipIds[0], targetTrackId, drag.initialClips[0].timelineStart + actualDelta);
-        const before = drag.initialClips.find((item) => item.id === drag.clipIds[0]);
-        const after = movedClips.find((item) => item.id === drag.clipIds[0]);
-        if (before && after) actualDelta = after.timelineStart - before.timelineStart;
+      if (drag.preserveTrackLayout) {
+        const movedClips = drag.clipIds.length
+          ? moveClipsTogetherPreservingTracks(clipsRef.current, drag.clipIds, actualDelta)
+          : clipsRef.current;
+        if (drag.clipIds.length) {
+          const originalClip = drag.initialClips[0];
+          const movedPrimary = movedClips.find((item) => item.id === originalClip.id);
+          if (movedPrimary) actualDelta = movedPrimary.timelineStart - originalClip.timelineStart;
+        }
+        const movedCaptionIds = new Set(drag.captionIds);
+        const movedCaptions = captionsRef.current.map((item) => movedCaptionIds.has(item.id)
+          ? { ...item, start: item.start + actualDelta, end: item.end + actualDelta }
+          : item);
+        if (drag.clipIds.length) commitTimelineItems(movedClips, movedCaptions);
+        else commitCaptions(movedCaptions);
+      } else {
+        if (!claimTrackKind(targetTrackId, "caption")) {
+          setMessage("This track is already assigned to another media type.");
+        } else {
+          let movedClips = clipsRef.current;
+          if (drag.clipIds.length) {
+            movedClips = drag.clipIds.length > 1
+              ? moveClipsTogether(clipsRef.current, drag.clipIds, targetTrackId, actualDelta)
+              : moveClip(clipsRef.current, drag.clipIds[0], targetTrackId, drag.initialClips[0].timelineStart + actualDelta);
+            const before = drag.initialClips.find((item) => item.id === drag.clipIds[0]);
+            const after = movedClips.find((item) => item.id === drag.clipIds[0]);
+            if (before && after) actualDelta = after.timelineStart - before.timelineStart;
+          }
+          const movedCaptionIds = new Set(drag.captionIds);
+          const movedCaptions = captionsRef.current.map((item) => movedCaptionIds.has(item.id)
+            ? { ...item, trackId: targetTrackId, start: item.start + actualDelta, end: item.end + actualDelta }
+            : item);
+          if (drag.clipIds.length) commitTimelineItems(movedClips, movedCaptions);
+          else commitCaptions(movedCaptions);
+        }
       }
-      const movedCaptionIds = new Set(drag.captionIds);
-      const movedCaptions = captionsRef.current.map((item) => movedCaptionIds.has(item.id)
-        ? { ...item, trackId: targetTrackId, start: item.start + actualDelta, end: item.end + actualDelta }
-        : item);
-      if (drag.clipIds.length) commitTimelineItems(movedClips, movedCaptions);
-      else commitCaptions(movedCaptions);
 
       setSelectedCaptionId(drag.captionId);
       setSelectedCaptionIds(drag.captionIds);
@@ -1808,9 +1858,9 @@ export default function App() {
         setSelectedClipId(drag.clipIds.at(-1) ?? null);
         setSelectedClipIds(drag.clipIds);
       }
-      suppressCaptionClickRef.current = true;
-      window.setTimeout(() => { suppressCaptionClickRef.current = false; }, 0);
-      setMessage(`Moved ${drag.captionIds.length} subtitles${drag.clipIds.length ? ` and ${drag.clipIds.length} clips` : ""} together to ${tracksRef.current.find((track) => track.id === targetTrackId)?.name ?? "the selected layer"}.`);
+      setMessage(drag.preserveTrackLayout
+        ? "Moved the selected items together while keeping their separate tracks."
+        : `Moved ${drag.captionIds.length} subtitles${drag.clipIds.length ? ` and ${drag.clipIds.length} clips` : ""} together to ${tracksRef.current.find((track) => track.id === targetTrackId)?.name ?? "the selected track"}.`);
     }
     captionDragRef.current = null;
     setCaptionTimelinePreview(null);
@@ -1936,6 +1986,14 @@ export default function App() {
     const captionIds = keepGroup ? selectedCaptionIds : [];
     const initialCaptions = captionsRef.current.filter((item) => captionIds.includes(item.id));
     const sourceTrackId = clip.trackId ?? DEFAULT_VIDEO_TRACK_ID;
+    const groupTrackIds = new Set([
+      ...groupClips.map((item) => item.trackId ?? DEFAULT_VIDEO_TRACK_ID),
+      ...initialCaptions.map((item) => item.trackId),
+    ]);
+    const groupKinds = new Set<string>([
+      ...groupClips.map((item) => mediaRef.current.find((source) => source.id === item.mediaId)?.kind ?? "video"),
+      ...(initialCaptions.length ? ["caption"] : []),
+    ]);
     setSelectedClipId(clip.id);
     setSelectedClipIds(groupClips.map((item) => item.id));
     if (!keepGroup) {
@@ -1962,6 +2020,7 @@ export default function App() {
       nextCaptions: initialCaptions,
       newTrack: null,
       insertBefore: false,
+      preserveTrackLayout: groupTrackIds.size > 1 || groupKinds.size > 1,
       moved: false,
     };
     setDraggedClipId(clip.id);
@@ -1986,7 +2045,11 @@ export default function App() {
     const hoveredTrackId = hoveredRow?.dataset.trackId;
     const hoveredTrack = hoveredTrackId ? tracksRef.current.find((track) => track.id === hoveredTrackId) : undefined;
 
-    if (hoveredTrack) {
+    if (drag.preserveTrackLayout) {
+      drag.newTrack = null;
+      drag.targetTrackId = drag.sourceTrackId;
+      drag.insertBefore = false;
+    } else if (hoveredTrack && canDropOnTrack(hoveredTrack, kind)) {
       drag.newTrack = null;
       drag.targetTrackId = hoveredTrack.id;
       drag.insertBefore = false;
@@ -2037,6 +2100,8 @@ export default function App() {
       targetTrackId: drag.targetTrackId,
       newTrack: drag.newTrack,
       insertBefore: drag.insertBefore,
+      preserveTrackLayout: drag.preserveTrackLayout,
+      sourceTrackIds: Object.fromEntries(drag.initialClips.map((item) => [item.id, item.trackId ?? DEFAULT_VIDEO_TRACK_ID])),
     });
   }
 
@@ -2045,7 +2110,7 @@ export default function App() {
     if (!drag || drag.clipId !== clip.id) return;
     if (drag.moved) {
       let targetTrackId = drag.targetTrackId;
-      if (drag.newTrack) {
+      if (drag.newTrack && !drag.preserveTrackLayout) {
         const nextTracks = [...tracksRef.current];
         const sourceIndex = nextTracks.findIndex((track) => track.id === drag.sourceTrackId);
         const insertAt = sourceIndex < 0 ? nextTracks.length : sourceIndex + (drag.insertBefore ? 0 : 1);
@@ -2054,24 +2119,40 @@ export default function App() {
         targetTrackId = drag.newTrack.id;
       }
 
+      const primaryMedia = mediaRef.current.find((item) => item.id === drag.clipId);
+      const primaryKind = trackKindForMedia(primaryMedia?.kind ?? "video");
       const originalPrimary = drag.initialClips.find((item) => item.id === drag.clipId);
-      const singleClipOnly = drag.clipIds.length === 1 && drag.captionIds.length === 0;
       let actualDelta = drag.nextTimelineStart - drag.startTimeline;
-      if (singleClipOnly) {
-        moveClipToTrack(drag.clipId, targetTrackId, drag.nextTimelineStart);
-      } else {
-        const movedClips = drag.clipIds.length > 1
-          ? moveClipsTogether(clipsRef.current, drag.clipIds, targetTrackId, actualDelta)
-          : moveClip(clipsRef.current, drag.clipId, targetTrackId, drag.nextTimelineStart);
+      if (drag.preserveTrackLayout) {
+        const movedClips = moveClipsTogetherPreservingTracks(clipsRef.current, drag.clipIds, actualDelta);
         const movedPrimary = movedClips.find((item) => item.id === drag.clipId);
         if (originalPrimary && movedPrimary) actualDelta = movedPrimary.timelineStart - originalPrimary.timelineStart;
-        const movedCaptions = drag.captionIds.length
-          ? captionsRef.current.map((item) => drag.captionIds.includes(item.id)
-            ? { ...item, trackId: targetTrackId, start: item.start + actualDelta, end: item.end + actualDelta }
-            : item)
-          : captionsRef.current;
+        const movedCaptionIds = new Set(drag.captionIds);
+        const movedCaptions = captionsRef.current.map((item) => movedCaptionIds.has(item.id)
+          ? { ...item, start: item.start + actualDelta, end: item.end + actualDelta }
+          : item);
         if (drag.captionIds.length) commitTimelineItems(movedClips, movedCaptions);
         else commitClips(movedClips);
+      } else if (!claimTrackKind(targetTrackId, primaryKind)) {
+        setMessage("This track is already assigned to another media type.");
+      } else {
+        const singleClipOnly = drag.clipIds.length === 1 && drag.captionIds.length === 0;
+        if (singleClipOnly) {
+          moveClipToTrack(drag.clipId, targetTrackId, drag.nextTimelineStart);
+        } else {
+          const movedClips = drag.clipIds.length > 1
+            ? moveClipsTogether(clipsRef.current, drag.clipIds, targetTrackId, actualDelta)
+            : moveClip(clipsRef.current, drag.clipId, targetTrackId, drag.nextTimelineStart);
+          const movedPrimary = movedClips.find((item) => item.id === drag.clipId);
+          if (originalPrimary && movedPrimary) actualDelta = movedPrimary.timelineStart - originalPrimary.timelineStart;
+          const movedCaptions = drag.captionIds.length
+            ? captionsRef.current.map((item) => drag.captionIds.includes(item.id)
+              ? { ...item, trackId: targetTrackId, start: item.start + actualDelta, end: item.end + actualDelta }
+              : item)
+            : captionsRef.current;
+          if (drag.captionIds.length) commitTimelineItems(movedClips, movedCaptions);
+          else commitClips(movedClips);
+        }
       }
       setSelectedClipId(drag.clipId);
       setSelectedClipIds(drag.clipIds);
@@ -2079,7 +2160,9 @@ export default function App() {
         setSelectedCaptionId(drag.captionIds.at(-1) ?? null);
         setSelectedCaptionIds(drag.captionIds);
       }
-      setMessage(`Moved ${drag.clipIds.length} clip${drag.clipIds.length === 1 ? "" : "s"}${drag.captionIds.length ? ` and ${drag.captionIds.length} subtitles` : ""} together to ${tracksRef.current.find((track) => track.id === targetTrackId)?.name ?? "the selected layer"}.`);
+      setMessage(drag.preserveTrackLayout
+        ? "Moved the selected items together while keeping their separate tracks."
+        : `Moved ${drag.clipIds.length} clip${drag.clipIds.length === 1 ? "" : "s"}${drag.captionIds.length ? ` and ${drag.captionIds.length} subtitles` : ""} together to ${tracksRef.current.find((track) => track.id === targetTrackId)?.name ?? "the selected track"}.`);
     } else {
       setSelectedClipId(clip.id);
       setSelectedClipIds(drag.clipIds);
@@ -2346,6 +2429,12 @@ export default function App() {
 
   function moveClipToTrack(clipId: string, trackId: string, timelineStart: number) {
     try {
+      const clip = clipsRef.current.find((item) => item.id === clipId);
+      const mediaItem = clip ? mediaRef.current.find((item) => item.id === clip.mediaId) : undefined;
+      if (!claimTrackKind(trackId, trackKindForMedia(mediaItem?.kind ?? "video"))) {
+        setMessage("This track is already assigned to another media type.");
+        return;
+      }
       const next = moveClip(clipsRef.current, clipId, trackId, timelineStart);
       commitClips(next);
       setSelectedClipId(clipId);
@@ -3534,7 +3623,10 @@ export default function App() {
                 || track.id === captionDragPreview?.newTrack?.id;
               const rowClips = clips.filter((clip) => (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === track.id)
                 .map((clip) => {
-                  const previewStart = clipDragPreview?.targetTrackId === track.id && clipDragPreview.clipIds.includes(clip.id)
+                  const previewTrackId = clipDragPreview?.preserveTrackLayout
+                    ? clipDragPreview.sourceTrackIds?.[clip.id]
+                    : clipDragPreview?.targetTrackId;
+                  const previewStart = previewTrackId === track.id && clipDragPreview?.clipIds.includes(clip.id)
                     ? clipDragPreview.timelineStarts[clip.id]
                     : undefined;
                   return previewStart !== undefined ? { ...clip, trackId: track.id, timelineStart: previewStart } : clip;
@@ -3543,7 +3635,7 @@ export default function App() {
               const displayCaptions = rowCaptions.map((caption) =>
                 captionTimelinePreview?.find((preview) => preview.id === caption.id) ?? caption,
               );
-              const pendingClips = clipDragPreview?.targetTrackId === track.id
+              const pendingClips = !clipDragPreview?.preserveTrackLayout && clipDragPreview?.targetTrackId === track.id
                 ? clipDragPreview.clipIds
                   .map((id) => clips.find((clip) => clip.id === id))
                   .filter((clip): clip is TimelineClip => clip !== undefined && (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) !== track.id)

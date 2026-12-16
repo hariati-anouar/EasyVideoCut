@@ -74,7 +74,7 @@
 .track-area{display:flex;flex:0 0 auto;min-height:43px;width:max-content}
 .track-label{position:sticky;left:0;z-index:25;flex:0 0 140px;box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:3px;padding:0 4px;background:#171920;box-shadow:4px 0 7px #171920;font-size:9px;letter-spacing:1px;color:#838998;overflow:hidden}
 .track-content{position:relative;display:block;flex:0 0 auto;height:43px;background:#20232c;border:1px solid #303541;border-radius:5px;overflow:hidden;cursor:crosshair}
-.track-content.track-overlay{background:#222331;border-color:#393448}.track-content.track-audio{background:#202b2a;border-color:#30413d}
+.track-content.track-general{background:#20232c;border-color:#303541}.track-content.track-overlay{background:#222331;border-color:#393448}.track-content.track-audio{background:#202b2a;border-color:#30413d}
 .clip-block{position:absolute;top:2px;bottom:2px;min-width:7px;display:flex;align-items:center;gap:7px;text-align:left;border:1px solid #6558b8;border-radius:4px;background:linear-gradient(90deg,#373254,#29283d);color:#e4e0ff;padding:0 12px;font-size:9px;overflow:hidden;white-space:nowrap;cursor:grab;user-select:none;touch-action:none}
 .clip-block:active{cursor:grabbing}.clip-block.selected{background:linear-gradient(90deg,#514783,#393552);border-color:#9a8cff}
 .clip-block.clip-image{background:linear-gradient(90deg,#344c55,#283a43);border-color:#5b8990;color:#ddfaff}.clip-block.clip-audio{background:linear-gradient(90deg,#31534a,#263d38);border-color:#5d9b85;color:#d9ffef}
@@ -473,9 +473,9 @@
 }
 
 
-/* Clear selection feedback for every media type and subtitle block. */
-.clip-block.selected{background:linear-gradient(90deg,#7568ad,#514878);border:2px solid #fff;color:#fff;box-shadow:inset 0 0 0 1px #dcd5ff,0 0 0 2px #aa9dff,0 0 12px #b7aaffcc;z-index:12}
-.caption-timeline-block.selected{border:2px solid #fff;background:linear-gradient(90deg,#7766b4,#574984);color:#fff;box-shadow:inset 0 0 0 1px #e8e1ff,0 0 0 2px #b2a5ff,0 0 13px #c0b4ffcc;z-index:13}
+/* Soft, low-glare selection feedback for clips and subtitles. */
+.clip-block.selected{background:linear-gradient(90deg,#4e5870,#383f55);border:1px solid #91a6d8;color:#eef3ff;box-shadow:0 0 0 1px #91a6d833;z-index:12}
+.caption-timeline-block.selected{border:1px solid #a3a0cf;background:linear-gradient(90deg,#514d70,#3d3a58);color:#f0eeff;box-shadow:0 0 0 1px #a3a0cf33;z-index:13}
 
 /* When a lane contains both media and subtitle blocks, give them separate hit areas. */
 .track-content-mixed .caption-timeline-block{top:2px;bottom:auto;height:17px}

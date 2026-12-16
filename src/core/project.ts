@@ -17,7 +17,7 @@ export const PROJECT_VERSION = 1 as const;
 
 export type AspectRatio = "16:9" | "9:16" | "1:1" | "4:5";
 export type MediaKind = "video" | "image" | "audio";
-export type TrackKind = "video" | "overlay" | "audio" | "caption";
+export type TrackKind = "general" | "video" | "overlay" | "audio" | "caption";
 
 export interface ProjectMedia {
   id: string;
@@ -110,7 +110,7 @@ export function createEmptyProject(
       audioFormat: "mp3",
     },
     media: [],
-    tracks: [{ id: "track-video-main", name: "Video 1", kind: "video" }],
+    tracks: [{ id: "track-video-main", name: "Track 1", kind: "general" }],
     clips: [],
     captions: [],
     captionStyles: CAPTION_STYLE_PRESETS.map((style) => ({ ...style })),
@@ -304,7 +304,7 @@ function isProjectTrack(value: unknown): value is ProjectTrack {
     isRecord(value) &&
     typeof value.id === "string" &&
     typeof value.name === "string" &&
-    (value.kind === "video" || value.kind === "overlay" || value.kind === "audio" || value.kind === "caption") &&
+    (value.kind === "general" || value.kind === "video" || value.kind === "overlay" || value.kind === "audio" || value.kind === "caption") &&
     (value.visible === undefined || typeof value.visible === "boolean") &&
     (value.audioEnabled === undefined || typeof value.audioEnabled === "boolean")
   );
