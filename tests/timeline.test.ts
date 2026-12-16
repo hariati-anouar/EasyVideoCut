@@ -11,6 +11,7 @@ import {
   MIN_TIMELINE_PIXELS_PER_SECOND,
   MAX_TIMELINE_PIXELS_PER_SECOND,
   moveClip,
+  rearrangeClipWithinTrack,
   constrainTimelineMoveDelta,
   moveClipsTogether,
   moveClipsTogetherPreservingTracks,
@@ -828,4 +829,137 @@ test("snap exclusion and collision prevention do not treat clips on other tracks
 
   const delta = constrainTimelineMoveDelta([image, audio], [image.id], 2);
   assert.equal(delta, 2);
+});
+
+
+test("rearranges a split image segment between two clips and shifts the later clip right", () => {
+  const first = {
+    ...sampleClip,
+    id: "image-first",
+    trackId: "images",
+    sourceStart: 0,
+    sourceEnd: 2,
+    timelineStart: 0,
+  };
+  const second = {
+    ...sampleClip,
+    id: "image-second",
+    trackId: "images",
+    sourceStart: 2,
+    sourceEnd: 4,
+    timelineStart: 2,
+  };
+  const last = {
+    ...sampleClip,
+    id: "image-last",
+    trackId: "images",
+    sourceStart: 4,
+    sourceEnd: 6,
+    timelineStart: 4,
+  };
+
+  const result = rearrangeClipWithinTrack([first, second, last], last.id, 2);
+  const byId = new Map(result.map((clip) => [clip.id, clip]));
+
+  assert.equal(byId.get(first.id)?.timelineStart, 0);
+  assert.equal(byId.get(last.id)?.timelineStart, 2);
+  assert.equal(byId.get(second.id)?.timelineStart, 4);
+  assert.equal(getClipEnd(byId.get(last.id)!), byId.get(second.id)!.timelineStart);
+  assert.equal(getClipEnd(byId.get(second.id)!), 6);
+});
+
+test("rearranging an early clip to the end closes its old gap and keeps the track contiguous", () => {
+  const first = { ...sampleClip, id: "early", sourceStart: 0, sourceEnd: 2, timelineStart: 0 };
+  const second = { ...sampleClip, id: "middle", sourceStart: 0, sourceEnd: 2, timelineStart: 2 };
+  const third = { ...sampleClip, id: "last", sourceStart: 0, sourceEnd: 2, timelineStart: 4 };
+
+  const result = rearrangeClipWithinTrack([first, second, third], first.id, 6);
+  const byId = new Map(result.map((clip) => [clip.id, clip]));
+
+  assert.equal(byId.get(second.id)?.timelineStart, 0);
+  assert.equal(byId.get(third.id)?.timelineStart, 2);
+  assert.equal(byId.get(first.id)?.timelineStart, 4);
+  assert.equal(getClipEnd(byId.get(first.id)!), 6);
+});
+
+test("rearranging into the middle of a clip splits it and moves the tail later", () => {
+  const moving = {
+    ...sampleClip,
+    id: "moving-audio",
+    trackId: "audio-1",
+    sourceStart: 0,
+    sourceEnd: 2,
+    timelineStart: 8,
+  };
+  const target = {
+    ...sampleClip,
+    id: "target-audio",
+    trackId: "audio-1",
+    sourceStart: 10,
+    sourceEnd: 14,
+    timelineStart: 2,
+  };
+  const later = {
+    ...sampleClip,
+    id: "later-audio",
+    trackId: "audio-1",
+    sourceStart: 14,
+    sourceEnd: 16,
+    timelineStart: 6,
+  };
+
+  const result = rearrangeClipWithinTrack([moving, target, later], moving.id, 4);
+  const moved = result.find((clip) => clip.id === moving.id)!;
+  const left = result.find((clip) => clip.id === "target-audio-left")!;
+  const right = result.find((clip) => clip.id === "target-audio-right")!;
+  const shiftedLater = result.find((clip) => clip.id === later.id)!;
+
+  assert.equal(left.timelineStart, 2);
+  assert.equal(getClipEnd(left), 4);
+  assert.equal(moved.timelineStart, 4);
+  assert.equal(getClipEnd(moved), 6);
+  assert.equal(right.timelineStart, 6);
+  assert.equal(getClipEnd(right), 8);
+  assert.equal(shiftedLater.timelineStart, 8);
+  assert.equal(result.length, 4);
+});
+
+test("rearranging a clip leaves other tracks unchanged", () => {
+  const moving = {
+    ...sampleClip,
+    id: "moving-image",
+    trackId: "images",
+    sourceStart: 0,
+    sourceEnd: 2,
+    timelineStart: 4,
+  };
+  const first = {
+    ...sampleClip,
+    id: "first-image",
+    trackId: "images",
+    sourceStart: 0,
+    sourceEnd: 2,
+    timelineStart: 0,
+  };
+  const otherTrack = {
+    ...sampleClip,
+    id: "background-audio",
+    trackId: "audio",
+    sourceStart: 0,
+    sourceEnd: 10,
+    timelineStart: 0,
+  };
+
+  const result = rearrangeClipWithinTrack([moving, first, otherTrack], moving.id, 0);
+  assert.deepEqual(result.find((clip) => clip.id === otherTrack.id), otherTrack);
+  assert.equal(result.find((clip) => clip.id === moving.id)?.timelineStart, 0);
+  assert.equal(result.find((clip) => clip.id === first.id)?.timelineStart, 2);
+});
+
+test("rearranging to the original position does not split or shift clips", () => {
+  const first = { ...sampleClip, id: "unchanged", sourceStart: 0, sourceEnd: 2, timelineStart: 0 };
+  const second = { ...sampleClip, id: "following", sourceStart: 0, sourceEnd: 2, timelineStart: 2 };
+  const result = rearrangeClipWithinTrack([first, second], first.id, 1);
+
+  assert.deepEqual(result, [first, second]);
 });
