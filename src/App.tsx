@@ -1810,11 +1810,12 @@ export default function App() {
     setSelectedCaptionId(caption.id);
     setSelectedCaptionIds([caption.id]);
     setSelectedClipId(null);
+    setSelectedClipIds([]);
     setWorkspaceTab("captions");
     setCaptionSection("captions");
     captionResizeRef.current = { captionId: caption.id, edge, startX: event.clientX, initialCaption: caption, nextCaption: caption, moved: false };
     suppressCaptionClickRef.current = false;
-    setCaptionTimelinePreview(caption);
+    setCaptionTimelinePreview([caption]);
   }
   function moveCaptionResize(event: ReactPointerEvent<HTMLSpanElement>) {
     const drag = captionResizeRef.current;
@@ -1836,7 +1837,7 @@ export default function App() {
     drag.moved = drag.edge === "start"
       ? Math.abs(drag.nextCaption.start - drag.initialCaption.start) >= 0.01
       : Math.abs(drag.nextCaption.end - drag.initialCaption.end) >= 0.01;
-    setCaptionTimelinePreview(drag.nextCaption);
+    setCaptionTimelinePreview([drag.nextCaption]);
   }
   function finishCaptionResize(event: ReactPointerEvent<HTMLSpanElement>) {
     const drag = captionResizeRef.current;
@@ -3545,7 +3546,7 @@ export default function App() {
                 </div>}
               </div>
               <div
-                className={`track-content track-${track.kind} ${isPendingTrack ? "track-content-pending" : ""}`}
+                className={`track-content track-${track.kind} ${isPendingTrack ? "track-content-pending" : ""} ${rowClips.length > 0 && rowCaptions.length > 0 ? "track-content-mixed" : ""}`}
                 data-track-id={track.id}
                 style={{ width: `${timelineCanvasWidth}px` }}
                 onClick={(event) => {
