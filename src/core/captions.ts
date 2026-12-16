@@ -133,6 +133,75 @@ export function collectCaptionSnapPoints(
   ].filter((point) => Number.isFinite(point));
 }
 
+
+/**
+ * Clamp a subtitle move so selected cues cannot overlap other cues on their
+ * destination tracks. The selection moves as one group, preserving its
+ * internal timing and spacing.
+ */
+export function constrainCaptionMoveDelta(
+  captions: readonly CaptionCue[],
+  captionIds: readonly string[],
+  timelineDelta: number,
+  targetTrackIds: Readonly<Record<string, string>> = {},
+): number {
+  if (!Number.isFinite(timelineDelta)) {
+    throw new RangeError("A caption group must move by a finite timeline offset.");
+  }
+
+  const movingIds = new Set(captionIds);
+  const moving = captions.filter((caption) => movingIds.has(caption.id));
+  if (!moving.length) return timelineDelta;
+
+  const targetTrack = (caption: CaptionCue) =>
+    targetTrackIds[caption.id] ?? caption.trackId;
+
+  const forbidden: Array<{ start: number; end: number }> = [];
+  for (const caption of moving) {
+    const trackId = targetTrack(caption);
+    for (const obstacle of captions) {
+      if (movingIds.has(obstacle.id) || targetTrack(obstacle) !== trackId) continue;
+      const start = obstacle.start - caption.end;
+      const end = obstacle.end - caption.start;
+      if (start < end) forbidden.push({ start, end });
+    }
+  }
+
+  if (!forbidden.length) {
+    return Math.max(-Math.min(...moving.map((caption) => caption.start)), timelineDelta);
+  }
+
+  forbidden.sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged: Array<{ start: number; end: number }> = [];
+  for (const range of forbidden) {
+    const previous = merged.at(-1);
+    if (previous && range.start <= previous.end) {
+      previous.end = Math.max(previous.end, range.end);
+    } else {
+      merged.push({ ...range });
+    }
+  }
+
+  const collision = merged.find((range) =>
+    timelineDelta > range.start + 0.000001 &&
+    timelineDelta < range.end - 0.000001,
+  );
+  const safeDelta = !collision
+    ? timelineDelta
+    : timelineDelta > 0
+      ? (collision.start >= 0 ? collision.start : collision.end)
+      : timelineDelta < 0
+        ? (collision.end <= 0 ? collision.end : collision.start)
+        : Math.abs(collision.start) <= Math.abs(collision.end)
+          ? collision.start
+          : collision.end;
+
+  return Math.max(
+    -Math.min(...moving.map((caption) => caption.start)),
+    safeDelta,
+  );
+}
+
 export function getActiveCaptionCues(
   captions: readonly CaptionCue[],
   time: number,

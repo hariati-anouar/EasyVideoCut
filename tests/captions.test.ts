@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   CAPTION_STYLE_PRESETS,
   collectCaptionSnapPoints,
+  constrainCaptionMoveDelta,
   createCaptionCue,
   fromSrtTimestamp,
   getActiveCaptionCues,
@@ -91,4 +92,31 @@ test("active captions preserve real timing gaps between neighboring segments", (
   assert.deepEqual(getActiveCaptionCues(cues, 2.5), []);
   assert.deepEqual(getActiveCaptionCues(cues, 3).map((cue) => cue.id), []);
   assert.deepEqual(getActiveCaptionCues(cues, 4).map((cue) => cue.id), ["after"]);
+});
+
+
+test("caption dragging stops at the nearest non-overlapping edge", () => {
+  const cues = [
+    { id: "moving", trackId: "captions", start: 0, end: 2, text: "Moving", styleId: "classic" },
+    { id: "next", trackId: "captions", start: 3, end: 5, text: "Next", styleId: "classic" },
+  ];
+  assert.equal(constrainCaptionMoveDelta(cues, ["moving"], 2), 1);
+  assert.equal(constrainCaptionMoveDelta(cues, ["moving"], -1), -1);
+});
+
+test("caption dragging allows a cue to move past another cue without overlap", () => {
+  const cues = [
+    { id: "moving", trackId: "captions", start: 0, end: 2, text: "Moving", styleId: "classic" },
+    { id: "other", trackId: "captions", start: 3, end: 5, text: "Other", styleId: "classic" },
+  ];
+  assert.equal(constrainCaptionMoveDelta(cues, ["moving"], 6), 6);
+});
+
+test("caption collision checks respect the destination track", () => {
+  const cues = [
+    { id: "moving", trackId: "captions-a", start: 0, end: 2, text: "Moving", styleId: "classic" },
+    { id: "other", trackId: "captions-b", start: 1, end: 4, text: "Other", styleId: "classic" },
+  ];
+  assert.equal(constrainCaptionMoveDelta(cues, ["moving"], 1, { moving: "captions-b" }), 0);
+  assert.equal(constrainCaptionMoveDelta(cues, ["moving"], 1, { moving: "captions-a" }), 1);
 });
