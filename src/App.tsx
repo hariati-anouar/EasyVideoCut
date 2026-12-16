@@ -25,8 +25,7 @@ import {
   moveClipsTogetherPreservingTracks,
   removeClip,
   splitClip,
-  trimClipEndAtTime,
-  trimClipStartAtTime,
+  trimTimelineSelectionAtTime,
   DEFAULT_VIDEO_TRACK_ID,
   DEFAULT_IMAGE_OVERLAY,
   MIN_IMAGE_OVERLAY_SCALE,
@@ -2381,39 +2380,56 @@ export default function App() {
     setMessage(`Split ${splitClipCount} clip${splitClipCount === 1 ? "" : "s"} and ${splitCaptionCount} subtitle${splitCaptionCount === 1 ? "" : "s"}.`);
   }
 
-  function trimStart() {
-    if (selectedCaption) {
-      const start = Math.min(selectedCaption.end - MIN_CAPTION_DURATION_SECONDS, Math.max(0, snapCaptionEdgeTime(playhead, selectedCaption.id)));
-      commitCaptions(captionsRef.current.map((item) => item.id === selectedCaption.id ? { ...item, start } : item));
-      setMessage("Caption start trimmed to the playhead.");
+  function trimSelectedTimelineItems(edge: "start" | "end") {
+    const clipIds = selectedClipIds.length ? selectedClipIds : selectedClipId ? [selectedClipId] : [];
+    const captionIds = selectedCaptionIds.length ? selectedCaptionIds : selectedCaptionId ? [selectedCaptionId] : [];
+    if (!clipIds.length && !captionIds.length) return;
+
+    const result = trimTimelineSelectionAtTime(
+      clipsRef.current,
+      captionsRef.current,
+      clipIds,
+      captionIds,
+      playhead,
+      edge,
+      snapCaptionEdgeTime,
+    );
+    const trimmedClipCount = result.trimmedClipIds.length;
+    const trimmedCaptionCount = result.trimmedCaptionIds.length;
+    if (!trimmedClipCount && !trimmedCaptionCount) {
+      setMessage("Place the playhead inside the selected clips or subtitles, away from their edges, before trimming.");
       return;
     }
-    if (!selectedClip) return;
-    try {
-      const updated = trimClipStartAtTime(selectedClip, playhead);
-      commitClips(clipsRef.current.map((item) => item.id === updated.id ? updated : item));
-      setPlayhead(updated.timelineStart);
-      setMessage("Clip start trimmed.");
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not trim clip.");
+
+    // Commit both collections together so one Undo restores the entire group.
+    commitTimelineItems(result.clips, result.captions);
+    if (edge === "end") {
+      const nextDuration = Math.max(
+        getTimelineDuration(result.clips),
+        result.captions.reduce((end, caption) => Math.max(end, caption.end), 0),
+      );
+      setPlayhead(Math.min(playhead, nextDuration));
     }
+
+    const trimmedItems = [
+      trimmedClipCount ? `${trimmedClipCount} clip${trimmedClipCount === 1 ? "" : "s"}` : "",
+      trimmedCaptionCount ? `${trimmedCaptionCount} subtitle${trimmedCaptionCount === 1 ? "" : "s"}` : "",
+    ].filter(Boolean).join(" and ");
+    const selectedItemCount =
+      clipsRef.current.filter((clip) => clipIds.includes(clip.id)).length +
+      captionsRef.current.filter((caption) => captionIds.includes(caption.id)).length;
+    const skippedCount = Math.max(0, selectedItemCount - trimmedClipCount - trimmedCaptionCount);
+    setMessage(
+      `Trimmed the ${edge} of ${trimmedItems} to the playhead${skippedCount
+        ? `; ${skippedCount} selected item${skippedCount === 1 ? " was" : "s were"} unchanged because the playhead was outside its range or too close to an edge`
+        : ""}.`,
+    );
+  }
+  function trimStart() {
+    trimSelectedTimelineItems("start");
   }
   function trimEnd() {
-    if (selectedCaption) {
-      const end = Math.max(selectedCaption.start + MIN_CAPTION_DURATION_SECONDS, snapCaptionEdgeTime(playhead, selectedCaption.id));
-      commitCaptions(captionsRef.current.map((item) => item.id === selectedCaption.id ? { ...item, end } : item));
-      setMessage("Caption end trimmed to the playhead.");
-      return;
-    }
-    if (!selectedClip) return;
-    try {
-      const updated = trimClipEndAtTime(selectedClip, playhead);
-      commitClips(clipsRef.current.map((item) => item.id === updated.id ? updated : item));
-      setPlayhead(Math.min(playhead, getTimelineDuration(clipsRef.current)));
-      setMessage("Clip end trimmed.");
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not trim clip.");
-    }
+    trimSelectedTimelineItems("end");
   }
   function deleteSelectedClip() {
     const ids = new Set(selectedClipIds.length ? selectedClipIds : selectedClipId ? [selectedClipId] : []);
