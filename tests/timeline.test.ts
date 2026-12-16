@@ -95,12 +95,12 @@ test("returns null for a playhead in an empty timeline", () => {
   assert.equal(timelineTimeToSourceTime([], 1), null);
 });
 
-test("moving a clip changes its track and timeline position without moving other layers", () => {
+test("moving a clip uses the exact drop time without pushing other clips", () => {
   const overlay: TimelineClip = { ...sampleClip, id: "overlay", trackId: "overlay-1", timelineStart: 2 };
   const moved = moveClip([sampleClip, overlay], "clip-1", "overlay-1", 5);
   assert.equal(moved[0].trackId, "overlay-1");
-  assert.equal(moved[0].timelineStart, 2);
-  assert.equal(moved[1].timelineStart, 12);
+  assert.equal(moved[0].timelineStart, 5);
+  assert.equal(moved[1].timelineStart, 2);
 });
 
 test("extracts a video clip's audio onto an aligned independent audio clip", () => {
@@ -177,7 +177,7 @@ test("can move a split segment into a gap between other segments", () => {
 });
 
 
-test("dropping onto a cut segment inserts before or after it and shifts following segments", () => {
+test("dropping onto an occupied section does not silently shift the other segments", () => {
   const moving: TimelineClip = {
     ...sampleClip,
     id: "inserted",
@@ -211,21 +211,20 @@ test("dropping onto a cut segment inserts before or after it and shifts followin
   const inserted = moveClip([moving, first, second, third], "inserted", "video-1", 2);
   assert.deepEqual(
     inserted.map((clip) => ({ id: clip.id, start: clip.timelineStart })),
-    [{ id: "inserted", start: 3 }, { id: "first", start: 0 }, { id: "second", start: 5 }, { id: "third", start: 8 }],
+    [{ id: "inserted", start: 2 }, { id: "first", start: 0 }, { id: "second", start: 3 }, { id: "third", start: 6 }],
   );
 });
 
-
-test("moves a selected clip group together and preserves relative timing", () => {
+test("moves a selected clip group together without pushing destination clips", () => {
   const first = { ...sampleClip, id: "group-first", trackId: "video-1", sourceStart: 0, sourceEnd: 2, timelineStart: 0 };
   const second = { ...sampleClip, id: "group-second", trackId: "video-1", sourceStart: 2, sourceEnd: 4, timelineStart: 3 };
   const obstacle = { ...sampleClip, id: "destination", trackId: "overlay-1", sourceStart: 0, sourceEnd: 2, timelineStart: 8 };
   const moved = moveClipsTogether([first, second, obstacle], [first.id, second.id], "overlay-1", 6);
   const byId = new Map(moved.map((clip) => [clip.id, clip]));
   assert.equal(byId.get(first.id)?.trackId, "overlay-1");
-  assert.equal(byId.get(first.id)?.timelineStart, 3);
-  assert.equal(byId.get(second.id)?.timelineStart, 6);
-  assert.equal(byId.get(obstacle.id)?.timelineStart, 13);
+  assert.equal(byId.get(first.id)?.timelineStart, 6);
+  assert.equal(byId.get(second.id)?.timelineStart, 9);
+  assert.equal(byId.get(obstacle.id)?.timelineStart, 8);
 });
 
 test("moving a selection across tracks preserves each clip's original lane", () => {
@@ -240,6 +239,22 @@ test("moving a selection across tracks preserves each clip's original lane", () 
   assert.equal(byId.get(video.id)?.timelineStart, 3);
   assert.equal(byId.get(audio.id)?.timelineStart, 6);
   assert.equal(byId.get(obstacle.id)?.timelineStart, 12);
+});
+
+test("moving a split image segment keeps the exact drop position", () => {
+  const first = { ...sampleClip, id: "image-first", trackId: "overlay-1", sourceStart: 0, sourceEnd: 2, timelineStart: 0 };
+  const second = { ...sampleClip, id: "image-second", trackId: "overlay-1", sourceStart: 2, sourceEnd: 5, timelineStart: 2 };
+  const moved = moveClip([first, second], second.id, "overlay-1", 7.25);
+  assert.equal(moved[0].timelineStart, 0);
+  assert.equal(moved[1].timelineStart, 7.25);
+});
+
+test("group movement does not push unrelated clips on its original lanes", () => {
+  const moving = { ...sampleClip, id: "moving", trackId: "video-1", sourceStart: 0, sourceEnd: 2, timelineStart: 1 };
+  const obstacle = { ...sampleClip, id: "obstacle", trackId: "video-1", sourceStart: 0, sourceEnd: 3, timelineStart: 4 };
+  const moved = moveClipsTogetherPreservingTracks([moving, obstacle], [moving.id], 5);
+  assert.equal(moved[0].timelineStart, 6);
+  assert.equal(moved[1].timelineStart, 4);
 });
 
 test("moving a clip group left clamps at zero and preserves its relative timing", () => {
