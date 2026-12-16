@@ -628,6 +628,24 @@ export function rearrangeClipWithinTrack(
       return clip;
     });
 
+  // If the requested start is inside an existing clip, use the nearest
+  // edge of that clip. On an exact tie, follow the drag direction so moving
+  // forward inserts after the clip and moving backward inserts before it.
+  const containingClip = remaining.find((clip) =>
+    (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === trackId &&
+    insertionStart > clip.timelineStart + epsilon &&
+    insertionStart < getClipEnd(clip) - epsilon,
+  );
+  if (containingClip) {
+    const distanceToStart = insertionStart - containingClip.timelineStart;
+    const distanceToEnd = getClipEnd(containingClip) - insertionStart;
+    const movingForward = requestedTimelineStart >= sourceStart;
+    insertionStart = distanceToStart < distanceToEnd ||
+      (Math.abs(distanceToStart - distanceToEnd) <= epsilon && !movingForward)
+      ? containingClip.timelineStart
+      : getClipEnd(containingClip);
+  }
+
   const insertionEnd = insertionStart + duration;
   const firstOverlap = remaining
     .filter((clip) => {
@@ -639,12 +657,9 @@ export function rearrangeClipWithinTrack(
 
   let shifted = remaining;
   if (firstOverlap) {
-    // Dropping inside a clip means inserting before that whole clip. Never
-    // split it into left/right fragments, even during the live drag preview.
-    if (firstOverlap.timelineStart < insertionStart - epsilon) {
-      insertionStart = firstOverlap.timelineStart;
-    }
-
+    // The moving clip may also reach the next clip after snapping to the
+    // nearest edit point. Push that clip and the downstream sequence enough
+    // to make room, without changing any source range or clip boundary.
     const shiftFrom = firstOverlap.timelineStart;
     const requiredShift = insertionStart + duration - shiftFrom;
     if (requiredShift > epsilon) {
