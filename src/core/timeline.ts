@@ -576,14 +576,14 @@ export function constrainTimelineMoveDelta(
 }
 
 /**
- * Reorder one clip within its existing track using a ripple insert.
+ * Reorder one clip within its existing track without splitting other clips.
  *
  * The requested position is expressed in the timeline as it looked before
  * the drag. Removing the source first closes its old gap, so destination
  * positions after the source are translated back by the removed duration.
- * If the insertion point falls inside another clip, that clip is split and
- * its right-hand part (along with later clips on this track) moves right.
- * Other tracks are never changed.
+ * If the insertion overlaps another clip, the existing clip and everything
+ * after it are shifted just enough to make room. Existing clip boundaries
+ * and source ranges are preserved; other tracks are never changed.
  */
 export function rearrangeClipWithinTrack(
   clips: readonly TimelineClip[],
@@ -603,10 +603,9 @@ export function rearrangeClipWithinTrack(
   const duration = getClipDuration(moving);
   const epsilon = 0.000001;
 
-  // Map the pointer's old-timeline position into the timeline after the
-  // source gap has been closed by the ripple removal.
+  // Map the requested position into the timeline after the source gap closes.
   const requested = Math.max(0, requestedTimelineStart);
-  const insertionStart = requested < sourceStart - epsilon
+  let insertionStart = requested < sourceStart - epsilon
     ? requested
     : requested >= sourceEnd - epsilon
       ? Math.max(0, requested - duration)
@@ -616,7 +615,7 @@ export function rearrangeClipWithinTrack(
     return [...clips];
   }
 
-  // Ripple-delete the source clip, closing only its own track's gap.
+  // Remove the moving clip and close only the gap it left on its own track.
   const remaining = clips
     .filter((clip) => clip.id !== clipId)
     .map((clip) => {
@@ -629,66 +628,38 @@ export function rearrangeClipWithinTrack(
       return clip;
     });
 
-  let resolvedInsertionStart = insertionStart;
-  const target = remaining.find((clip) => {
-    if ((clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) !== trackId) return false;
-    return resolvedInsertionStart > clip.timelineStart + epsilon &&
-      resolvedInsertionStart < getClipEnd(clip) - epsilon;
-  });
+  const insertionEnd = insertionStart + duration;
+  const firstOverlap = remaining
+    .filter((clip) => {
+      if ((clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) !== trackId) return false;
+      return clip.timelineStart < insertionEnd - epsilon &&
+        getClipEnd(clip) > insertionStart + epsilon;
+    })
+    .sort((a, b) => a.timelineStart - b.timelineStart)[0];
 
-  let prepared = remaining;
-  if (target) {
-    const offset = resolvedInsertionStart - target.timelineStart;
-    const leftDuration = offset;
-    const rightDuration = getClipEnd(target) - resolvedInsertionStart;
+  let shifted = remaining;
+  if (firstOverlap) {
+    // Dropping inside a clip means inserting before that whole clip. Never
+    // split it into left/right fragments, even during the live drag preview.
+    if (firstOverlap.timelineStart < insertionStart - epsilon) {
+      insertionStart = firstOverlap.timelineStart;
+    }
 
-    // Avoid creating tiny fragments near an existing edit point. Treat those
-    // drops as an insertion directly before or after the target clip.
-    if (leftDuration < MIN_CLIP_DURATION_SECONDS) {
-      resolvedInsertionStart = target.timelineStart;
-    } else if (rightDuration < MIN_CLIP_DURATION_SECONDS) {
-      resolvedInsertionStart = getClipEnd(target);
-    } else {
-      const usedIds = new Set(clips.map((clip) => clip.id));
-      const uniqueId = (base: string) => {
-        let candidate = base;
-        let suffix = 2;
-        while (usedIds.has(candidate)) {
-          candidate = `${base}-${suffix++}`;
-        }
-        usedIds.add(candidate);
-        return candidate;
-      };
-      const sourceSplit = target.sourceStart + offset;
-      const left: TimelineClip = {
-        ...target,
-        id: uniqueId(`${target.id}-left`),
-        sourceEnd: sourceSplit,
-      };
-      const right: TimelineClip = {
-        ...target,
-        id: uniqueId(`${target.id}-right`),
-        sourceStart: sourceSplit,
-        timelineStart: resolvedInsertionStart,
-      };
-      prepared = remaining.flatMap((clip) =>
-        clip.id === target.id ? [left, right] : [clip],
+    const shiftFrom = firstOverlap.timelineStart;
+    const requiredShift = insertionStart + duration - shiftFrom;
+    if (requiredShift > epsilon) {
+      shifted = remaining.map((clip) =>
+        (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === trackId &&
+        clip.timelineStart >= shiftFrom - epsilon
+          ? { ...clip, timelineStart: clip.timelineStart + requiredShift }
+          : clip,
       );
     }
   }
 
-  // Make room on this track. Existing clips keep their order and relative
-  // timing; clips on every other track remain byte-for-byte unchanged.
-  const shifted = prepared.map((clip) =>
-    (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === trackId &&
-    clip.timelineStart >= resolvedInsertionStart - epsilon
-      ? { ...clip, timelineStart: clip.timelineStart + duration }
-      : clip,
-  );
-
   return [
     ...shifted,
-    { ...moving, timelineStart: resolvedInsertionStart },
+    { ...moving, timelineStart: insertionStart },
   ];
 }
 
