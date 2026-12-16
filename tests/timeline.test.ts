@@ -882,7 +882,7 @@ test("rearranging an early clip to the end closes its old gap and keeps the trac
   assert.equal(getClipEnd(byId.get(first.id)!), 6);
 });
 
-test("rearranging into the middle of a clip splits it and moves the tail later", () => {
+test("rearranging into a clip moves the whole clip and its tail without splitting", () => {
   const moving = {
     ...sampleClip,
     id: "moving-audio",
@@ -910,17 +910,62 @@ test("rearranging into the middle of a clip splits it and moves the tail later",
 
   const result = rearrangeClipWithinTrack([moving, target, later], moving.id, 4);
   const moved = result.find((clip) => clip.id === moving.id)!;
-  const left = result.find((clip) => clip.id === "target-audio-left")!;
-  const right = result.find((clip) => clip.id === "target-audio-right")!;
+  const shiftedTarget = result.find((clip) => clip.id === target.id)!;
   const shiftedLater = result.find((clip) => clip.id === later.id)!;
 
-  assert.equal(left.timelineStart, 2);
-  assert.equal(getClipEnd(left), 4);
-  assert.equal(moved.timelineStart, 4);
-  assert.equal(getClipEnd(moved), 6);
-  assert.equal(right.timelineStart, 6);
-  assert.equal(getClipEnd(right), 8);
+  // The drop was inside the target, so it is moved as a whole to the right.
+  assert.equal(moved.timelineStart, 2);
+  assert.equal(getClipEnd(moved), 4);
+  assert.equal(shiftedTarget.timelineStart, 4);
+  assert.equal(shiftedTarget.sourceStart, target.sourceStart);
+  assert.equal(shiftedTarget.sourceEnd, target.sourceEnd);
+  assert.equal(getClipEnd(shiftedTarget), 8);
   assert.equal(shiftedLater.timelineStart, 8);
+  assert.equal(result.length, 3);
+  assert.equal(result.some((clip) => clip.id.includes("-left") || clip.id.includes("-right")), false);
+});
+
+test("rearranging into a short gap only pushes the overlapping clips by the missing space", () => {
+  const moving = {
+    ...sampleClip,
+    id: "moving",
+    trackId: "video",
+    sourceStart: 0,
+    sourceEnd: 2,
+    timelineStart: 8,
+  };
+  const first = {
+    ...sampleClip,
+    id: "first",
+    trackId: "video",
+    sourceStart: 0,
+    sourceEnd: 2,
+    timelineStart: 0,
+  };
+  const next = {
+    ...sampleClip,
+    id: "next",
+    trackId: "video",
+    sourceStart: 2,
+    sourceEnd: 4,
+    timelineStart: 4,
+  };
+  const after = {
+    ...sampleClip,
+    id: "after",
+    trackId: "video",
+    sourceStart: 4,
+    sourceEnd: 6,
+    timelineStart: 6,
+  };
+
+  const result = rearrangeClipWithinTrack([first, next, after, moving], moving.id, 3);
+  const byId = new Map(result.map((clip) => [clip.id, clip]));
+
+  assert.equal(byId.get(moving.id)?.timelineStart, 3);
+  // There was one second of overlap, so the downstream sequence shifts by 1s.
+  assert.equal(byId.get(next.id)?.timelineStart, 5);
+  assert.equal(byId.get(after.id)?.timelineStart, 7);
   assert.equal(result.length, 4);
 });
 
