@@ -445,7 +445,7 @@ fn validate_request(request: &ExportRequest) -> Result<(), String> {
         {
             return Err("Image overlay size, position, or free offset is outside the supported range.".to_string());
         }
-        if clip.video_enabled && clip.track_kind != "audio" && request.media.iter().any(|source| source.id == clip.media_id && source.kind != "audio") {
+        if clip.video_enabled && request.media.iter().any(|source| source.id == clip.media_id && source.kind != "audio") {
             has_visual = true;
         }
     }
@@ -561,7 +561,7 @@ fn build_filter_graph(
             width, height, format_fps(fps), total_duration
         ));
         let mut visual_clips: Vec<&SegmentExport> = clips.iter().filter(|clip| {
-            clip.video_enabled && clip.track_kind != "audio" &&
+            clip.video_enabled &&
                 media.iter().any(|source| source.id == clip.media_id && source.kind != "audio")
         }).collect();
         visual_clips.sort_by(|a, b| a.track_order.cmp(&b.track_order).then_with(|| a.timeline_start.total_cmp(&b.timeline_start)));

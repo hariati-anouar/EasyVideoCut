@@ -383,6 +383,59 @@ export function moveClip(
 }
 
 /**
+ * Move several selected clips together, preserving their relative timing.
+ * Existing clips in the destination lane are shifted to make room.
+ */
+export function moveClipsTogether(
+  clips: readonly TimelineClip[],
+  clipIds: readonly string[],
+  trackId: string,
+  timelineDelta: number,
+): TimelineClip[] {
+  if (!Number.isFinite(timelineDelta)) {
+    throw new RangeError("A clip group must move by a finite timeline offset.");
+  }
+  const movingIds = new Set(clipIds);
+  const moving = clips.filter((clip) => movingIds.has(clip.id));
+  if (!moving.length) return clips.map((clip) => ({ ...clip }));
+
+  const firstStart = Math.min(...moving.map((clip) => clip.timelineStart));
+  const groupEnd = Math.max(...moving.map(getClipEnd));
+  const groupDuration = groupEnd - firstStart;
+  let delta = Math.max(-firstStart, timelineDelta);
+  const destination = clips.filter((clip) =>
+    !movingIds.has(clip.id) && (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === trackId,
+  );
+  const proposedStart = firstStart + delta;
+  const proposedEnd = proposedStart + groupDuration;
+  const collision = destination
+    .filter((clip) => proposedStart < getClipEnd(clip) && proposedEnd > clip.timelineStart)
+    .sort((a, b) => a.timelineStart - b.timelineStart)[0];
+
+  if (collision) {
+    const before = collision.timelineStart - groupDuration;
+    const after = getClipEnd(collision);
+    const insertion = before >= 0 && Math.abs(proposedStart - before) < Math.abs(proposedStart - after)
+      ? before
+      : after;
+    delta = insertion - firstStart;
+  }
+
+  const insertionStart = firstStart + delta;
+  const shiftedIds = collision
+    ? new Set(destination
+      .filter((clip) => clip.timelineStart >= insertionStart || getClipEnd(clip) > insertionStart)
+      .map((clip) => clip.id))
+    : new Set<string>();
+
+  return clips.map((clip) => {
+    if (movingIds.has(clip.id)) return { ...clip, trackId, timelineStart: Math.max(0, clip.timelineStart + delta) };
+    if (shiftedIds.has(clip.id)) return { ...clip, timelineStart: clip.timelineStart + groupDuration };
+    return clip;
+  });
+}
+
+/**
  * Creates an aligned audio clip from a video segment and disables the embedded
  * audio on the original video segment to prevent duplicate playback/export.
  */

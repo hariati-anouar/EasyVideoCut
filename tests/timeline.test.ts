@@ -11,6 +11,7 @@ import {
   MIN_TIMELINE_PIXELS_PER_SECOND,
   MAX_TIMELINE_PIXELS_PER_SECOND,
   moveClip,
+  moveClipsTogether,
   extractAudioFromClip,
   getImageOverlayPositionPercent,
   snapImageOverlayOffsetToCenter,
@@ -213,6 +214,25 @@ test("dropping onto a cut segment inserts before or after it and shifts followin
   );
 });
 
+
+test("moves a selected clip group together and preserves relative timing", () => {
+  const first = { ...sampleClip, id: "group-first", trackId: "video-1", sourceStart: 0, sourceEnd: 2, timelineStart: 0 };
+  const second = { ...sampleClip, id: "group-second", trackId: "video-1", sourceStart: 2, sourceEnd: 4, timelineStart: 3 };
+  const obstacle = { ...sampleClip, id: "destination", trackId: "overlay-1", sourceStart: 0, sourceEnd: 2, timelineStart: 8 };
+  const moved = moveClipsTogether([first, second, obstacle], [first.id, second.id], "overlay-1", 6);
+  const byId = new Map(moved.map((clip) => [clip.id, clip]));
+  assert.equal(byId.get(first.id)?.trackId, "overlay-1");
+  assert.equal(byId.get(first.id)?.timelineStart, 3);
+  assert.equal(byId.get(second.id)?.timelineStart, 6);
+  assert.equal(byId.get(obstacle.id)?.timelineStart, 13);
+});
+
+test("moving a clip group left clamps at zero and preserves its relative timing", () => {
+  const first = { ...sampleClip, id: "left-first", timelineStart: 4 };
+  const second = { ...sampleClip, id: "left-second", timelineStart: 7 };
+  const moved = moveClipsTogether([first, second], [first.id, second.id], "video-1", -20);
+  assert.deepEqual(moved.map((clip) => clip.timelineStart), [0, 3]);
+});
 
 test("reflow keeps the visible order of clips after moving a segment into the middle", () => {
   const moving = { ...sampleClip, id: "moving", sourceStart: 0, sourceEnd: 2, trackId: "video-1", timelineStart: 3 };
