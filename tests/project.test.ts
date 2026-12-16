@@ -8,6 +8,41 @@ import {
   type ProjectTrack,
 } from "../src/core/project.ts";
 
+test("normalizes legacy mixed-media tracks and preserves extracted video audio lanes", () => {
+  const project = createEmptyProject("Mixed timeline migration", "mixed-track-migration");
+  project.media = [
+    { id: "video", fileName: "scene.mp4", durationSeconds: 20, kind: "video", sourcePath: "C:/media/scene.mp4" },
+    { id: "image", fileName: "logo.png", durationSeconds: 5, kind: "image", sourcePath: "C:/media/logo.png" },
+  ];
+  project.tracks = [
+    { id: "mixed-track", name: "Track 1", kind: "video" },
+    { id: "extracted-audio-track", name: "Audio 1", kind: "audio" },
+  ];
+  project.clips = [
+    { id: "video-clip", mediaId: "video", trackId: "mixed-track", sourceStart: 0, sourceEnd: 8, timelineStart: 0 },
+    { id: "image-clip", mediaId: "image", trackId: "mixed-track", sourceStart: 0, sourceEnd: 5, timelineStart: 2 },
+    // Extracted audio intentionally references the same source file as the video.
+    { id: "extracted-audio", mediaId: "video", trackId: "extracted-audio-track", sourceStart: 1, sourceEnd: 7, timelineStart: 1 },
+  ];
+
+  const parsed = parseProjectDocument(serializeProjectDocument(project));
+  const clipsById = new Map(parsed.clips.map((clip) => [clip.id, clip]));
+  const tracksById = new Map(parsed.tracks.map((track) => [track.id, track]));
+
+  const videoClip = clipsById.get("video-clip");
+  const imageClip = clipsById.get("image-clip");
+  const extractedAudio = clipsById.get("extracted-audio");
+  assert.ok(videoClip);
+  assert.ok(imageClip);
+  assert.ok(extractedAudio);
+  assert.equal(tracksById.get(videoClip.trackId ?? "")?.kind, "video");
+  assert.equal(tracksById.get(imageClip.trackId ?? "")?.kind, "overlay");
+  assert.equal(tracksById.get(extractedAudio.trackId ?? "")?.kind, "audio");
+  assert.equal(imageClip.timelineStart, 2);
+  assert.equal(extractedAudio.timelineStart, 1);
+  assert.equal(extractedAudio.mediaId, "video");
+});
+
 test("creates a predictable empty project document", () => {
   const project = createEmptyProject(
     "Test edit",

@@ -346,6 +346,25 @@ test("snaps either edge of a moving clip to other track and media boundaries or 
 });
 
 
+test("group snapping ignores the other clips in the same selection", () => {
+  const primary: TimelineClip = {
+    id: "primary", mediaId: "video", trackId: "video-1",
+    sourceStart: 0, sourceEnd: 2, timelineStart: 0,
+  };
+  const selectedPeer: TimelineClip = {
+    id: "selected-peer", mediaId: "video", trackId: "video-1",
+    sourceStart: 2, sourceEnd: 4, timelineStart: 10,
+  };
+  const external: TimelineClip = {
+    id: "external", mediaId: "video", trackId: "video-1",
+    sourceStart: 4, sourceEnd: 6, timelineStart: 20,
+  };
+  assert.equal(
+    snapClipStartTime(9.95, 2, [primary, selectedPeer, external], [primary.id, selectedPeer.id], [], 0.1),
+    9.95,
+  );
+});
+
 test("deleting a clip preserves the timeline positions and gaps of later clips", () => {
   const first: TimelineClip = {
     id: "first", mediaId: "media-a", trackId: "video-1",

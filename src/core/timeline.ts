@@ -96,17 +96,18 @@ export function snapClipStartTime(
   timelineStart: number,
   duration: number,
   clips: readonly TimelineClip[],
-  excludeClipId: string,
+  excludeClipIds: string | readonly string[],
   additionalSnapPoints: readonly number[],
   thresholdSeconds: number,
 ): number {
   if (!Number.isFinite(timelineStart) || !Number.isFinite(duration) || duration <= 0 ||
       !Number.isFinite(thresholdSeconds) || thresholdSeconds < 0) return timelineStart;
 
+  const excluded = new Set(typeof excludeClipIds === "string" ? [excludeClipIds] : excludeClipIds);
   const snapPoints = [
     ...additionalSnapPoints,
     ...clips
-      .filter((clip) => clip.id !== excludeClipId)
+      .filter((clip) => !excluded.has(clip.id))
       .flatMap((clip) => [clip.timelineStart, getClipEnd(clip)]),
   ];
 
@@ -340,6 +341,13 @@ export function resizeClipEndAtTime(
   return { ...clip, sourceEnd };
 }
 
+/**
+ * Move a clip to the exact pointer-selected time and lane.
+ *
+ * Clips may overlap intentionally; automatic insertion/pushing is not snapping
+ * and made the magnet toggle feel unpredictable. The UI snap setting is the
+ * only thing that aligns a dragged clip to nearby edges or the playhead.
+ */
 export function moveClip(
   clips: readonly TimelineClip[],
   clipId: string,
@@ -349,43 +357,13 @@ export function moveClip(
   if (!Number.isFinite(timelineStart) || timelineStart < 0) {
     throw new RangeError("A clip must start at or after 00:00.");
   }
-  const moving = clips.find((clip) => clip.id === clipId);
-  if (!moving) return [...clips];
-
-  const movingDuration = getClipDuration(moving);
-  const targetTrackClips = clips.filter((clip) =>
-    clip.id !== clipId && (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === trackId,
+  if (!clips.some((clip) => clip.id === clipId)) return [...clips];
+  return clips.map((clip) =>
+    clip.id === clipId ? { ...clip, trackId, timelineStart } : clip,
   );
-  const movingEnd = timelineStart + movingDuration;
-  const firstCollision = targetTrackClips
-    .filter((clip) => timelineStart < getClipEnd(clip) && movingEnd > clip.timelineStart)
-    .sort((a, b) => a.timelineStart - b.timelineStart)[0];
-
-  if (!firstCollision) {
-    return clips.map((clip) =>
-      clip.id === clipId ? { ...clip, trackId, timelineStart } : clip,
-    );
-  }
-
-  // Dropping onto an occupied part of a track inserts the clip at the
-  // nearest edge and pushes following clips forward instead of overlapping them.
-  const insertionStart = timelineStart < firstCollision.timelineStart + getClipDuration(firstCollision) / 2
-    ? firstCollision.timelineStart
-    : getClipEnd(firstCollision);
-
-  return clips.map((clip) => {
-    if (clip.id === clipId) return { ...clip, trackId, timelineStart: insertionStart };
-    if ((clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === trackId && (clip.timelineStart >= insertionStart || getClipEnd(clip) > insertionStart)) {
-      return { ...clip, timelineStart: clip.timelineStart + movingDuration };
-    }
-    return clip;
-  });
 }
 
-/**
- * Move several selected clips together, preserving their relative timing.
- * Existing clips in the destination lane are shifted to make room.
- */
+/** Move a selected group by one exact time delta onto the requested lane. */
 export function moveClipsTogether(
   clips: readonly TimelineClip[],
   clipIds: readonly string[],
@@ -398,46 +376,17 @@ export function moveClipsTogether(
   const movingIds = new Set(clipIds);
   const moving = clips.filter((clip) => movingIds.has(clip.id));
   if (!moving.length) return clips.map((clip) => ({ ...clip }));
-
   const firstStart = Math.min(...moving.map((clip) => clip.timelineStart));
-  const groupEnd = Math.max(...moving.map(getClipEnd));
-  const groupDuration = groupEnd - firstStart;
-  let delta = Math.max(-firstStart, timelineDelta);
-  const destination = clips.filter((clip) =>
-    !movingIds.has(clip.id) && (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === trackId,
-  );
-  const proposedStart = firstStart + delta;
-  const proposedEnd = proposedStart + groupDuration;
-  const collision = destination
-    .filter((clip) => proposedStart < getClipEnd(clip) && proposedEnd > clip.timelineStart)
-    .sort((a, b) => a.timelineStart - b.timelineStart)[0];
-
-  if (collision) {
-    const before = collision.timelineStart - groupDuration;
-    const after = getClipEnd(collision);
-    const insertion = before >= 0 && Math.abs(proposedStart - before) < Math.abs(proposedStart - after)
-      ? before
-      : after;
-    delta = insertion - firstStart;
-  }
-
-  const insertionStart = firstStart + delta;
-  const shiftedIds = collision
-    ? new Set(destination
-      .filter((clip) => clip.timelineStart >= insertionStart || getClipEnd(clip) > insertionStart)
-      .map((clip) => clip.id))
-    : new Set<string>();
-
-  return clips.map((clip) => {
-    if (movingIds.has(clip.id)) return { ...clip, trackId, timelineStart: Math.max(0, clip.timelineStart + delta) };
-    if (shiftedIds.has(clip.id)) return { ...clip, timelineStart: clip.timelineStart + groupDuration };
-    return clip;
-  });
+  const delta = Math.max(-firstStart, timelineDelta);
+  return clips.map((clip) => movingIds.has(clip.id)
+    ? { ...clip, trackId, timelineStart: clip.timelineStart + delta }
+    : clip);
 }
 
 /**
  * Move a selection across several lanes without flattening its track layout.
- * Selected clips retain their original track IDs and share one time offset.
+ * Selected clips retain their original track IDs and share the exact same
+ * time offset. Existing clips are not silently pushed out of the way.
  */
 export function moveClipsTogetherPreservingTracks(
   clips: readonly TimelineClip[],
@@ -450,29 +399,8 @@ export function moveClipsTogetherPreservingTracks(
   const movingIds = new Set(clipIds);
   const moving = clips.filter((clip) => movingIds.has(clip.id));
   if (!moving.length) return clips.map((clip) => ({ ...clip }));
-
   const firstStart = Math.min(...moving.map((clip) => clip.timelineStart));
-  let delta = Math.max(-firstStart, timelineDelta);
-
-  // A group moves as one unit; if any member would collide on its own lane,
-  // shift the entire group right until every member has a clear destination.
-  for (let attempt = 0; attempt <= clips.length; attempt += 1) {
-    let requiredShift = 0;
-    for (const movingClip of moving) {
-      const trackId = movingClip.trackId ?? DEFAULT_VIDEO_TRACK_ID;
-      const proposedStart = movingClip.timelineStart + delta;
-      const proposedEnd = proposedStart + getClipDuration(movingClip);
-      for (const obstacle of clips) {
-        if (movingIds.has(obstacle.id) || (obstacle.trackId ?? DEFAULT_VIDEO_TRACK_ID) !== trackId) continue;
-        if (proposedStart < getClipEnd(obstacle) && proposedEnd > obstacle.timelineStart) {
-          requiredShift = Math.max(requiredShift, getClipEnd(obstacle) - proposedStart);
-        }
-      }
-    }
-    if (requiredShift <= 0) break;
-    delta += requiredShift + 0.000001;
-  }
-
+  const delta = Math.max(-firstStart, timelineDelta);
   return clips.map((clip) => movingIds.has(clip.id)
     ? { ...clip, timelineStart: clip.timelineStart + delta }
     : clip);

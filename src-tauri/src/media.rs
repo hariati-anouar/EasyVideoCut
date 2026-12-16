@@ -562,6 +562,7 @@ fn build_filter_graph(
         ));
         let mut visual_clips: Vec<&SegmentExport> = clips.iter().filter(|clip| {
             clip.video_enabled &&
+                clip.track_kind != "audio" &&
                 media.iter().any(|source| source.id == clip.media_id && source.kind != "audio")
         }).collect();
         visual_clips.sort_by(|a, b| a.track_order.cmp(&b.track_order).then_with(|| a.timeline_start.total_cmp(&b.timeline_start)));
@@ -613,7 +614,10 @@ fn build_filter_graph(
 
     let mut audio_clips: Vec<(usize, &SegmentExport)> = clips
         .iter()
-        .filter(|clip| clip.audio_enabled && audio_media_ids.contains(&clip.media_id))
+        .filter(|clip| {
+            clip.audio_enabled &&
+                (audio_media_ids.contains(&clip.media_id) || clip.track_kind == "audio")
+        })
         .enumerate()
         .collect();
     audio_clips.sort_by(|a, b| a.1.track_order.cmp(&b.1.track_order).then_with(|| a.1.timeline_start.total_cmp(&b.1.timeline_start)));

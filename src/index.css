@@ -480,3 +480,27 @@
 /* When a lane contains both media and subtitle blocks, give them separate hit areas. */
 .track-content-mixed .caption-timeline-block{top:2px;bottom:auto;height:17px}
 .track-content-mixed .clip-block{top:21px;bottom:2px}
+
+/* Clear type colors for professional, easy-to-scan timeline lanes. */
+.track-content.track-video{background:#211f31;border-color:#40385f}
+.track-content.track-overlay{background:#1c2637;border-color:#304e75}
+.track-content.track-audio{background:#1e2b28;border-color:#315548}
+.track-content.track-caption{background:#30231f;border-color:#65422e}
+
+.clip-block.clip-video{background:linear-gradient(90deg,#46356e,#302747);border-color:#795fb2;color:#eee7ff}
+.clip-block.clip-image{background:linear-gradient(90deg,#245b91,#193d67);border-color:#4c91cf;color:#e2f2ff}
+.clip-block.clip-audio{background:linear-gradient(90deg,#28634e,#1d4439);border-color:#4f9a7c;color:#e0fff0}
+.clip-block.clip-video .clip-film{color:#c3adff}
+.clip-block.clip-image .clip-film{color:#9bd2ff}
+.clip-block.clip-audio .clip-film{color:#9be4c3}
+
+.clip-block.clip-video.selected{background:linear-gradient(90deg,#594887,#3b315d);border-color:#a38bdc;color:#fff;box-shadow:0 0 0 1px #a38bdc44}
+.clip-block.clip-image.selected{background:linear-gradient(90deg,#2d73ad,#214e7e);border-color:#81bfff;color:#fff;box-shadow:0 0 0 1px #81bfff44}
+.clip-block.clip-audio.selected{background:linear-gradient(90deg,#34775e,#255542);border-color:#7dcaa5;color:#fff;box-shadow:0 0 0 1px #7dcaa544}
+
+.caption-timeline-block{border-color:#a75e32;background:linear-gradient(90deg,#80451f,#57301f);color:#fff0e3}
+.caption-timeline-block:hover{border-color:#e6a16c;background:linear-gradient(90deg,#98552a,#663b25)}
+.caption-timeline-block.selected{border:1px solid #ffc08a;background:linear-gradient(90deg,#9a5a2e,#6c3d25);color:#fff6ed;box-shadow:0 0 0 1px #ffc08a44;z-index:13}
+.caption-timeline-time{color:#ffd0a8}
+.caption-resize-handle{background:#ffc08a}
+.caption-drop-preview{border-color:#e6a16c;background:#98552a55;color:#fff0e3}

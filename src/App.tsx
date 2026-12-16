@@ -468,7 +468,8 @@ export default function App() {
   const selectedCaptionStyle = selectedCaption ? getCaptionStyle(captionStyles, selectedCaption.styleId) : null;
   const selectedCaptionCount = selectedCaptionIds.length || (selectedCaption ? 1 : 0);
   const selectedMedia = selectedClip ? media.find((item) => item.id === selectedClip.mediaId) ?? null : null;
-  const selectedTrackIsAudio = selectedMedia?.kind === "audio";
+  const selectedClipKind = selectedClip ? getTimelineClipKind(selectedClip, selectedMedia ?? undefined) : null;
+  const selectedTrackIsAudio = selectedClipKind === "audio";
   const crop = selectedClip?.crop ?? DEFAULT_CROP_TRANSFORM;
   const orderedTracks = useMemo(() => [...tracks], [tracks]);
   const timelineTracks = useMemo(() => {
@@ -497,16 +498,19 @@ export default function App() {
   const activeVisualClips = activeClips.filter((clip) => {
     const item = media.find((candidate) => candidate.id === clip.mediaId);
     const track = tracks.find((candidate) => candidate.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
-    return (item?.kind === "video" || item?.kind === "image") && track?.visible !== false;
+    const clipKind = getTimelineClipKind(clip, item);
+    return (clipKind === "video" || clipKind === "image") && track?.visible !== false;
   });
   const activeAudioClips = activeClips.filter((clip) => {
     const track = tracks.find((item) => item.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
+    const source = media.find((item) => item.id === clip.mediaId);
     return clip.audioEnabled !== false &&
-      media.some((item) => item.id === clip.mediaId && item.kind === "audio") &&
+      source !== undefined &&
+      getTimelineClipKind(clip, source) === "audio" &&
       track?.audioEnabled !== false;
   });
   const masterVideoClip = activeVisualClips.find((clip) =>
-    media.find((item) => item.id === clip.mediaId)?.kind === "video",
+    getTimelineClipKind(clip, media.find((item) => item.id === clip.mediaId)) === "video",
   ) ?? null;
   const selectedPreviewClip = selectedClip
     ? activeClips.find((clip) => clip.id === selectedClip.id &&
@@ -685,6 +689,16 @@ export default function App() {
   }
   function trackKindForMedia(kind: MediaKind): TrackKind {
     return kind === "image" ? "overlay" : kind === "audio" ? "audio" : "video";
+  }
+  function getTimelineClipKind(clip: TimelineClip, source?: MediaItem): MediaKind {
+    const track = tracksRef.current.find((item) => item.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
+    if (track?.kind === "audio") return "audio";
+    if (track?.kind === "overlay") return "image";
+    if (track?.kind === "video") return "video";
+    return source?.kind ?? "video";
+  }
+  function trackKindForClip(clip: TimelineClip, source?: MediaItem): TrackKind {
+    return trackKindForMedia(getTimelineClipKind(clip, source));
   }
   function getOrCreateTrack(kind: TrackKind): ProjectTrack {
     const existing = tracksRef.current.find((track) => track.kind === kind);
@@ -1108,14 +1122,14 @@ export default function App() {
   }
 
   function rotateSelected(degrees: -90 | 90) {
-    if (!selectedClip || selectedMedia?.kind === "audio") return;
+    if (!selectedClip || selectedClipKind === "audio") return;
     const current = crop.rotation ?? 0;
     const next = ((current + degrees + 360) % 360) as 0 | 90 | 180 | 270;
     updateCrop({ rotation: next });
   }
 
   function updateImageOverlay(patch: Partial<ImageOverlayTransform>) {
-    if (!selectedClip || selectedMedia?.kind !== "image") return;
+    if (!selectedClip || selectedClipKind !== "image") return;
     commitClips(clipsRef.current.map((item) => {
       if (item.id !== selectedClip.id) return item;
       const overlay = { ...(item.overlay ?? DEFAULT_IMAGE_OVERLAY), ...patch };
@@ -1130,7 +1144,7 @@ export default function App() {
   }
 
   function extractSelectedAudio() {
-    if (!selectedClip || selectedMedia?.kind !== "video" || selectedTrackIsAudio) return;
+    if (!selectedClip || selectedClipKind !== "video") return;
     if (selectedClip.audioEnabled === false) {
       setMessage("Audio has already been separated from this video clip.");
       return;
@@ -1703,7 +1717,7 @@ export default function App() {
     ]);
     const groupKinds = new Set<string>([
       "caption",
-      ...initialClips.map((item) => mediaRef.current.find((source) => source.id === item.mediaId)?.kind ?? "video"),
+      ...initialClips.map((item) => getTimelineClipKind(item, mediaRef.current.find((source) => source.id === item.mediaId))),
     ]);
     const row = event.currentTarget.closest<HTMLElement>(".track-area");
     const rowBounds = row?.getBoundingClientRect();
@@ -1994,7 +2008,7 @@ export default function App() {
       ...initialCaptions.map((item) => item.trackId),
     ]);
     const groupKinds = new Set<string>([
-      ...groupClips.map((item) => mediaRef.current.find((source) => source.id === item.mediaId)?.kind ?? "video"),
+      ...groupClips.map((item) => getTimelineClipKind(item, mediaRef.current.find((source) => source.id === item.mediaId))),
       ...(initialCaptions.length ? ["caption"] : []),
     ]);
     setSelectedClipId(clip.id);
@@ -2041,7 +2055,7 @@ export default function App() {
     drag.moved = true;
 
     const item = mediaRef.current.find((source) => source.id === clip.mediaId);
-    const kind: TrackKind = item?.kind === "image" ? "overlay" : item?.kind === "audio" ? "audio" : "video";
+    const kind = trackKindForClip(clip, item);
     const verticalOffset = event.clientY - drag.sourceRowCenterY;
     const hoveredRow = document.elementFromPoint(event.clientX, event.clientY)
       ?.closest(".track-area[data-track-id]") as HTMLElement | null;
@@ -2068,7 +2082,7 @@ export default function App() {
 
     const rawStart = Math.max(0, drag.startTimeline + timelineDeltaPixelsToTime(deltaX, timelinePixelsPerSecond));
     const snappedStart = snapEnabled
-      ? Math.max(0, snapClipStartTime(rawStart, getClipDuration(clip), clipsRef.current, clip.id, [playhead], getSnapThresholdSeconds()))
+      ? Math.max(0, snapClipStartTime(rawStart, getClipDuration(clip), clipsRef.current, drag.clipIds, [playhead], getSnapThresholdSeconds()))
       : rawStart;
     const earliest = Math.min(
       ...drag.initialClips.map((item) => item.timelineStart),
@@ -2123,8 +2137,8 @@ export default function App() {
       }
 
       const primaryMedia = mediaRef.current.find((item) => item.id === drag.clipId);
-      const primaryKind = trackKindForMedia(primaryMedia?.kind ?? "video");
       const originalPrimary = drag.initialClips.find((item) => item.id === drag.clipId);
+      const primaryKind = trackKindForClip(originalPrimary ?? clip, primaryMedia);
       let actualDelta = drag.nextTimelineStart - drag.startTimeline;
       if (drag.preserveTrackLayout) {
         const movedClips = moveClipsTogetherPreservingTracks(clipsRef.current, drag.clipIds, actualDelta);
@@ -2434,7 +2448,8 @@ export default function App() {
     try {
       const clip = clipsRef.current.find((item) => item.id === clipId);
       const mediaItem = clip ? mediaRef.current.find((item) => item.id === clip.mediaId) : undefined;
-      if (!claimTrackKind(trackId, trackKindForMedia(mediaItem?.kind ?? "video"))) {
+      const clipKind = clip && mediaItem ? trackKindForClip(clip, mediaItem) : trackKindForMedia(mediaItem?.kind ?? "video");
+      if (!claimTrackKind(trackId, clipKind)) {
         setMessage("This track is already assigned to another media type.");
         return;
       }
@@ -2471,7 +2486,8 @@ export default function App() {
       if (!item || !track) continue;
       const targetTime = clip.sourceStart + Math.max(0, time - clip.timelineStart);
 
-      if (item.kind === "audio") {
+      const clipKind = getTimelineClipKind(clip, item);
+      if (clipKind === "audio") {
         if (clip.audioEnabled === false || track.audioEnabled === false) continue;
         const element = audioRefs.current.get(clip.id);
         if (!element) continue;
@@ -2479,7 +2495,7 @@ export default function App() {
           try { element.currentTime = targetTime; } catch { /* wait for metadata */ }
         }
         void element.play().catch(() => setMessage(`Could not play audio on ${track.name}.`));
-      } else if (item.kind === "video") {
+      } else if (clipKind === "video") {
         const element = videoRefs.current.get(clip.id);
         if (!element) continue;
         if (Math.abs(element.currentTime - targetTime) > 0.75) {
@@ -2502,7 +2518,8 @@ export default function App() {
       if (!track) continue;
       const targetTime = clip.sourceStart + Math.max(0, playhead - clip.timelineStart);
 
-      if (item.kind === "audio") {
+      const clipKind = getTimelineClipKind(clip, item);
+      if (clipKind === "audio") {
         // All enabled audio lanes play alongside the video and each other.
         const element = audioRefs.current.get(clip.id);
         if (!element) continue;
@@ -2517,7 +2534,7 @@ export default function App() {
         if (element.paused) {
           void element.play().catch(() => setMessage(`Could not play audio on ${track.name}.`));
         }
-      } else if (item.kind === "video") {
+      } else if (clipKind === "video") {
         const element = videoRefs.current.get(clip.id);
         if (!element) continue;
         if (!playing) {
@@ -2881,14 +2898,21 @@ export default function App() {
       setMessage("Re-import browser-only media using the desktop file picker before exporting.");
       return;
     }
-    if (exportSettings.mode === "video" && !usedMedia.some((item) => item.kind === "video" || item.kind === "image")) {
-      setMessage("Video export needs at least one video or image clip.");
+    const visualTimelineClips = clipsRef.current
+      .map((clip) => ({ clip, source: mediaRef.current.find((item) => item.id === clip.mediaId) }))
+      .filter((entry): entry is { clip: TimelineClip; source: MediaItem } =>
+        Boolean(entry.source && getTimelineClipKind(entry.clip, entry.source) !== "audio"),
+      );
+    if (exportSettings.mode === "video" && visualTimelineClips.length === 0) {
+      setMessage("Video export needs at least one video or image clip on a visual track.");
       return;
     }
 
     const extension = exportSettings.mode === "audio" ? exportSettings.audioFormat : exportSettings.format;
-    const firstVideo = usedMedia.find((item) => item.kind === "video");
-    const defaultStem = (firstVideo?.fileName ?? projectName).replace(/\.[^.]+$/, "").replace(/[\\/:*?"<>|]/g, "_");
+    const firstVideo = visualTimelineClips.find((entry) =>
+      getTimelineClipKind(entry.clip, entry.source) === "video",
+    )?.source;
+    const defaultStem = (firstVideo?.fileName ?? visualTimelineClips[0]?.source?.fileName ?? projectName).replace(/\.[^.]+$/, "").replace(/[\\/:*?"<>|]/g, "_");
     const filters = exportSettings.mode === "audio"
       ? [{ name: `${extension.toUpperCase()} audio`, extensions: [extension] }]
       : [{ name: `${extension.toUpperCase()} video`, extensions: [extension] }];
@@ -2896,7 +2920,7 @@ export default function App() {
       const selectedPath = await save({ defaultPath: `${defaultStem}_edited.${extension}`, filters });
       if (!selectedPath) return;
       const outputPath = selectedPath.toLowerCase().endsWith(`.${extension}`) ? selectedPath : selectedPath + `.${extension}`;
-      const source = firstVideo ?? usedMedia.find((item) => item.kind === "image");
+      const source = firstVideo ?? visualTimelineClips[0]?.source;
       const size = getExportDimensions(
         ratio,
         exportSettings.resolution,
@@ -3190,11 +3214,12 @@ export default function App() {
               {activeVisualClips.length ? activeVisualClips.map((clip) => {
                 const item = media.find((source) => source.id === clip.mediaId);
                 if (!item) return null;
+                const clipKind = getTimelineClipKind(clip, item);
                 const clipCrop = previewTransformDraft?.clipId === clip.id
                   ? previewTransformDraft.crop
                   : clip.crop ?? DEFAULT_CROP_TRANSFORM;
                 const trackOrder = orderedTracks.findIndex((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
-                if (item.kind === "image") {
+                if (clipKind === "image") {
                   const overlay = previewTransformDraft?.clipId === clip.id
                     ? previewTransformDraft.overlay
                     : clip.overlay ?? DEFAULT_IMAGE_OVERLAY;
@@ -3318,7 +3343,7 @@ export default function App() {
                   />}
                 </div>;
               })}
-              {selectedPreviewClip && selectedMedia?.kind === "image" && <div
+              {selectedPreviewClip && selectedClipKind === "image" && <div
                 className="preview-selection image-selection"
                 style={{
                   zIndex: 1000,
@@ -3340,7 +3365,7 @@ export default function App() {
                   onPointerCancel={(event) => finishPreviewTransform(event, selectedPreviewClip)}
                 />
               </div>}
-              {selectedPreviewClip && selectedMedia?.kind === "video" && <div
+              {selectedPreviewClip && selectedClipKind === "video" && <div
                 className="preview-selection video-selection"
                 style={{ zIndex: 1000, transform: getCropCssTransform(selectedPreviewCrop) }}
               >
@@ -3476,7 +3501,7 @@ export default function App() {
             <div className="inspector-card">
               <div className="inspector-label">SELECTED CLIP</div>
               <strong>{selectedMedia.fileName}</strong>
-              <span>{formatTime(getClipDuration(selectedClip))} duration · {selectedMedia.kind}</span>
+              <span>{formatTime(getClipDuration(selectedClip))} duration · {selectedClipKind}</span>
             </div>
             <div className="inspector-section">
               <div className="inspector-label">CLIP TIMING</div>
@@ -3484,19 +3509,19 @@ export default function App() {
               <div className="timing-row"><span>Source end</span><strong>{formatTime(selectedClip.sourceEnd)}</strong></div>
               <div className="timing-row"><span>On timeline</span><strong>{formatTime(selectedClip.timelineStart)}</strong></div>
             </div>
-            {selectedMedia.kind === "image" && !selectedTrackIsAudio && <div className="inspector-section">
+            {selectedClipKind === "image" && <div className="inspector-section">
               <div className="inspector-label">IMAGE OVERLAY</div>
               <label className="range-control"><span>Size <strong>{Math.round((selectedClip.overlay?.scale ?? DEFAULT_IMAGE_OVERLAY.scale) * 100)}%</strong></span><input type="range" min="10" max="1000" step="1" value={Math.round((selectedClip.overlay?.scale ?? DEFAULT_IMAGE_OVERLAY.scale) * 100)} onChange={(event) => updateImageOverlay({ scale: Number(event.target.value) / 100 })} /></label>
               <label className="range-control"><span>Horizontal position <strong>{Math.round(selectedClip.overlay?.positionX ?? 50)}%</strong></span><input type="range" min="0" max="100" value={selectedClip.overlay?.positionX ?? 50} onChange={(event) => updateImageOverlay({ positionX: Number(event.target.value) })} /></label>
               <label className="range-control"><span>Vertical position <strong>{Math.round(selectedClip.overlay?.positionY ?? 50)}%</strong></span><input type="range" min="0" max="100" value={selectedClip.overlay?.positionY ?? 50} onChange={(event) => updateImageOverlay({ positionY: Number(event.target.value) })} /></label>
             </div>}
-            {selectedMedia.kind === "video" && !selectedTrackIsAudio && <div className="inspector-section">
+            {selectedClipKind === "video" && <div className="inspector-section">
               <div className="inspector-label">AUDIO</div>
               {selectedClip.audioEnabled === false
                 ? <p className="control-hint">Audio is separated onto an audio track.</p>
                 : <button type="button" className="project-action" onClick={extractSelectedAudio}>Extract audio</button>}
             </div>}
-            {selectedMedia.kind === "video" && !selectedTrackIsAudio && <div className="inspector-section">
+            {selectedClipKind === "video" && <div className="inspector-section">
               <div className="inspector-label">FRAME TRANSFORM</div>
               <div className="inspector-tabs">
                 <button type="button" className={transformTab === "resize" ? "selected" : ""} onClick={() => setTransformTab("resize")}>Resize</button>
@@ -3518,7 +3543,7 @@ export default function App() {
                 <p className="control-hint">Position becomes visible when the frame is smaller or extends beyond the canvas.</p>
               </>}
             </div>}
-            {selectedMedia.kind !== "audio" && !selectedTrackIsAudio && <div className="inspector-section">
+            {selectedClipKind !== "audio" && <div className="inspector-section">
               <div className="inspector-label">ROTATION</div>
               <div className="rotation-controls">
                 <button type="button" onClick={() => rotateSelected(-90)} title="Rotate counterclockwise">↶ 90°</button>
@@ -3734,11 +3759,12 @@ export default function App() {
                 const left = timelineTimeToPixels(timelineStart, timelinePixelsPerSecond);
                 const clipDuration = getClipDuration(resizedClip);
                 const width = timelineTimeToPixels(clipDuration, timelinePixelsPerSecond);
+                const clipKind = getTimelineClipKind(clip, item);
                 return <button
                   key={clip.id}
                   data-clip-id={clip.id}
                   type="button"
-                  className={`clip-block clip-${item.kind} ${selectedClipIds.includes(clip.id) || selectedClipId === clip.id ? "selected" : ""} ${draggedClipId === clip.id || clipDragPreview?.clipIds.includes(clip.id) ? "dragging" : ""}`}
+                  className={`clip-block clip-${clipKind} ${selectedClipIds.includes(clip.id) || selectedClipId === clip.id ? "selected" : ""} ${draggedClipId === clip.id || clipDragPreview?.clipIds.includes(clip.id) ? "dragging" : ""}`}
                   style={{ left: `${left}px`, width: `${Math.max(width, 7)}px` }}
                   onPointerDown={(event) => beginClipDrag(event, clip)}
                   onPointerMove={(event) => moveClipDragPointer(event, clip)}
@@ -3757,7 +3783,7 @@ export default function App() {
                   }}
                   title={`${item.fileName} · drag vertically to create a track, horizontally to move; Ctrl/⌘-click to multi-select · ${formatTime(clipDuration)}`}
                 >
-                  <span className="clip-film">{mediaIcon(item.kind)}</span>
+                  <span className="clip-film">{mediaIcon(clipKind)}</span>
                   <span>{item.fileName}</span>
                   <small>{formatTime(clipDuration)}</small>
                   <span className="clip-resize-handle left"

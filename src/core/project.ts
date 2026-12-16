@@ -213,8 +213,15 @@ export function parseProjectDocument(serialized: string): ProjectDocument {
   ) throw new Error("The project file is missing required or valid fields.");
 
   const media = value.media as ProjectMedia[];
-  const tracks = value.tracks as ProjectTrack[];
-  const clips = value.clips as TimelineClip[];
+  const normalizedTimeline = normalizeProjectTimelineTracks(
+    value.tracks as ProjectTrack[],
+    media,
+    value.clips as TimelineClip[],
+  );
+  value.tracks = normalizedTimeline.tracks;
+  value.clips = normalizedTimeline.clips;
+  const tracks = normalizedTimeline.tracks;
+  const clips = normalizedTimeline.clips;
   const captions = value.captions as CaptionCue[];
   const mediaIds = new Set(media.map((item) => item.id));
   const trackIds = new Set(tracks.map((item) => item.id));
@@ -233,6 +240,89 @@ export function parseProjectDocument(serialized: string): ProjectDocument {
   ) throw new Error("The project timeline references missing or duplicate media, caption, style, or track data.");
 
   return value as unknown as ProjectDocument;
+}
+
+/**
+ * Older builds allowed different media types to share one timeline lane.
+ * Split those clips into typed lanes when opening a project, while preserving
+ * extracted audio: an audio lane may intentionally reference the original
+ * video file because its audio stream is being used.
+ */
+function normalizeProjectTimelineTracks(
+  sourceTracks: readonly ProjectTrack[],
+  media: readonly ProjectMedia[],
+  sourceClips: readonly TimelineClip[],
+): { tracks: ProjectTrack[]; clips: TimelineClip[] } {
+  const tracks = sourceTracks.map((track) => ({ ...track }));
+  const mediaById = new Map(media.map((item) => [item.id, item]));
+  const trackById = new Map(tracks.map((track) => [track.id, track]));
+  const laneIdsBySource = new Map<string, Map<TrackKind, string>>();
+  const usedIds = new Set(tracks.map((track) => track.id));
+
+  const prefixForKind = (kind: TrackKind): string => kind === "video" ? "Video"
+    : kind === "overlay" ? "Images"
+      : kind === "audio" ? "Audio"
+        : kind === "caption" ? "Captions" : "Track";
+
+  const nextName = (kind: TrackKind): string => {
+    const prefix = prefixForKind(kind);
+    let number = 1;
+    while (tracks.some((track) => track.name === `${prefix} ${number}`)) number += 1;
+    return `${prefix} ${number}`;
+  };
+
+  const clips = sourceClips.map((clip) => {
+    const sourceTrackId = clip.trackId ?? "track-video-main";
+    const sourceTrack = trackById.get(sourceTrackId);
+    const sourceMedia = mediaById.get(clip.mediaId);
+    if (!sourceTrack || !sourceMedia) return { ...clip, trackId: sourceTrackId };
+
+    // Audio tracks may point to a video source after Extract audio. Keep the
+    // track's role in that case; otherwise follow the actual media type.
+    const kind: TrackKind = sourceTrack.kind === "audio" ? "audio"
+      : sourceMedia.kind === "image" ? "overlay"
+        : sourceMedia.kind === "audio" ? "audio" : "video";
+
+    let sourceLanes = laneIdsBySource.get(sourceTrackId);
+    if (!sourceLanes) {
+      sourceLanes = new Map<TrackKind, string>();
+      laneIdsBySource.set(sourceTrackId, sourceLanes);
+    }
+
+    let targetTrackId = sourceLanes.get(kind);
+    if (!targetTrackId) {
+      if (sourceLanes.size === 0 && sourceTrack.kind !== "caption") {
+        targetTrackId = sourceTrackId;
+        sourceTrack.kind = kind;
+        if (!sourceTrack.name.toLowerCase().startsWith(prefixForKind(kind).toLowerCase())) {
+          sourceTrack.name = nextName(kind);
+        }
+      } else {
+        const baseId = `${sourceTrackId}::${kind}`;
+        targetTrackId = baseId;
+        let suffix = 2;
+        while (usedIds.has(targetTrackId)) {
+          targetTrackId = `${baseId}-${suffix}`;
+          suffix += 1;
+        }
+        usedIds.add(targetTrackId);
+        const created: ProjectTrack = {
+          ...sourceTrack,
+          id: targetTrackId,
+          name: nextName(kind),
+          kind,
+        };
+        const sourceIndex = tracks.findIndex((track) => track.id === sourceTrackId);
+        tracks.splice(sourceIndex < 0 ? tracks.length : sourceIndex + sourceLanes.size, 0, created);
+        trackById.set(targetTrackId, created);
+      }
+      sourceLanes.set(kind, targetTrackId);
+    }
+
+    return { ...clip, trackId: targetTrackId };
+  });
+
+  return { tracks, clips };
 }
 
 function isCaptionCue(value: unknown): value is CaptionCue {
