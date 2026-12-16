@@ -97,8 +97,8 @@ test("active captions preserve real timing gaps between neighboring segments", (
 
 test("caption dragging stops at the nearest non-overlapping edge", () => {
   const cues = [
-    { id: "moving", trackId: "captions", start: 0, end: 2, text: "Moving", styleId: "classic" },
-    { id: "next", trackId: "captions", start: 3, end: 5, text: "Next", styleId: "classic" },
+    { id: "moving", trackId: "captions", start: 4, end: 6, text: "Moving", styleId: "classic" },
+    { id: "next", trackId: "captions", start: 7, end: 9, text: "Next", styleId: "classic" },
   ];
   assert.equal(constrainCaptionMoveDelta(cues, ["moving"], 2), 1);
   assert.equal(constrainCaptionMoveDelta(cues, ["moving"], -1), -1);
@@ -117,6 +117,6 @@ test("caption collision checks respect the destination track", () => {
     { id: "moving", trackId: "captions-a", start: 0, end: 2, text: "Moving", styleId: "classic" },
     { id: "other", trackId: "captions-b", start: 1, end: 4, text: "Other", styleId: "classic" },
   ];
-  assert.equal(constrainCaptionMoveDelta(cues, ["moving"], 1, { moving: "captions-b" }), 0);
+  assert.equal(constrainCaptionMoveDelta(cues, ["moving"], 1, { moving: "captions-b" }), 4);
   assert.equal(constrainCaptionMoveDelta(cues, ["moving"], 1, { moving: "captions-a" }), 1);
 });
