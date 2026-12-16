@@ -4,9 +4,6 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 import {
   findClipAtTimelineTime,
-  MIN_CLIP_DURATION_SECONDS,
-  resizeClipStartAtTime,
-  resizeClipEndAtTime,
   getClipDuration,
   getClipEnd,
   getTimelineDuration,
@@ -26,6 +23,7 @@ import {
   removeClip,
   splitClip,
   trimTimelineSelectionAtTime,
+  resizeSelectedClipsByDelta,
   DEFAULT_VIDEO_TRACK_ID,
   DEFAULT_IMAGE_OVERLAY,
   MIN_IMAGE_OVERLAY_SCALE,
@@ -130,10 +128,11 @@ type ClipDragState = {
 };
 type ClipResizeDrag = {
   clipId: string;
+  clipIds: string[];
   edge: "start" | "end";
   startX: number;
-  initialClip: TimelineClip;
-  nextClip: TimelineClip;
+  initialClips: TimelineClip[];
+  nextClips: TimelineClip[];
   moved: boolean;
 };
 type CaptionDragState = {
@@ -397,7 +396,7 @@ export default function App() {
     sourceTrackId: string; targetTrackId: string; newTrack: ProjectTrack | null; insertBefore: boolean;
     preserveTrackLayout?: boolean; sourceTrackIds?: Record<string, string>;
   } | null>(null);
-  const [clipResizePreview, setClipResizePreview] = useState<{ clipId: string; clip: TimelineClip } | null>(null);
+  const [clipResizePreview, setClipResizePreview] = useState<{ clipId: string; clips: TimelineClip[] } | null>(null);
   const [captionDragPreview, setCaptionDragPreview] = useState<{
     captionId: string; captionIds: string[]; sourceTrackId: string; targetTrackId: string; newTrack: ProjectTrack | null; insertBefore: boolean;
     preserveTrackLayout?: boolean;
@@ -448,7 +447,7 @@ export default function App() {
     captions.reduce((end, caption) => Math.max(end, caption.end), 0),
   );
   const clipsForTimelineLayout = clipResizePreview
-    ? clips.map((clip) => clip.id === clipResizePreview.clipId ? clipResizePreview.clip : clip)
+    ? clips.map((clip) => clipResizePreview.clips.find((preview) => preview.id === clip.id) ?? clip)
     : clips;
   const captionEnd = captions.reduce((end, caption) => Math.max(end, caption.end), 0);
   const timelineCanvasDuration = Math.max(
@@ -1414,9 +1413,12 @@ export default function App() {
     return Math.max(0.08, Math.min(0.45, 8 / timelinePixelsPerSecond));
   }
 
-  function getTimelineSnapPoints(excludeClipId?: string) {
+  function getTimelineSnapPoints(excludeClipIds?: string | readonly string[]) {
+    const excluded = new Set(
+      typeof excludeClipIds === "string" ? [excludeClipIds] : excludeClipIds ?? [],
+    );
     return clipsRef.current
-      .filter((clip) => clip.id !== excludeClipId)
+      .filter((clip) => !excluded.has(clip.id))
       .flatMap((clip) => [clip.timelineStart, getClipEnd(clip)]);
   }
 
@@ -1431,10 +1433,10 @@ export default function App() {
     return snapTimeToPoints(value, getCaptionSnapPoints(captionId).flatMap((point) => [point, point - duration]), getSnapThresholdSeconds());
   }
 
-  function snapTimelineTime(value: number, excludeClipId?: string) {
+  function snapTimelineTime(value: number, excludeClipIds?: string | readonly string[]) {
     if (!snapEnabled) return value;
     const captionEdges = captionsRef.current.flatMap((caption) => [caption.start, caption.end]);
-    return snapTimeToPoints(value, [...getTimelineSnapPoints(excludeClipId), ...captionEdges], getSnapThresholdSeconds());
+    return snapTimeToPoints(value, [...getTimelineSnapPoints(excludeClipIds), ...captionEdges], getSnapThresholdSeconds());
   }
 
   function handleTimelineWheel(event: ReactWheelEvent<HTMLDivElement>) {
@@ -1621,20 +1623,28 @@ export default function App() {
     event.preventDefault();
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
-    const initialClip = clip;
+
+    // Keep the current multi-selection when its resize handle is used.
+    // Otherwise begin a new single-clip selection.
+    const selectedIds = selectedClipIds.includes(clip.id) ? selectedClipIds : [clip.id];
+    const selectedClips = clipsRef.current.filter((item) => selectedIds.includes(item.id));
+    const initialClips = selectedClips.some((item) => item.id === clip.id) ? selectedClips : [clip];
+    const clipIds = initialClips.map((item) => item.id);
+
     clipResizeRef.current = {
       clipId: clip.id,
+      clipIds,
       edge,
       startX: event.clientX,
-      initialClip,
-      nextClip: initialClip,
+      initialClips,
+      nextClips: clipsRef.current,
       moved: false,
     };
     setSelectedClipId(clip.id);
-    setSelectedClipIds([clip.id]);
+    setSelectedClipIds(clipIds);
     setSelectedCaptionId(null);
     setSelectedCaptionIds([]);
-    setClipResizePreview({ clipId: clip.id, clip: initialClip });
+    setClipResizePreview({ clipId: clip.id, clips: clipsRef.current });
   }
 
   function moveClipResize(event: ReactPointerEvent<HTMLSpanElement>) {
@@ -1642,42 +1652,40 @@ export default function App() {
     if (!drag) return;
     event.preventDefault();
     event.stopPropagation();
-    const item = mediaRef.current.find((source) => source.id === drag.initialClip.mediaId);
-    if (!item) return;
+
+    const primaryClip = drag.initialClips.find((clip) => clip.id === drag.clipId);
+    if (!primaryClip) return;
     const delta = timelineDeltaPixelsToTime(event.clientX - drag.startX, timelinePixelsPerSecond);
-    let nextClip = drag.initialClip;
-    try {
-      if (drag.edge === "start") {
-        const minimumStart = item.kind === "image"
-          ? 0
-          : Math.max(0, drag.initialClip.timelineStart - drag.initialClip.sourceStart);
-        const maximumStart = getClipEnd(drag.initialClip) - MIN_CLIP_DURATION_SECONDS;
-        const rawStart = Math.min(maximumStart, Math.max(minimumStart, drag.initialClip.timelineStart + delta));
-        const snappedStart = snapTimelineTime(rawStart, drag.clipId);
-        const nextStart = Math.min(maximumStart, Math.max(minimumStart, snappedStart));
-        nextClip = resizeClipStartAtTime(drag.initialClip, nextStart, item.kind === "image");
-      } else {
-        const minimumEnd = drag.initialClip.timelineStart + MIN_CLIP_DURATION_SECONDS;
-        const maximumEnd = item.kind === "image"
-          ? Number.POSITIVE_INFINITY
-          : drag.initialClip.timelineStart + Math.max(0, item.durationSeconds - drag.initialClip.sourceStart);
-        const rawEnd = Math.min(maximumEnd, Math.max(minimumEnd, getClipEnd(drag.initialClip) + delta));
-        const snappedEnd = snapTimelineTime(rawEnd, drag.clipId);
-        const nextEnd = Math.min(maximumEnd, Math.max(minimumEnd, snappedEnd));
-        nextClip = resizeClipEndAtTime(
-          drag.initialClip,
-          nextEnd,
-          item.kind === "image" ? undefined : item.durationSeconds,
-        );
-      }
-    } catch {
-      return;
+    const initialEdge = drag.edge === "start" ? primaryClip.timelineStart : getClipEnd(primaryClip);
+    const snappedEdge = snapTimelineTime(initialEdge + delta, drag.clipIds);
+    const sharedDelta = snappedEdge - initialEdge;
+
+    const constraints: Record<string, { isStillImage: boolean; maxSourceEnd?: number }> = {};
+    for (const selectedClip of drag.initialClips) {
+      const item = mediaRef.current.find((source) => source.id === selectedClip.mediaId);
+      if (!item) return;
+      constraints[selectedClip.id] = {
+        isStillImage: item.kind === "image",
+        maxSourceEnd: item.kind === "image" ? undefined : item.durationSeconds,
+      };
     }
-    drag.nextClip = nextClip;
-    drag.moved = drag.edge === "start"
-      ? Math.abs(nextClip.timelineStart - drag.initialClip.timelineStart) >= 0.01
-      : Math.abs(getClipEnd(nextClip) - getClipEnd(drag.initialClip)) >= 0.01;
-    setClipResizePreview({ clipId: drag.clipId, clip: nextClip });
+
+    const nextClips = resizeSelectedClipsByDelta(
+      clipsRef.current,
+      drag.clipIds,
+      sharedDelta,
+      drag.edge,
+      constraints,
+    );
+    drag.nextClips = nextClips;
+    drag.moved = drag.initialClips.some((initialClip) => {
+      const nextClip = nextClips.find((candidate) => candidate.id === initialClip.id);
+      if (!nextClip) return false;
+      const initialEdge = drag.edge === "start" ? initialClip.timelineStart : getClipEnd(initialClip);
+      const nextEdge = drag.edge === "start" ? nextClip.timelineStart : getClipEnd(nextClip);
+      return Math.abs(nextEdge - initialEdge) >= 0.01;
+    });
+    setClipResizePreview({ clipId: drag.clipId, clips: nextClips });
   }
 
   function finishClipResize(event: ReactPointerEvent<HTMLSpanElement>) {
@@ -1686,9 +1694,14 @@ export default function App() {
     event.preventDefault();
     event.stopPropagation();
     if (drag.moved) {
-      commitClips(clipsRef.current.map((clip) => clip.id === drag.clipId ? drag.nextClip : clip));
-      const edgeLabel = drag.edge === "start" ? "start" : "end";
-      setMessage(`Clip ${edgeLabel} set to ${formatTime(drag.edge === "start" ? drag.nextClip.timelineStart : getClipEnd(drag.nextClip))}.`);
+      commitClips(drag.nextClips);
+      const primaryClip = drag.nextClips.find((clip) => clip.id === drag.clipId);
+      const edgeTime = primaryClip
+        ? (drag.edge === "start" ? primaryClip.timelineStart : getClipEnd(primaryClip))
+        : 0;
+      setMessage(
+        `Trimmed ${drag.edge} of ${drag.clipIds.length} selected clip${drag.clipIds.length === 1 ? "" : "s"} to ${formatTime(edgeTime)}.`,
+      );
     }
     clipResizeRef.current = null;
     setClipResizePreview(null);
@@ -3769,7 +3782,7 @@ export default function App() {
                 {displayClips.map((clip) => {
                 const item = media.find((source) => source.id === clip.mediaId);
                 if (!item) return null;
-                const resizedClip = clipResizePreview?.clipId === clip.id ? clipResizePreview.clip : clip;
+                const resizedClip = clipResizePreview?.clips.find((preview) => preview.id === clip.id) ?? clip;
                 const timelineStart = resizedClip.timelineStart;
                 const left = timelineTimeToPixels(timelineStart, timelinePixelsPerSecond);
                 const clipDuration = getClipDuration(resizedClip);

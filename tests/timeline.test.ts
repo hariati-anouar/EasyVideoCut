@@ -25,6 +25,7 @@ import {
   trimClipEndAtTime,
   trimClipStartAtTime,
   trimTimelineSelectionAtTime,
+  resizeSelectedClipsByDelta,
   setImageClipDuration,
   resizeClipStartAtTime,
   resizeClipEndAtTime,
@@ -541,4 +542,120 @@ test("group trim leaves selected items unchanged when the playhead is outside th
   assert.deepEqual(result.captions[0], subtitle);
   assert.deepEqual(result.trimmedClipIds, []);
   assert.deepEqual(result.trimmedCaptionIds, []);
+});
+
+
+test("resizes selected clips on different tracks by the same start-edge delta", () => {
+  const video: TimelineClip = {
+    ...sampleClip,
+    id: "group-video",
+    sourceStart: 3,
+    sourceEnd: 13,
+    timelineStart: 1,
+  };
+  const image: TimelineClip = {
+    ...sampleClip,
+    id: "group-image",
+    trackId: "image-1",
+    sourceStart: 0,
+    sourceEnd: 5,
+    timelineStart: 2,
+  };
+  const unrelated: TimelineClip = {
+    ...sampleClip,
+    id: "unrelated",
+    trackId: "audio-1",
+    sourceStart: 0,
+    sourceEnd: 8,
+    timelineStart: 0,
+  };
+
+  const result = resizeSelectedClipsByDelta(
+    [video, image, unrelated],
+    [video.id, image.id],
+    1,
+    "start",
+    {
+      [video.id]: { maxSourceEnd: 20 },
+      [image.id]: { isStillImage: true },
+    },
+  );
+  const clipsById = new Map(result.map((clip) => [clip.id, clip]));
+
+  assert.equal(clipsById.get(video.id)?.timelineStart, 2);
+  assert.equal(clipsById.get(video.id)?.sourceStart, 4);
+  assert.equal(clipsById.get(video.id)?.sourceEnd, 13);
+  assert.equal(clipsById.get(image.id)?.timelineStart, 3);
+  assert.equal(clipsById.get(image.id)?.sourceEnd, 4);
+  assert.deepEqual(clipsById.get(unrelated.id), unrelated);
+});
+
+test("resizes selected clips on different tracks by the same end-edge delta", () => {
+  const video: TimelineClip = {
+    ...sampleClip,
+    id: "group-end-video",
+    sourceStart: 2,
+    sourceEnd: 8,
+    timelineStart: 1,
+  };
+  const image: TimelineClip = {
+    ...sampleClip,
+    id: "group-end-image",
+    trackId: "image-1",
+    sourceStart: 0,
+    sourceEnd: 5,
+    timelineStart: 3,
+  };
+
+  const result = resizeSelectedClipsByDelta(
+    [video, image],
+    [video.id, image.id],
+    2,
+    "end",
+    {
+      [video.id]: { maxSourceEnd: 12 },
+      [image.id]: { isStillImage: true },
+    },
+  );
+  const clipsById = new Map(result.map((clip) => [clip.id, clip]));
+
+  assert.equal(clipsById.get(video.id)?.sourceEnd, 10);
+  assert.equal(clipsById.get(image.id)?.sourceEnd, 7);
+  assert.equal(getClipEnd(clipsById.get(video.id)!), 9);
+  assert.equal(getClipEnd(clipsById.get(image.id)!), 10);
+});
+
+test("group resize clamps to the tightest selected source limit", () => {
+  const video: TimelineClip = {
+    ...sampleClip,
+    id: "limited-video",
+    sourceStart: 0,
+    sourceEnd: 8,
+    timelineStart: 0,
+  };
+  const image: TimelineClip = {
+    ...sampleClip,
+    id: "resizable-image",
+    trackId: "image-1",
+    sourceStart: 0,
+    sourceEnd: 6,
+    timelineStart: 2,
+  };
+
+  const result = resizeSelectedClipsByDelta(
+    [video, image],
+    [video.id, image.id],
+    5,
+    "end",
+    {
+      [video.id]: { maxSourceEnd: 9 },
+      [image.id]: { isStillImage: true },
+    },
+  );
+  const clipsById = new Map(result.map((clip) => [clip.id, clip]));
+
+  assert.equal(clipsById.get(video.id)?.sourceEnd, 9);
+  assert.equal(clipsById.get(image.id)?.sourceEnd, 7);
+  assert.equal(getClipEnd(clipsById.get(video.id)!), 9);
+  assert.equal(getClipEnd(clipsById.get(image.id)!), 9);
 });

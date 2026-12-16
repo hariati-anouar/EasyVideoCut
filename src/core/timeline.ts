@@ -418,6 +418,73 @@ export function resizeClipEndAtTime(
 }
 
 /**
+ * Resize a multi-selection from the same edge by one shared timeline delta.
+ * The shared delta is clamped to the intersection of every selected clip's
+ * valid range, so clips keep their relative offsets and none exceed its source.
+ */
+export interface TimelineClipResizeConstraints {
+  isStillImage?: boolean;
+  maxSourceEnd?: number;
+}
+
+export function resizeSelectedClipsByDelta(
+  clips: readonly TimelineClip[],
+  clipIds: readonly string[],
+  timelineDelta: number,
+  edge: TimelineTrimEdge,
+  constraints: Readonly<Record<string, TimelineClipResizeConstraints>> = {},
+): TimelineClip[] {
+  if (!Number.isFinite(timelineDelta)) {
+    throw new RangeError("A clip group must resize by a finite timeline offset.");
+  }
+
+  const selectedIds = new Set(clipIds);
+  const selectedClips = clips.filter((clip) => selectedIds.has(clip.id));
+  if (!selectedClips.length) return clips.map((clip) => ({ ...clip }));
+
+  let minimumDelta = Number.NEGATIVE_INFINITY;
+  let maximumDelta = Number.POSITIVE_INFINITY;
+
+  for (const clip of selectedClips) {
+    const constraint = constraints[clip.id] ?? {};
+    const duration = getClipDuration(clip);
+
+    if (edge === "start") {
+      const minimumStart = constraint.isStillImage
+        ? 0
+        : Math.max(0, clip.timelineStart - clip.sourceStart);
+      const maximumStart = getClipEnd(clip) - MIN_CLIP_DURATION_SECONDS;
+      minimumDelta = Math.max(minimumDelta, minimumStart - clip.timelineStart);
+      maximumDelta = Math.min(maximumDelta, maximumStart - clip.timelineStart);
+    } else {
+      minimumDelta = Math.max(minimumDelta, MIN_CLIP_DURATION_SECONDS - duration);
+      if (!constraint.isStillImage && constraint.maxSourceEnd !== undefined) {
+        const maximumEnd = clip.timelineStart + Math.max(0, constraint.maxSourceEnd - clip.sourceStart);
+        maximumDelta = Math.min(maximumDelta, maximumEnd - getClipEnd(clip));
+      }
+    }
+  }
+
+  const boundedDelta = Math.min(maximumDelta, Math.max(minimumDelta, timelineDelta));
+  return clips.map((clip) => {
+    if (!selectedIds.has(clip.id)) return clip;
+    const constraint = constraints[clip.id] ?? {};
+    if (edge === "start") {
+      return resizeClipStartAtTime(
+        clip,
+        clip.timelineStart + boundedDelta,
+        constraint.isStillImage === true,
+      );
+    }
+    return resizeClipEndAtTime(
+      clip,
+      getClipEnd(clip) + boundedDelta,
+      constraint.isStillImage ? undefined : constraint.maxSourceEnd,
+    );
+  });
+}
+
+/**
  * Move a clip to the exact pointer-selected time and lane.
  *
  * Clips may overlap intentionally; automatic insertion/pushing is not snapping
