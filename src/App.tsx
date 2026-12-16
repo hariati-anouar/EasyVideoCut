@@ -21,6 +21,7 @@ import {
   MAX_TIMELINE_PIXELS_PER_SECOND,
   getTrackDuration,
   moveClip,
+  moveClipsTogether,
   removeClip,
   splitClip,
   trimClipEndAtTime,
@@ -170,6 +171,12 @@ const TIMELINE_LABEL_WIDTH = 140;
 const PREVIEW_CENTER_SNAP_THRESHOLD_PX = 8;
 const MIN_CAPTION_DURATION_SECONDS = 0.05;
 const initialTrack: ProjectTrack = { id: DEFAULT_VIDEO_TRACK_ID, name: "Video 1", kind: "video", visible: true, audioEnabled: true };
+const initialTracks: ProjectTrack[] = [
+  { id: "track-caption-main", name: "Captions 1", kind: "caption", visible: true, audioEnabled: true },
+  { id: "track-overlay-main", name: "Overlay 1", kind: "overlay", visible: true, audioEnabled: true },
+  initialTrack,
+  { id: "track-audio-main", name: "Audio 1", kind: "audio", visible: true, audioEnabled: true },
+];
 const formatTime = (seconds: number) => {
   if (!Number.isFinite(seconds)) return "00:00";
   const safe = Math.max(0, seconds);
@@ -357,7 +364,7 @@ export default function App() {
   const mediaRef = useRef<MediaItem[]>([]);
   const clipsRef = useRef<TimelineClip[]>([]);
   const captionsRef = useRef<CaptionCue[]>([]);
-  const tracksRef = useRef<ProjectTrack[]>([initialTrack]);
+  const tracksRef = useRef<ProjectTrack[]>(initialTracks);
   const videoRefs = useRef(new Map<string, HTMLVideoElement>());
   const audioRefs = useRef(new Map<string, HTMLAudioElement>());
   const undoStackRef = useRef<TimelineHistorySnapshot[]>([]);
@@ -366,7 +373,7 @@ export default function App() {
   const [clips, setClips] = useState<TimelineClip[]>([]);
   const [captions, setCaptions] = useState<CaptionCue[]>([]);
   const [captionStyles, setCaptionStyles] = useState<CaptionStyle[]>(() => CAPTION_STYLE_PRESETS.map((style) => ({ ...style })));
-  const [tracks, setTracks] = useState<ProjectTrack[]>([initialTrack]);
+  const [tracks, setTracks] = useState<ProjectTrack[]>(initialTracks);
 
   const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
@@ -451,15 +458,9 @@ export default function App() {
   const selectedCaptionStyle = selectedCaption ? getCaptionStyle(captionStyles, selectedCaption.styleId) : null;
   const selectedCaptionCount = selectedCaptionIds.length || (selectedCaption ? 1 : 0);
   const selectedMedia = selectedClip ? media.find((item) => item.id === selectedClip.mediaId) ?? null : null;
-  const selectedTrackKind = selectedClip
-    ? tracks.find((track) => track.id === (selectedClip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.kind
-    : undefined;
-  const selectedTrackIsAudio = selectedTrackKind === "audio";
+  const selectedTrackIsAudio = selectedMedia?.kind === "audio";
   const crop = selectedClip?.crop ?? DEFAULT_CROP_TRANSFORM;
-  const orderedTracks = useMemo(() => [...tracks].sort((a, b) => {
-    const order: Record<TrackKind, number> = { video: 0, overlay: 1, caption: 2, audio: 3 };
-    return order[a.kind] - order[b.kind];
-  }), [tracks]);
+  const orderedTracks = useMemo(() => [...tracks], [tracks]);
   const timelineTracks = useMemo(() => {
     const preview = clipDragPreview?.newTrack
       ? { sourceTrackId: clipDragPreview.sourceTrackId, insertBefore: clipDragPreview.insertBefore, newTrack: clipDragPreview.newTrack }
@@ -479,20 +480,20 @@ export default function App() {
       - (orderedTracks.findIndex((track) => track.id === (b.trackId ?? DEFAULT_VIDEO_TRACK_ID)))),
   [clips, playhead, orderedTracks]);
   const visibleCaptionTrackIds = useMemo(
-    () => new Set(tracks.filter((track) => track.kind === "caption" && track.visible !== false).map((track) => track.id)),
+    () => new Set(tracks.filter((track) => track.visible !== false).map((track) => track.id)),
     [tracks],
   );
   const activeCaptionCues = getActiveCaptionCues(captions, playhead, visibleCaptionTrackIds);
   const activeVisualClips = activeClips.filter((clip) => {
     const item = media.find((candidate) => candidate.id === clip.mediaId);
     const track = tracks.find((candidate) => candidate.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
-    return (item?.kind === "video" || item?.kind === "image") && track?.kind !== "audio";
+    return (item?.kind === "video" || item?.kind === "image") && track?.visible !== false;
   });
   const activeAudioClips = activeClips.filter((clip) => {
     const track = tracks.find((item) => item.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
     return clip.audioEnabled !== false &&
-      media.some((item) => item.id === clip.mediaId && (item.kind ?? "video") !== "image") &&
-      track?.kind === "audio" && track.audioEnabled !== false;
+      media.some((item) => item.id === clip.mediaId && item.kind === "audio") &&
+      track?.audioEnabled !== false;
   });
   const masterVideoClip = activeVisualClips.find((clip) =>
     media.find((item) => item.id === clip.mediaId)?.kind === "video",
@@ -622,14 +623,14 @@ export default function App() {
   }
   function toggleTrackVisibility(trackId: string) {
     const track = tracksRef.current.find((item) => item.id === trackId);
-    if (!track || track.kind === "audio") return;
+    if (!track) return;
     const visible = track.visible === false;
     syncTracks(tracksRef.current.map((item) => item.id === trackId ? { ...item, visible } : item));
     setMessage(visible ? track.name + " is visible." : track.name + " is hidden.");
   }
   function toggleTrackAudio(trackId: string) {
     const track = tracksRef.current.find((item) => item.id === trackId);
-    if (!track || (track.kind !== "video" && track.kind !== "audio")) return;
+    if (!track) return;
     const audioEnabled = track.audioEnabled === false;
     syncTracks(tracksRef.current.map((item) => item.id === trackId ? { ...item, audioEnabled } : item));
     setMessage(audioEnabled ? track.name + " audio enabled." : track.name + " audio muted.");
@@ -644,8 +645,8 @@ export default function App() {
       id: makeId(),
       name: `${prefix} ${number}`,
       kind,
-      ...(kind !== "audio" ? { visible: true } : {}),
-      ...((kind === "video" || kind === "audio") ? { audioEnabled: true } : {}),
+      visible: true,
+      audioEnabled: true,
     };
   }
   function deleteMediaSource(mediaId: string) {
@@ -1173,7 +1174,7 @@ export default function App() {
     for (const item of mediaRef.current) {
       if (item.url.startsWith("blob:")) URL.revokeObjectURL(item.url);
     }
-    resetProjectState([], [], [initialTrack], []);
+    resetProjectState([], [], initialTracks, []);
     setCaptionStyles(CAPTION_STYLE_PRESETS.map((style) => ({ ...style })));
     setDefaultCaptionStyleId(DEFAULT_CAPTION_STYLE_ID);
     setWorkspaceTab("media");
@@ -1269,7 +1270,15 @@ export default function App() {
         );
         return { ...item, durationSeconds: source.durationSeconds };
       }));
-      const restoredTracks = project.tracks.length ? project.tracks : [initialTrack];
+      const restoredTracks = [...(project.tracks.length ? project.tracks : initialTracks)];
+      for (const defaultTrack of initialTracks) {
+        if (restoredTracks.some((track) => track.kind === defaultTrack.kind)) continue;
+        const defaultIndex = initialTracks.findIndex((track) => track.kind === defaultTrack.kind);
+        const followingKinds = new Set(initialTracks.slice(defaultIndex + 1).map((track) => track.kind));
+        const insertAt = restoredTracks.findIndex((track) => followingKinds.has(track.kind));
+        if (insertAt >= 0) restoredTracks.splice(insertAt, 0, defaultTrack);
+        else restoredTracks.push(defaultTrack);
+      }
       const restoredClips = project.clips.map((clip) => ({
         ...clip,
         trackId: clip.trackId ?? DEFAULT_VIDEO_TRACK_ID,
@@ -2184,7 +2193,7 @@ export default function App() {
       if (!item || !track) continue;
       const targetTime = clip.sourceStart + Math.max(0, time - clip.timelineStart);
 
-      if (track.kind === "audio" && item.kind !== "image") {
+      if (item.kind === "audio") {
         if (clip.audioEnabled === false || track.audioEnabled === false) continue;
         const element = audioRefs.current.get(clip.id);
         if (!element) continue;
@@ -2215,7 +2224,7 @@ export default function App() {
       if (!track) continue;
       const targetTime = clip.sourceStart + Math.max(0, playhead - clip.timelineStart);
 
-      if (track.kind === "audio" && item.kind !== "image") {
+      if (item.kind === "audio") {
         // All enabled audio lanes play alongside the video and each other.
         const element = audioRefs.current.get(clip.id);
         if (!element) continue;
@@ -2640,9 +2649,9 @@ export default function App() {
               mediaId: clip.mediaId,
               trackId: clip.trackId ?? DEFAULT_VIDEO_TRACK_ID,
               trackKind,
-              trackOrder: Math.max(0, orderedTracks.findIndex((item) => item.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))),
-              videoEnabled: trackKind !== "audio" && track?.visible !== false,
-              audioEnabled: clip.audioEnabled !== false && (trackKind === "video" || trackKind === "audio" ? track?.audioEnabled !== false : true),
+              trackOrder: Math.max(0, orderedTracks.length - 1 - orderedTracks.findIndex((item) => item.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))),
+              videoEnabled: track?.visible !== false,
+              audioEnabled: clip.audioEnabled !== false && track?.audioEnabled !== false,
               sourceStart: clip.sourceStart,
               sourceEnd: clip.sourceEnd,
               timelineStart: clip.timelineStart,
@@ -2926,7 +2935,7 @@ export default function App() {
                     onPointerCancel={(event) => finishPreviewTransform(event, clip)}
                     onClick={() => { setSelectedClipId(clip.id); setSelectedClipIds([clip.id]); setSelectedCaptionId(null); setSelectedCaptionIds([]); }}
                     style={{
-                      zIndex: trackOrder + 1,
+                      zIndex: orderedTracks.length - trackOrder + 1,
                       display: isTrackVisible(clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) ? undefined : "none",
                       left: `${overlayPosition.left}%`,
                       top: `${overlayPosition.top}%`,
@@ -2951,7 +2960,7 @@ export default function App() {
                   playsInline
                   preload="auto"
                   style={{
-                    zIndex: trackOrder + 1,
+                    zIndex: orderedTracks.length - trackOrder + 1,
                      display: isTrackVisible(clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) ? undefined : "none",
                     objectFit: clipCrop.fitMode === "fit" ? "contain" : "cover",
                     objectPosition: getCropObjectPosition(clipCrop),
@@ -2993,7 +3002,7 @@ export default function App() {
                   }}
                   style={{
                     position: "absolute",
-                    zIndex: 2000,
+                    zIndex: orderedTracks.length - Math.max(0, orderedTracks.findIndex((track) => track.id === caption.trackId)) + 2,
                     left: "50%",
                     top: `${style.positionY}%`,
                     transform: "translate(-50%, -50%)",
