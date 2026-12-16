@@ -401,6 +401,7 @@ export default function App() {
   const [clipResizePreview, setClipResizePreview] = useState<{ clipId: string; clip: TimelineClip } | null>(null);
   const [captionDragPreview, setCaptionDragPreview] = useState<{
     captionId: string; captionIds: string[]; sourceTrackId: string; targetTrackId: string; newTrack: ProjectTrack | null; insertBefore: boolean;
+    preserveTrackLayout?: boolean;
   } | null>(null);
   const [captionTimelinePreview, setCaptionTimelinePreview] = useState<CaptionCue[] | null>(null);
   const [previewTransformDraft, setPreviewTransformDraft] = useState<PreviewTransformDraft | null>(null);
