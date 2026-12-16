@@ -1859,6 +1859,8 @@ export default function App() {
         setSelectedClipId(drag.clipIds.at(-1) ?? null);
         setSelectedClipIds(drag.clipIds);
       }
+      suppressCaptionClickRef.current = true;
+      window.setTimeout(() => { suppressCaptionClickRef.current = false; }, 0);
       setMessage(drag.preserveTrackLayout
         ? "Moved the selected items together while keeping their separate tracks."
         : `Moved ${drag.captionIds.length} subtitles${drag.clipIds.length ? ` and ${drag.clipIds.length} clips` : ""} together to ${tracksRef.current.find((track) => track.id === targetTrackId)?.name ?? "the selected track"}.`);
