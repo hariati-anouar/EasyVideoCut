@@ -5,6 +5,7 @@ import {
   parseProjectDocument,
   serializeProjectDocument,
   pruneEmptyTracks,
+  orderTracksForTimelineLayers,
   type ProjectTrack,
 } from "../src/core/project.ts";
 
@@ -487,4 +488,32 @@ test("preserves every caption track that contains subtitle cues", () => {
     pruneEmptyTracks(tracks, [], [captions[0]]).map((track) => track.id),
     ["caption-1", "caption-2"],
   );
+});
+
+
+test("orders visual tracks by compositing priority regardless of import order", () => {
+  const tracks: ProjectTrack[] = [
+    { id: "video-1", name: "Video 1", kind: "video" },
+    { id: "audio-1", name: "Audio 1", kind: "audio" },
+    { id: "images-1", name: "Images 1", kind: "overlay" },
+    { id: "captions-1", name: "Captions 1", kind: "caption" },
+    { id: "video-2", name: "Video 2", kind: "video" },
+    { id: "general", name: "Track 1", kind: "general" },
+  ];
+
+  assert.deepEqual(
+    orderTracksForTimelineLayers(tracks).map((track) => track.id),
+    ["captions-1", "images-1", "video-1", "video-2", "audio-1", "general"],
+  );
+});
+
+test("keeps the first-created video below a later-created image overlay", () => {
+  const tracks: ProjectTrack[] = [
+    { id: "main-video", name: "Video 1", kind: "video" },
+    { id: "later-image", name: "Images 1", kind: "overlay" },
+  ];
+
+  const ordered = orderTracksForTimelineLayers(tracks);
+  assert.equal(ordered[0].id, "later-image");
+  assert.equal(ordered[1].id, "main-video");
 });

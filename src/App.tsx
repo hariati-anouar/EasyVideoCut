@@ -40,6 +40,7 @@ import {
   parseProjectDocument,
   serializeProjectDocument,
   pruneEmptyTracks,
+  orderTracksForTimelineLayers,
   type AspectRatio,
   type MediaKind,
   type ProjectDocument,
@@ -470,7 +471,7 @@ export default function App() {
   const selectedMedia = selectedClip ? media.find((item) => item.id === selectedClip.mediaId) ?? null : null;
   const selectedClipKind = selectedClip ? getTimelineClipKind(selectedClip, selectedMedia ?? undefined) : null;
   const crop = selectedClip?.crop ?? DEFAULT_CROP_TRANSFORM;
-  const orderedTracks = useMemo(() => [...tracks], [tracks]);
+  const orderedTracks = useMemo(() => orderTracksForTimelineLayers(tracks), [tracks]);
   const timelineTracks = useMemo(() => {
     const preview = clipDragPreview?.newTrack
       ? { sourceTrackId: clipDragPreview.sourceTrackId, insertBefore: clipDragPreview.insertBefore, newTrack: clipDragPreview.newTrack }
@@ -482,7 +483,7 @@ export default function App() {
     const sourceIndex = next.findIndex((track) => track.id === preview.sourceTrackId);
     const insertAt = sourceIndex < 0 ? next.length : sourceIndex + (preview.insertBefore ? 0 : 1);
     next.splice(insertAt, 0, preview.newTrack);
-    return next;
+    return orderTracksForTimelineLayers(next);
   }, [orderedTracks, clipDragPreview, captionDragPreview]);
   const activeClips = useMemo(() => clips
     .filter((clip) => playhead >= clip.timelineStart && playhead < getClipEnd(clip))
@@ -631,8 +632,9 @@ export default function App() {
     setMedia(next);
   }
   function syncTracks(next: ProjectTrack[]) {
-    tracksRef.current = next;
-    setTracks(next);
+    const ordered = orderTracksForTimelineLayers(next);
+    tracksRef.current = ordered;
+    setTracks(ordered);
   }
   function toggleTrackVisibility(trackId: string) {
     const track = tracksRef.current.find((item) => item.id === trackId);

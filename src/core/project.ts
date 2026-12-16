@@ -19,6 +19,29 @@ export type AspectRatio = "16:9" | "9:16" | "1:1" | "4:5";
 export type MediaKind = "video" | "image" | "audio";
 export type TrackKind = "general" | "video" | "overlay" | "audio" | "caption";
 
+/**
+ * Order track rows from the highest visual layer to the lowest:
+ * captions, image overlays, base video, then audio. This order is also used
+ * by the preview z-index calculation, so importing a video first can never
+ * place it above and hide images or subtitles added later.
+ *
+ * Tracks of the same kind keep their existing relative order.
+ */
+export function orderTracksForTimelineLayers(tracks: readonly ProjectTrack[]): ProjectTrack[] {
+  const priority: Record<TrackKind, number> = {
+    caption: 0,
+    overlay: 1,
+    video: 2,
+    audio: 3,
+    general: 4,
+  };
+
+  return tracks
+    .map((track, index) => ({ track, index }))
+    .sort((a, b) => priority[a.track.kind] - priority[b.track.kind] || a.index - b.index)
+    .map(({ track }) => track);
+}
+
 export interface ProjectMedia {
   id: string;
   fileName: string;
