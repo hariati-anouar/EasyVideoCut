@@ -528,7 +528,7 @@ export default function App() {
   });
   const previewVisualClips = useMemo(() => {
     const previewIds = new Set(activeVisualClips.map((clip) => clip.id));
-    for (const transition of transitions) {
+    for (const transition of transitionTimelinePreview ?? transitions) {
       const end = transition.timelineStart + transition.durationSeconds;
       if (playhead < transition.timelineStart || playhead >= end || transition.type !== "cross-dissolve") continue;
       previewIds.add(transition.fromClipId);
@@ -547,7 +547,7 @@ export default function App() {
         orderedTracks.findIndex((track) => track.id === (b.trackId ?? DEFAULT_VIDEO_TRACK_ID)) ||
         a.timelineStart - b.timelineStart
       );
-  }, [activeVisualClips, clips, transitions, media, orderedTracks, playhead, tracks]);
+  }, [activeVisualClips, clips, transitions, transitionTimelinePreview, media, orderedTracks, playhead, tracks]);
   const activeAudioClips = activeClips.filter((clip) => {
     const track = tracks.find((item) => item.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
     const source = media.find((item) => item.id === clip.mediaId);
@@ -2557,6 +2557,113 @@ export default function App() {
     setSelectedCaptionIds([]);
     setTransitionDuration(transition.durationSeconds);
     setWorkspaceTab("transitions");
+  }
+
+  function beginTimelineTransitionDrag(event: ReactPointerEvent<HTMLElement>, transition: TimelineTransition) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    selectTimelineTransition(transition.id);
+    transitionDragRef.current = {
+      transitionId: transition.id,
+      mode: "move",
+      startX: event.clientX,
+      initial: transition,
+      next: transition,
+      moved: false,
+    };
+  }
+
+  function beginTimelineTransitionResize(
+    event: ReactPointerEvent<HTMLElement>,
+    transition: TimelineTransition,
+    edge: "start" | "end",
+  ) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    selectTimelineTransition(transition.id);
+    transitionDragRef.current = {
+      transitionId: transition.id,
+      mode: "resize",
+      edge,
+      startX: event.clientX,
+      initial: transition,
+      next: transition,
+      moved: false,
+    };
+  }
+
+  function moveTimelineTransitionPointer(event: ReactPointerEvent<HTMLElement>) {
+    const drag = transitionDragRef.current;
+    if (!drag || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+    const deltaSeconds = timelineDeltaPixelsToTime(event.clientX - drag.startX, timelinePixelsPerSecond);
+    if (Math.abs(deltaSeconds) < 0.01 && !drag.moved) return;
+    let next: TimelineTransition | null = null;
+    if (drag.mode === "resize") {
+      const sign = drag.edge === "start" ? -1 : 1;
+      const durationSeconds = Math.max(0.1, Math.min(4, drag.initial.durationSeconds + sign * deltaSeconds * 2));
+      next = { ...drag.initial, durationSeconds, timelineStart: Math.max(0, drag.initial.timelineStart + (drag.initial.durationSeconds - durationSeconds) / 2) };
+      const normalized = normalizeTimelineTransitions(
+        transitionsRef.current.map((item) => item.id === drag.transitionId ? next! : item),
+        clipsRef.current,
+      );
+      next = normalized.find((item) => item.id === drag.transitionId) ?? null;
+    } else {
+      const center = drag.initial.timelineStart + drag.initial.durationSeconds / 2 + deltaSeconds;
+      const tolerance = Math.max(0.12, Math.min(0.45, 14 / timelinePixelsPerSecond));
+      const pair = getAdjacentClipPairAtTime(clipsRef.current, drag.initial.trackId, center, tolerance);
+      if (pair && isVisualTransitionPair(pair, drag.initial.trackId)) {
+        next = {
+          ...drag.initial,
+          fromClipId: pair[0].id,
+          toClipId: pair[1].id,
+          trackId: drag.initial.trackId,
+          timelineStart: Math.max(0, pair[1].timelineStart - drag.initial.durationSeconds / 2),
+        };
+      }
+    }
+    drag.next = next;
+    drag.moved = true;
+    setTransitionTimelinePreview(next
+      ? normalizeTimelineTransitions(
+          [...transitionsRef.current.filter((item) => item.id !== drag.transitionId), next],
+          clipsRef.current,
+        )
+      : transitionsRef.current.filter((item) => item.id !== drag.transitionId));
+  }
+
+  function finishTimelineTransitionPointer(event: ReactPointerEvent<HTMLElement>) {
+    const drag = transitionDragRef.current;
+    if (!drag) return;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    transitionDragRef.current = null;
+    setTransitionTimelinePreview(null);
+    if (!drag.moved) {
+      selectTimelineTransition(drag.transitionId);
+      return;
+    }
+    suppressTransitionClickRef.current = true;
+    if (!drag.next) {
+      setMessage("This transition cannot be placed there. Keep it on a valid cut between adjacent clips.");
+      return;
+    }
+    const updated = normalizeTimelineTransitions(
+      [...transitionsRef.current.filter((item) => item.id !== drag.transitionId), drag.next],
+      clipsRef.current,
+    );
+    if (!updated.some((item) => item.id === drag.transitionId)) {
+      setMessage("This transition overlaps another transition or does not fit the selected clips.");
+      return;
+    }
+    commitTransitions(updated);
+    setSelectedTransitionId(drag.transitionId);
+    setTransitionDuration(drag.next.durationSeconds);
+    setMessage(drag.mode === "move" ? "Transition moved to the selected cut." : "Transition duration changed.");
   }
 
   function updateSelectedTimelineTransition() {
