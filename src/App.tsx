@@ -3661,7 +3661,7 @@ export default function App() {
                   onClick={() => { setSelectedClipId(clip.id);
     setSelectedTransitionId(null); setSelectedClipIds([clip.id]); setSelectedCaptionId(null); setSelectedCaptionIds([]); }}
                   onLoadedMetadata={(event) => {
-                    const target = getTimelineTransitionSourceTime(clip, transitionsRef.current, playhead, item.durationSeconds);
+                    const target = getTimelineTransitionSourceTime(clip, transitionTimelinePreview ?? transitionsRef.current, playhead, item.durationSeconds);
                     try { event.currentTarget.currentTime = target; } catch { /* metadata just loaded */ }
                     if (playing) void event.currentTarget.play().catch(() => setPlaying(false));
                   }}
