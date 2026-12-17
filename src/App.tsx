@@ -34,9 +34,9 @@ import {
   createTimelineTransition,
   getTimelineTransitionPreviewState,
   getTimelineTransitionSourceTime,
-  getTimelineTransitionBlackOpacity,
   normalizeTimelineTransitions,
   DEFAULT_TRANSITION_DURATION_SECONDS,
+  TRANSITION_PRELOAD_SECONDS,
   getImageOverlayPositionPercent,
   snapImageOverlayOffsetToCenter,
   type ImageOverlayTransform,
@@ -414,6 +414,10 @@ export default function App() {
   const [transitionDropTarget, setTransitionDropTarget] = useState<{
     trackId: string; fromClipId: string; toClipId: string; cutTime: number;
   } | null>(null);
+  const [transitionPresetDragVisual, setTransitionPresetDragVisual] = useState<{
+    type: ClipTransitionType; x: number; y: number;
+  } | null>(null);
+  const [readyVisualClipIds, setReadyVisualClipIds] = useState<Set<string>>(() => new Set());
   const [captionSection, setCaptionSection] = useState<CaptionPanelSection>("captions");
   const [defaultCaptionStyleId, setDefaultCaptionStyleId] = useState(DEFAULT_CAPTION_STYLE_ID);
   const [draggedClipId, setDraggedClipId] = useState<string | null>(null);
@@ -493,7 +497,6 @@ export default function App() {
   const selectedCaptionCount = selectedCaptionIds.length || (selectedCaption ? 1 : 0);
   const selectedMedia = selectedClip ? media.find((item) => item.id === selectedClip.mediaId) ?? null : null;
   const selectedClipKind = selectedClip ? getTimelineClipKind(selectedClip, selectedMedia ?? undefined) : null;
-  const transitionBlackOpacity = getTimelineTransitionBlackOpacity(transitionTimelinePreview ?? transitions, playhead);
   const crop = selectedClip?.crop ?? DEFAULT_CROP_TRANSFORM;
   const orderedTracks = useMemo(() => orderTracksForTimelineLayers(tracks), [tracks]);
   const timelineTracks = useMemo(() => {
@@ -528,8 +531,9 @@ export default function App() {
   const previewVisualClips = useMemo(() => {
     const previewIds = new Set(activeVisualClips.map((clip) => clip.id));
     for (const transition of transitionTimelinePreview ?? transitions) {
+      const preloadStart = transition.timelineStart - TRANSITION_PRELOAD_SECONDS;
       const end = transition.timelineStart + transition.durationSeconds;
-      if (playhead < transition.timelineStart || playhead >= end || transition.type !== "cross-dissolve") continue;
+      if (playhead < preloadStart || playhead >= end || transition.type !== "cross-dissolve") continue;
       previewIds.add(transition.fromClipId);
       previewIds.add(transition.toClipId);
     }
@@ -2742,6 +2746,7 @@ export default function App() {
 
     const sourceElement = event.currentTarget;
     sourceElement.classList.add("dragging");
+    setTransitionPresetDragVisual({ type, x: event.clientX, y: event.clientY });
     setTransitionDuration(durationSeconds);
     setTransitionDropTarget(null);
     transitionPresetDragRef.current = {
@@ -2762,11 +2767,13 @@ export default function App() {
       sourceElement.classList.remove("dragging");
       transitionPresetDragRef.current = null;
       setTransitionDropTarget(null);
+      setTransitionPresetDragVisual(null);
     };
 
     const handleMove = (pointerEvent: PointerEvent) => {
       const drag = transitionPresetDragRef.current;
       if (!drag || drag.pointerId !== pointerEvent.pointerId) return;
+      setTransitionPresetDragVisual({ type: drag.type, x: pointerEvent.clientX, y: pointerEvent.clientY });
       if (!drag.moved && Math.hypot(
         pointerEvent.clientX - drag.startX,
         pointerEvent.clientY - drag.startY,
@@ -2802,7 +2809,7 @@ export default function App() {
         commitTransitions([...transitionsRef.current, nextTransition]);
         setSelectedTransitionId(nextTransition.id);
         setWorkspaceTab("transitions");
-        setMessage(`${drag.type === "cross-dissolve" ? "Dissolve" : "Fade Through Black"} added between clips.`);
+        setMessage("Dissolve added between clips.");
       } catch (error) {
         setMessage(error instanceof Error ? error.message : "Could not add this transition.");
       }
@@ -3426,8 +3433,31 @@ export default function App() {
     return tracks.find((track) => track.id === trackId)?.visible !== false;
   }
 
+  function markVisualClipReady(clipId: string, ready: boolean) {
+    setReadyVisualClipIds((current) => {
+      if (current.has(clipId) === ready) return current;
+      const next = new Set(current);
+      if (ready) next.add(clipId);
+      else next.delete(clipId);
+      return next;
+    });
+  }
+
   return (
     <main className="app-shell">
+      {transitionPresetDragVisual && (
+        <div className="transition-drag-ghost" aria-hidden="true" style={{
+          left: `${transitionPresetDragVisual.x + 16}px`,
+          top: `${transitionPresetDragVisual.y + 16}px`,
+        }}>
+          <span className="transition-preset-preview">◑</span>
+          <span className="transition-drag-ghost-copy">
+            <strong>Dissolve</strong>
+            <small>Release on a video cut</small>
+          </span>
+          <span className="transition-drag-ghost-grip">⠿</span>
+        </div>
+      )}
       {showHome ? (
         <section className="welcome-screen">
           <header className="welcome-topbar">
@@ -3681,6 +3711,8 @@ export default function App() {
                     className={`preview-layer image-overlay ${selectedClipId === clip.id ? "transformable" : ""}`}
                     src={item.url}
                     alt=""
+                    onLoad={() => markVisualClipReady(clip.id, true)}
+                    onError={() => markVisualClipReady(clip.id, false)}
                     onPointerDown={(event) => beginPreviewTransform(event, clip, "move")}
                     onPointerMove={(event) => movePreviewTransform(event, clip)}
                     onPointerUp={(event) => finishPreviewTransform(event, clip)}
@@ -3697,7 +3729,9 @@ export default function App() {
                       objectFit: "contain",
                       objectPosition: "center",
                       transform: getCropCssTransform(clipCrop),
-                      opacity: transitionPreview?.role === "incoming" ? transitionPreview.progress : undefined,
+                      opacity: transitionPreview?.role === "incoming"
+                        ? (readyVisualClipIds.has(clip.id) ? transitionPreview.progress : 0)
+                        : undefined,
                       transition: transitionPreview?.role === "incoming" ? "opacity 220ms linear" : undefined,
                     }}
                   />;
@@ -3720,7 +3754,9 @@ export default function App() {
                     objectFit: clipCrop.fitMode === "fit" ? "contain" : "cover",
                     objectPosition: getCropObjectPosition(clipCrop),
                     transform: getCropCssTransform(clipCrop),
-                    opacity: transitionPreview?.role === "incoming" ? transitionPreview.progress : undefined,
+                    opacity: transitionPreview?.role === "incoming"
+                      ? (readyVisualClipIds.has(clip.id) ? transitionPreview.progress : 0)
+                      : undefined,
                     transition: transitionPreview?.role === "incoming" ? "opacity 220ms linear" : undefined,
                   }}
                   onPointerDown={(event) => beginPreviewTransform(event, clip, "move")}
@@ -3729,6 +3765,9 @@ export default function App() {
                   onPointerCancel={(event) => finishPreviewTransform(event, clip)}
                   onClick={() => { setSelectedClipId(clip.id);
     setSelectedTransitionId(null); setSelectedClipIds([clip.id]); setSelectedCaptionId(null); setSelectedCaptionIds([]); }}
+                  onLoadStart={() => markVisualClipReady(clip.id, false)}
+                  onLoadedData={() => markVisualClipReady(clip.id, true)}
+                  onError={() => markVisualClipReady(clip.id, false)}
                   onLoadedMetadata={(event) => {
                     const target = getTimelineTransitionSourceTime(clip, transitionTimelinePreview ?? transitionsRef.current, playhead, item.durationSeconds);
                     try { event.currentTarget.currentTime = target; } catch { /* metadata just loaded */ }
@@ -3749,18 +3788,6 @@ export default function App() {
                 <span>Import video, images, or audio to see them here</span>
                 <button onClick={() => void chooseMedia()}>Import media</button>
               </div>}
-              {transitionBlackOpacity > 0 && <div
-                className="preview-transition-overlay"
-                aria-hidden="true"
-                style={{
-                  position: "absolute",
-                  inset: 0,
-                  zIndex: orderedTracks.length + 1,
-                  pointerEvents: "none",
-                  backgroundColor: `rgba(0, 0, 0, ${transitionBlackOpacity})`,
-                  transition: "background-color 80ms linear",
-                }}
-              />}
               {activeCaptionCues.map((caption) => {
                 const style = getCaptionStyle(captionStyles, caption.styleId);
                 return <div

@@ -10,10 +10,9 @@ type Props = {
   onPresetPointerDown: (event: ReactPointerEvent<HTMLButtonElement>, type: ClipTransitionType, durationSeconds: number) => void;
 };
 const PRESETS: Preset[] = [
-  {type:"cross-dissolve",name:"Dissolve",description:"Blend the outgoing shot into the next shot.",symbol:"◑",defaultDuration:0.6},
-  {type:"dip-black",name:"Fade Through Black",description:"Fade out, pass through black, then fade in.",symbol:"◐",defaultDuration:0.6},
+  {type:"cross-dissolve",name:"Dissolve",description:"Blend both shots smoothly without a black frame.",symbol:"◑",defaultDuration:0.6},
 ];
-const nameOf = (type: ClipTransitionType) => type === "cross-dissolve" ? "Dissolve" : "Fade Through Black";
+const nameOf = (_type: ClipTransitionType) => "Dissolve";
 export default function TransitionsWorkspace({
   clips,transitions,media,selectedTransitionId,durationSeconds,onDurationChange,onSelect,onUpdate,onRemove,onPresetPointerDown,
 }: Props) {
@@ -25,7 +24,7 @@ export default function TransitionsWorkspace({
   const selected=items.find(item=>item.id===selectedTransitionId);
   return <aside className="sidebar transitions-sidebar">
     <div className="media-library-heading"><div><div className="section-heading">TRANSITIONS</div>
-      <span className="media-library-subtitle">Press and drag a preset onto a video track</span></div><span className="media-count">{items.length}</span></div>
+      <span className="media-library-subtitle">Drag Dissolve onto a video cut</span></div><span className="media-count">{items.length}</span></div>
     <div className="transition-library-heading"><span className="inspector-label">BASIC</span><span className="transition-drag-hint">DRAG TO TIMELINE</span></div>
     <div className="transition-preset-list">{PRESETS.map(preset=><button key={preset.type} type="button"
       className="transition-preset" draggable={false}

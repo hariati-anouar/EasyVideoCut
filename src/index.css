@@ -622,3 +622,19 @@
 
 
 .transition-preset{touch-action:none}
+
+
+/* Floating preview of the transition currently held by the pointer. */
+.transition-drag-ghost{
+  position:fixed;z-index:100000;pointer-events:none;
+  display:flex;align-items:center;gap:10px;min-width:205px;max-width:250px;
+  padding:9px 11px;border:1px solid #a99cff;border-radius:9px;
+  background:linear-gradient(135deg,#302b47f5,#20232cf5);
+  box-shadow:0 12px 34px #0009,0 0 0 1px #a99cff33;
+  color:#f0edff;backdrop-filter:blur(8px);opacity:.98;
+}
+.transition-drag-ghost .transition-preset-preview{flex:0 0 42px;width:42px;height:36px}
+.transition-drag-ghost-copy{display:flex;flex:1;min-width:0;flex-direction:column;gap:3px}
+.transition-drag-ghost-copy strong{font-size:11px;color:#f0edff}
+.transition-drag-ghost-copy small{font-size:9px;color:#b8b1d7}
+.transition-drag-ghost-grip{font-size:18px;color:#c6bcff}

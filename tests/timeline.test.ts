@@ -38,6 +38,8 @@ import {
   getClipTransitionPreviewState,
   getClipPreviewSourceTime,
   getTimelineTransitionPreviewState,
+  getTimelineTransitionSourceTime,
+  TRANSITION_PRELOAD_SECONDS,
   normalizeTimelineTransitions,
   setClipTransition,
   removeClipTransition,
@@ -133,6 +135,8 @@ test("creates, moves, and trims an independent transition timeline item", () => 
   const trimmed = { ...transition, durationSeconds: 1.2 };
   assert.ok(normalizeTimelineTransitions([trimmed], [first, second]).length === 1);
   assert.equal(normalizeTimelineTransitions([transition], [first, { ...second, timelineStart: 3.5 }, third]).length, 0);
+  const legacyBlack = { ...transition, type: "dip-black" as const };
+  assert.equal(normalizeTimelineTransitions([legacyBlack], [first, second])[0]?.type, "cross-dissolve");
 });
 
 test("standalone transition preview identifies both shots through its own time range", () => {
@@ -144,6 +148,18 @@ test("standalone transition preview identifies both shots through its own time r
   assert.equal(outgoing?.role, "outgoing");
   assert.equal(incoming?.role, "incoming");
   assert.ok(Math.abs((incoming?.progress ?? 0) - 0.25) < 0.000001);
+  const preloaded = getTimelineTransitionPreviewState(
+    [transition],
+    "clip-2",
+    transition.timelineStart - TRANSITION_PRELOAD_SECONDS / 2,
+  );
+  assert.equal(preloaded?.role, "incoming");
+  assert.equal(preloaded?.progress, 0);
+  const preRollTime = transition.timelineStart - TRANSITION_PRELOAD_SECONDS / 2;
+  assert.ok(Math.abs(
+    getTimelineTransitionSourceTime(second, [transition], preRollTime, 8)
+      - (second.sourceStart + preRollTime - second.timelineStart),
+  ) < 0.000001);
 });
 
 test("only allows transitions between immediate neighbors on the same track", () => {

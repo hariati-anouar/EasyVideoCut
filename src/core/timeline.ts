@@ -91,6 +91,7 @@ export interface TimelineTransition {
 export const MIN_TRANSITION_DURATION_SECONDS = 0.1;
 export const MAX_TRANSITION_DURATION_SECONDS = 4;
 export const DEFAULT_TRANSITION_DURATION_SECONDS = 0.6;
+export const TRANSITION_PRELOAD_SECONDS = 0.75;
 const TRANSITION_ADJACENCY_TOLERANCE_SECONDS = 0.025;
 
 export function isClipTransition(value: unknown): value is ClipTransition {
@@ -370,6 +371,7 @@ export function normalizeTimelineTransitions(
     ) continue;
     accepted.push({
       ...transition,
+      type: transition.type === "dip-black" ? "cross-dissolve" : transition.type,
       trackId: from.trackId ?? DEFAULT_VIDEO_TRACK_ID,
       timelineStart: Math.max(0, to.timelineStart - half),
     });
@@ -388,8 +390,9 @@ export function getTimelineTransitionPreviewState(
   if (!Number.isFinite(timelineTime)) return null;
   for (const transition of transitions) {
     if (transition.type !== "cross-dissolve") continue;
+    const preloadStart = transition.timelineStart - TRANSITION_PRELOAD_SECONDS;
     const end = transition.timelineStart + transition.durationSeconds;
-    if (timelineTime < transition.timelineStart || timelineTime >= end) continue;
+    if (timelineTime < preloadStart || timelineTime >= end) continue;
     const progress = Math.max(0, Math.min(1,
       (timelineTime - transition.timelineStart) / transition.durationSeconds));
     if (clipId === transition.fromClipId) return { type: "cross-dissolve", role: "outgoing", progress };
@@ -409,7 +412,7 @@ export function getTimelineTransitionSourceTime(
   const participating = transitions.some((transition) =>
     transition.type === "cross-dissolve" &&
     (transition.fromClipId === clip.id || transition.toClipId === clip.id) &&
-    timelineTime >= transition.timelineStart &&
+    timelineTime >= transition.timelineStart - TRANSITION_PRELOAD_SECONDS &&
     timelineTime < transition.timelineStart + transition.durationSeconds
   );
   if (!participating) return Math.max(clip.sourceStart, Math.min(clip.sourceEnd, target));
