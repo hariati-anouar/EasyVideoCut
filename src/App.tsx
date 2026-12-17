@@ -2572,6 +2572,16 @@ export default function App() {
     setWorkspaceTab("transitions");
   }
 
+  function previewTimelineTransition(transitionId: string) {
+    const transition = transitionsRef.current.find((item) => item.id === transitionId);
+    if (!transition) return;
+    selectTimelineTransition(transitionId);
+    // Start early enough for both video layers to load before the dissolve begins.
+    setPlayhead(Math.max(0, transition.timelineStart - TRANSITION_PRELOAD_SECONDS));
+    setPlaying(true);
+    setMessage("Previewing Cross Dissolve…");
+  }
+
   function beginTimelineTransitionDrag(event: ReactPointerEvent<HTMLElement>, transition: TimelineTransition) {
     if (event.button !== 0) return;
     event.preventDefault();
@@ -2810,7 +2820,7 @@ export default function App() {
         commitTransitions([...transitionsRef.current, nextTransition]);
         setSelectedTransitionId(nextTransition.id);
         setWorkspaceTab("transitions");
-        setMessage("Dissolve added between clips.");
+        setMessage("Cross Dissolve added between clips.");
       } catch (error) {
         setMessage(error instanceof Error ? error.message : "Could not add this transition.");
       }
@@ -2930,8 +2940,14 @@ export default function App() {
       if (!item || !track || getTimelineClipKind(clip, item) !== "video") continue;
       const element = videoRefs.current.get(clip.id);
       if (!element) continue;
+      const activeTransition = getTimelineTransitionPreviewState(
+        transitionTimelinePreview ?? transitionsRef.current,
+        clip.id,
+        time,
+      );
+      const seekTolerance = activeTransition ? 0.12 : 0.75;
       const targetTime = getTimelineTransitionSourceTime(clip, transitionTimelinePreview ?? transitionsRef.current, time, item.durationSeconds);
-      if (Math.abs(element.currentTime - targetTime) > 0.75) {
+      if (Math.abs(element.currentTime - targetTime) > seekTolerance) {
         try { element.currentTime = targetTime; } catch { /* wait for metadata */ }
       }
       void element.play().catch(() => {
@@ -2977,8 +2993,14 @@ export default function App() {
         element.pause();
         continue;
       }
+      const activeTransition = getTimelineTransitionPreviewState(
+        transitionTimelinePreview ?? transitionsRef.current,
+        clip.id,
+        playhead,
+      );
+      const seekTolerance = activeTransition ? 0.12 : 0.75;
       const targetTime = getTimelineTransitionSourceTime(clip, transitionTimelinePreview ?? transitionsRef.current, playhead, item.durationSeconds);
-      if (Math.abs(element.currentTime - targetTime) > 0.75) {
+      if (Math.abs(element.currentTime - targetTime) > seekTolerance) {
         try { element.currentTime = targetTime; } catch { /* wait for metadata */ }
       }
       if (element.paused) {
@@ -3060,7 +3082,7 @@ export default function App() {
 
       const key = event.key.toLowerCase();
       if (!event.ctrlKey && !event.metaKey && !event.altKey && (key === "delete" || key === "backspace")) {
-        if (selectedCaptionId || selectedClipId) {
+        if (selectedCaptionId || selectedClipId || selectedTransitionId) {
           event.preventDefault();
           deleteSelectedTimelineItems();
         }
@@ -3661,6 +3683,7 @@ export default function App() {
             durationSeconds={transitionDuration}
             onDurationChange={setTransitionDuration}
             onSelect={selectTimelineTransition}
+            onPreview={previewTimelineTransition}
             onUpdate={updateSelectedTimelineTransition}
             onRemove={deleteTimelineTransition}
             onPresetPointerDown={beginTransitionPresetDrag}
@@ -3721,7 +3744,7 @@ export default function App() {
                     onClick={() => { setSelectedClipId(clip.id);
     setSelectedTransitionId(null); setSelectedClipIds([clip.id]); setSelectedCaptionId(null); setSelectedCaptionIds([]); }}
                     style={{
-                      zIndex: orderedTracks.length - trackOrder + 1,
+                      zIndex: orderedTracks.length - trackOrder + 1 + (transitionPreview?.role === "incoming" ? 0.5 : 0),
                       display: isTrackVisible(clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) ? undefined : "none",
                       left: `${overlayPosition.left}%`,
                       top: `${overlayPosition.top}%`,
@@ -3750,7 +3773,7 @@ export default function App() {
                   playsInline
                   preload="auto"
                   style={{
-                    zIndex: orderedTracks.length - trackOrder + 1,
+                    zIndex: orderedTracks.length - trackOrder + 1 + (transitionPreview?.role === "incoming" ? 0.5 : 0),
                      display: isTrackVisible(clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) ? undefined : "none",
                     objectFit: clipCrop.fitMode === "fit" ? "contain" : "cover",
                     objectPosition: getCropObjectPosition(clipCrop),
@@ -4301,9 +4324,9 @@ export default function App() {
                 {(transitionTimelinePreview ?? transitions).filter((transition) => transition.trackId === track.id).map((transition) => {
                   const width = Math.max(28, timelineTimeToPixels(transition.durationSeconds, timelinePixelsPerSecond));
                   const left = timelineTimeToPixels(transition.timelineStart, timelinePixelsPerSecond);
-                  return <button key={transition.id} type="button"
+                  return <div key={transition.id} className="timeline-transition-item" style={{ left: `${left}px`, width: `${width}px` }}>
+                    <button type="button"
                     className={selectedTransitionId === transition.id ? "timeline-transition-block selected" : "timeline-transition-block"}
-                    style={{ left: `${left}px`, width: `${width}px` }}
                     onPointerDown={(event) => beginTimelineTransitionDrag(event, transition)}
                     onPointerMove={moveTimelineTransitionPointer} onPointerUp={finishTimelineTransitionPointer}
                     onPointerCancel={finishTimelineTransitionPointer}
@@ -4324,7 +4347,19 @@ export default function App() {
                       onPointerDown={(event) => beginTimelineTransitionResize(event, transition, "end")}
                       onPointerMove={moveTimelineTransitionPointer} onPointerUp={finishTimelineTransitionPointer}
                       onPointerCancel={finishTimelineTransitionPointer}/>
-                  </button>;
+                    </button>
+                    {selectedTransitionId === transition.id && <button
+                      type="button"
+                      className="timeline-transition-delete"
+                      title="Delete transition"
+                      aria-label="Delete selected transition"
+                      onPointerDown={(event) => event.stopPropagation()}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        deleteTimelineTransition(transition.id);
+                      }}
+                    >×</button>}
+                  </div>;
                 })}
                 {transitionDropTarget?.trackId === track.id && (() => {
                   const width = Math.max(26, timelineTimeToPixels(transitionDuration, timelinePixelsPerSecond));

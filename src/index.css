@@ -572,11 +572,13 @@
 .transition-selected-pair{display:block;color:#8e96a6;font-size:9px;line-height:1.5;overflow-wrap:anywhere}
 .transition-controls .range-control{margin:12px 0}
 .transition-edit-actions{display:flex;gap:7px;margin-top:9px}
-.transition-update-button,.transition-edit-actions .transition-remove-button{
+.transition-preview-button,.transition-update-button,.transition-edit-actions .transition-remove-button{
   flex:1;min-width:0;border:1px solid #514a80;border-radius:6px;
   background:#29263e;color:#c9c1ff;padding:8px;font-size:9px;font-weight:600;
 }
 .transition-edit-actions .transition-remove-button{border-color:#5a4048;background:#30242b;color:#dfaab1}
+.transition-edit-actions .transition-preview-button{border-color:#456d70;background:#1f3031;color:#a8e3dc}
+.transition-edit-actions .transition-preview-button:hover{background:#294143;border-color:#5c999a}
 .transition-update-button:hover{background:#373252;border-color:#8072cf}
 .transition-edit-actions .transition-remove-button:hover{background:#402c35;border-color:#875565}
 .transition-applied-section{flex:0 0 auto;margin-top:8px;padding-bottom:8px}
@@ -638,3 +640,13 @@
 .transition-drag-ghost-copy strong{font-size:11px;color:#f0edff}
 .transition-drag-ghost-copy small{font-size:9px;color:#b8b1d7}
 .transition-drag-ghost-grip{font-size:18px;color:#c6bcff}
+
+.timeline-transition-item{position:absolute;top:4px;height:33px;pointer-events:none}
+.timeline-transition-item .timeline-transition-block{position:absolute;top:0;left:0;width:100%;pointer-events:auto}
+.timeline-transition-delete{
+  position:absolute;top:-5px;right:-6px;z-index:32;display:grid;place-items:center;
+  width:17px;height:17px;padding:0;border:1px solid #f4b6bf;border-radius:50%;
+  background:#492b35;color:#fff;font-size:12px;font-weight:800;line-height:1;
+  box-shadow:0 1px 5px #000b;cursor:pointer;pointer-events:auto;
+}
+.timeline-transition-delete:hover{background:#713b49;border-color:#ffd4da}
