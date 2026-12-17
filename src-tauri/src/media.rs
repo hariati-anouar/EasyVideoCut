@@ -464,7 +464,7 @@ fn validate_request(request: &ExportRequest) -> Result<(), String> {
                 if clip.id.is_empty() || !incoming_transition_targets.insert(target_id.to_string()) {
                     return Err("Every transition must have a unique source and destination clip.".to_string());
                 }
-                if clip.transition_type.as_deref() != Some("dip-black") {
+                if !matches!(clip.transition_type.as_deref(), Some("dip-black" | "cross-dissolve")) {
                     return Err("A transition has an unsupported type.".to_string());
                 }
                 let duration = clip.transition_duration_seconds
@@ -633,31 +633,62 @@ fn build_filter_graph(
                 .ok_or_else(|| "A timeline clip references missing media.".to_string())?;
             let input_index = *input_indices.get(source.id.as_str()).unwrap();
             let duration = clip.source_end - clip.source_start;
+
+            // A dissolve overlaps the two clip layers without moving either edit point.
+            // Clone the edge frames only when the source has no extra handles available.
+            let incoming_duration = clips.iter()
+                .find(|candidate| {
+                    candidate.transition_to_clip_id.as_deref() == Some(clip.id.as_str())
+                        && candidate.transition_type.as_deref() == Some("cross-dissolve")
+                })
+                .and_then(|candidate| candidate.transition_duration_seconds)
+                .unwrap_or_default();
+            let incoming_half = incoming_duration / 2.0;
+            let outgoing_half = if clip.transition_type.as_deref() == Some("cross-dissolve") {
+                clip.transition_duration_seconds.unwrap_or_default() / 2.0
+            } else {
+                0.0
+            };
+            let overlay_start = clip.timeline_start - incoming_half;
+            let overlay_end = clip.timeline_start + duration + outgoing_half;
+            let padding = match (incoming_half > 0.0, outgoing_half > 0.0) {
+                (true, true) => format!(
+                    "tpad=start_mode=clone:start_duration={incoming_half:.6}:stop_mode=clone:stop_duration={outgoing_half:.6},"
+                ),
+                (true, false) => format!(
+                    "tpad=start_mode=clone:start_duration={incoming_half:.6},"
+                ),
+                (false, true) => format!(
+                    "tpad=stop_mode=clone:stop_duration={outgoing_half:.6},"
+                ),
+                (false, false) => String::new(),
+            };
+            let alpha_fade = if incoming_duration > 0.0 {
+                format!(",fade=t=in:st={overlay_start:.6}:d={incoming_duration:.6}:alpha=1")
+            } else {
+                String::new()
+            };
             let next = format!("[composite{index}]");
             if source.kind == "image" {
                 let image_filter = build_image_overlay_filter(clip, width, height);
                 filters.push(format!(
-                    "[{input_index}:v:0]trim=duration={duration:.6},setpts=PTS-STARTPTS+{:.6}/TB,{}[v{index}]",
-                    clip.timeline_start, image_filter
+                    "[{input_index}:v:0]trim=duration={duration:.6},{padding}setpts=PTS-STARTPTS+{overlay_start:.6}/TB,{image_filter},format=rgba{alpha_fade}[v{index}]"
                 ));
                 filters.push(format!(
-                    "{current}[v{index}]overlay=x=(main_w-overlay_w)*{:.4}+main_w*{:.4}:y=(main_h-overlay_h)*{:.4}+main_h*{:.4}:format=auto:eof_action=pass:shortest=0:enable='between(t,{:.6},{:.6})'{next}",
+                    "{current}[v{index}]overlay=x=(main_w-overlay_w)*{:.4}+main_w*{:.4}:y=(main_h-overlay_h)*{:.4}+main_h*{:.4}:format=auto:eof_action=pass:shortest=0:enable='between(t,{overlay_start:.6},{overlay_end:.6})'{next}",
                     clip.overlay_position_x / 100.0,
                     clip.overlay_offset_x / 100.0,
                     clip.overlay_position_y / 100.0,
-                    clip.overlay_offset_y / 100.0,
-                    clip.timeline_start,
-                    clip.timeline_start + duration
+                    clip.overlay_offset_y / 100.0
                 ));
             } else {
                 let crop = build_video_filter(clip, width, height);
                 filters.push(format!(
-                    "[{input_index}:v:0]trim=start={:.6}:end={:.6},setpts=PTS-STARTPTS+{:.6}/TB,{},format=rgba[v{index}]",
-                    clip.source_start, clip.source_end, clip.timeline_start, crop
+                    "[{input_index}:v:0]trim=start={:.6}:end={:.6},{padding}setpts=PTS-STARTPTS+{overlay_start:.6}/TB,{crop},format=rgba{alpha_fade}[v{index}]",
+                    clip.source_start, clip.source_end
                 ));
                 filters.push(format!(
-                    "{current}[v{index}]overlay=0:0:format=auto:eof_action=pass:shortest=0:enable='between(t,{:.6},{:.6})'{next}",
-                    clip.timeline_start, clip.timeline_start + duration
+                    "{current}[v{index}]overlay=0:0:format=auto:eof_action=pass:shortest=0:enable='between(t,{overlay_start:.6},{overlay_end:.6})'{next}"
                 ));
             }
             current = next;
@@ -667,7 +698,11 @@ fn build_filter_graph(
         } else {
             let mut composite = current;
             let mut transition_sources: Vec<&SegmentExport> = clips.iter()
-                .filter(|clip| clip.video_enabled && clip.transition_to_clip_id.is_some())
+                .filter(|clip| {
+                    clip.video_enabled
+                        && clip.transition_to_clip_id.is_some()
+                        && clip.transition_type.as_deref() == Some("dip-black")
+                })
                 .filter(|clip| {
                     match clip.transition_to_clip_id.as_deref() {
                         Some(target_id) => clips.iter().any(|target| target.id == target_id && target.video_enabled),
@@ -1081,6 +1116,41 @@ mod tests {
         assert!(graph.graph.contains("fade=t=in:st=4.700000:d=0.300000:alpha=1"));
         assert!(graph.graph.contains("fade=t=out:st=5.000000:d=0.300000:alpha=1"));
         assert!(graph.graph.contains("overlay=0:0:format=auto"));
+    }
+
+
+    #[test]
+    fn adds_a_cross_dissolve_by_blending_the_incoming_clip_layer() {
+        let mut first = segment();
+        first.id = "first".to_string();
+        first.source_start = 0.0;
+        first.source_end = 5.0;
+        first.transition_to_clip_id = Some("second".to_string());
+        first.transition_type = Some("cross-dissolve".to_string());
+        first.transition_duration_seconds = Some(0.6);
+
+        let mut second = segment();
+        second.id = "second".to_string();
+        second.source_start = 0.0;
+        second.source_end = 5.0;
+        second.timeline_start = 5.0;
+
+        let graph = build_filter_graph(
+            &[media("video")],
+            &[first, second],
+            1920,
+            1080,
+            30.0,
+            10.0,
+            &HashSet::new(),
+            true,
+        ).expect("cross dissolve filter graph");
+
+        assert!(graph.graph.contains("tpad=stop_mode=clone:stop_duration=0.300000"));
+        assert!(graph.graph.contains("tpad=start_mode=clone:start_duration=0.300000"));
+        assert!(graph.graph.contains("fade=t=in:st=4.700000:d=0.600000:alpha=1"));
+        assert!(graph.graph.contains("overlay=0:0:format=auto"));
+        assert!(!graph.graph.contains("color=c=black:s=1920x1080"));
     }
 
     #[test]

@@ -33,6 +33,9 @@ import {
   getClipDuration,
   getClipEnd,
   getAdjacentClipPair,
+  getAdjacentClipPairAtTime,
+  getClipTransitionPreviewState,
+  getClipPreviewSourceTime,
   setClipTransition,
   removeClipTransition,
   normalizeClipTransitions,
@@ -72,6 +75,35 @@ test("creates a dip-to-black transition between two adjacent clips", () => {
   assert.equal(getTransitionBlackOpacity(next, 4), 1);
   assert.ok(Math.abs(getTransitionBlackOpacity(next, 4.15) - 0.5) < 0.000001);
   assert.equal(getTransitionBlackOpacity(next, 4.3), 0);
+});
+
+test("finds the nearest clip cut for a dragged transition preset", () => {
+  const first = { ...sampleClip, sourceStart: 0, sourceEnd: 2, timelineStart: 0 };
+  const second = { ...sampleClip, id: "clip-2", sourceStart: 2, sourceEnd: 5, timelineStart: 2 };
+  const third = { ...sampleClip, id: "clip-3", sourceStart: 5, sourceEnd: 8, timelineStart: 5 };
+  assert.deepEqual(
+    getAdjacentClipPairAtTime([first, second, third], "video-1", 4.95, 0.2)?.map((clip) => clip.id),
+    ["clip-2", "clip-3"],
+  );
+  assert.equal(getAdjacentClipPairAtTime([first, second], "video-1", 3, 0.2), null);
+  assert.equal(getAdjacentClipPairAtTime([first, second], "other-track", 2, 0.2), null);
+});
+
+test("cross dissolve previews both clips with source handles and a smooth blend", () => {
+  const first = { ...sampleClip, sourceStart: 1, sourceEnd: 4, timelineStart: 0 };
+  const second = { ...sampleClip, id: "clip-2", sourceStart: 2, sourceEnd: 7, timelineStart: 3 };
+  const next = setClipTransition([first, second], "clip-1", "clip-2", "cross-dissolve", 0.8);
+
+  assert.deepEqual(getClipTransitionPreviewState(next, "clip-1", 2.8), {
+    type: "cross-dissolve", role: "outgoing", progress: 0.25,
+  });
+  assert.deepEqual(getClipTransitionPreviewState(next, "clip-2", 3), {
+    type: "cross-dissolve", role: "incoming", progress: 0.5,
+  });
+  assert.equal(getClipPreviewSourceTime(next[0]!, next, 3.2, 10), 4.2);
+  assert.equal(getClipPreviewSourceTime(next[1]!, next, 2.8, 10), 1.8);
+  assert.equal(getClipPreviewSourceTime(next[1]!, next, 2.8, 2), 1.999);
+  assert.equal(getTransitionBlackOpacity(next, 3), 0);
 });
 
 test("only allows transitions between immediate neighbors on the same track", () => {

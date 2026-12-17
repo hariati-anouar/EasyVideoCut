@@ -533,3 +533,81 @@
 .transition-remove-button:hover{background:#3a2a35;border-color:#805363}
 .transition-empty{padding:12px 9px;border:1px dashed #363b48;border-radius:7px;color:#858c9b;font-size:10px;line-height:1.6}
 .preview-transition-overlay{border-radius:6px}
+
+
+/* CapCut-style transition preset library and timeline transition blocks. */
+.transitions-sidebar{
+  overflow-x:hidden;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  scrollbar-color:#454a59 #171920;
+  scrollbar-width:thin;
+}
+.transition-library-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:2px 2px 7px}
+.transition-drag-hint{font-size:8px;letter-spacing:.7px;color:#767e90}
+.transition-preset-list{display:flex;flex-direction:column;gap:8px}
+.transition-preset{
+  display:flex;align-items:center;gap:10px;width:100%;min-width:0;
+  padding:9px;border:1px solid #353b4a;border-radius:8px;
+  background:#20232c;color:#e5e7ef;text-align:left;cursor:grab;
+  user-select:none;transition:border-color .12s,background .12s,transform .12s;
+}
+.transition-preset:hover{border-color:#7468b4;background:#29283a}
+.transition-preset:active,.transition-preset.dragging{
+  cursor:grabbing;border-color:#a99cff;background:#302b47;opacity:.8
+}
+.transition-preset-preview{
+  display:grid;place-items:center;flex:0 0 42px;width:42px;height:36px;
+  border:1px solid #514a76;border-radius:6px;
+  background:linear-gradient(120deg,#43395e 0 48%,#242735 49% 100%);
+  color:#d2caff;font-size:24px;
+}
+.transition-preset-copy{display:flex;flex:1;flex-direction:column;gap:4px;min-width:0}
+.transition-preset-copy strong{font-size:10px;color:#eceaff}
+.transition-preset-copy small{font-size:8px;line-height:1.45;color:#8d95a6}
+.transition-drag-grip{flex:0 0 auto;color:#777f90;font-size:18px}
+.transition-description{margin:8px 2px 5px;color:#8d93a2;font-size:9px;line-height:1.55}
+.transition-controls{flex:0 0 auto;margin-top:6px;padding:11px 10px;background:#1d2028;border:1px solid #303541;border-radius:8px}
+.transition-selected-name{display:block;margin:8px 0 4px;color:#e9e5ff;font-size:11px}
+.transition-selected-pair{display:block;color:#8e96a6;font-size:9px;line-height:1.5;overflow-wrap:anywhere}
+.transition-controls .range-control{margin:12px 0}
+.transition-edit-actions{display:flex;gap:7px;margin-top:9px}
+.transition-update-button,.transition-edit-actions .transition-remove-button{
+  flex:1;min-width:0;border:1px solid #514a80;border-radius:6px;
+  background:#29263e;color:#c9c1ff;padding:8px;font-size:9px;font-weight:600;
+}
+.transition-edit-actions .transition-remove-button{border-color:#5a4048;background:#30242b;color:#dfaab1}
+.transition-update-button:hover{background:#373252;border-color:#8072cf}
+.transition-edit-actions .transition-remove-button:hover{background:#402c35;border-color:#875565}
+.transition-applied-section{flex:0 0 auto;margin-top:8px;padding-bottom:8px}
+.transition-applied-list{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.transition-applied-item{
+  display:flex;align-items:center;gap:8px;width:100%;padding:9px;
+  border:1px solid #303541;border-radius:7px;background:#20232c;color:inherit;text-align:left;
+}
+.transition-applied-item:hover,.transition-applied-item.selected{border-color:#7468b4;background:#29283a}
+.transition-applied-copy{display:flex;flex:1;flex-direction:column;gap:3px;min-width:0}
+.transition-applied-copy strong{font-size:9px;color:#dcd8ff}
+.transition-applied-copy span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:8px;color:#9298a6}
+.transition-applied-copy small{font-size:8px;color:#777f90}
+.transition-applied-open{font-size:9px;color:#b8afff}
+.timeline-transition-block{
+  position:absolute;top:4px;z-index:18;height:33px;min-width:22px;
+  display:flex;align-items:center;justify-content:center;gap:3px;
+  padding:0 5px;border:1px solid #b9a8ff;border-radius:5px;
+  background:linear-gradient(135deg,#574a82,#3b345f);
+  color:#f1edff;box-shadow:0 1px 5px #0009;
+  cursor:pointer;overflow:hidden;white-space:nowrap;
+}
+.timeline-transition-block:hover,.timeline-transition-block.selected{
+  border-color:#e3d9ff;background:linear-gradient(135deg,#7564a8,#504477);
+  box-shadow:0 0 0 1px #c9beff55,0 2px 8px #000a;
+}
+.timeline-transition-block span{font-size:10px;font-weight:800;line-height:1}
+.timeline-transition-block small{font-size:7px;letter-spacing:.2px;color:#eee9ff}
+.transition-drop-preview{
+  position:absolute;top:3px;bottom:3px;z-index:25;
+  border:1px dashed #d5caff;border-radius:5px;
+  background:#a99cff44;box-shadow:0 0 0 1px #7062be55;
+  pointer-events:none;
+}

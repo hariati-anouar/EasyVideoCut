@@ -1,7 +1,7 @@
 import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 import {
   findClipAtTimelineTime,
   getClipDuration,
@@ -30,7 +30,10 @@ import {
   MIN_IMAGE_OVERLAY_SCALE,
   MAX_IMAGE_OVERLAY_SCALE,
   extractAudioFromClip,
-  getAdjacentClipPair,
+  getAdjacentClipPairAtTime,
+  getClipTransitionPreviewState,
+  getClipPreviewSourceTime,
+  isClipTransitionType,
   setClipTransition,
   removeClipTransition,
   normalizeClipTransitions,
@@ -399,6 +402,10 @@ export default function App() {
   const [styleEditingScope, setStyleEditingScope] = useState<"all" | "selected">("all");
   const [workspaceTab, setWorkspaceTab] = useState<"media" | "captions" | "transitions">("media");
   const [transitionDuration, setTransitionDuration] = useState(DEFAULT_TRANSITION_DURATION_SECONDS);
+  const [selectedTransitionFromClipId, setSelectedTransitionFromClipId] = useState<string | null>(null);
+  const [transitionDropTarget, setTransitionDropTarget] = useState<{
+    trackId: string; fromClipId: string; toClipId: string; cutTime: number;
+  } | null>(null);
   const [captionSection, setCaptionSection] = useState<CaptionPanelSection>("captions");
   const [defaultCaptionStyleId, setDefaultCaptionStyleId] = useState(DEFAULT_CAPTION_STYLE_ID);
   const [draggedClipId, setDraggedClipId] = useState<string | null>(null);
@@ -478,23 +485,6 @@ export default function App() {
   const selectedCaptionCount = selectedCaptionIds.length || (selectedCaption ? 1 : 0);
   const selectedMedia = selectedClip ? media.find((item) => item.id === selectedClip.mediaId) ?? null : null;
   const selectedClipKind = selectedClip ? getTimelineClipKind(selectedClip, selectedMedia ?? undefined) : null;
-  const transitionSelectionIds = selectedClipIds.length
-    ? selectedClipIds
-    : selectedClipId ? [selectedClipId] : [];
-  const selectedTransitionPair = getAdjacentClipPair(clips, transitionSelectionIds);
-  const selectedTransitionPairIsVisual = Boolean(selectedTransitionPair?.every((clip) => {
-    const source = media.find((item) => item.id === clip.mediaId);
-    const track = tracks.find((item) => item.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
-    return source && (track?.kind === "video" || track?.kind === "overlay") &&
-      getTimelineClipKind(clip, source) !== "audio";
-  }));
-  const selectedTransitionPairLabel = selectedTransitionPair
-    ? selectedTransitionPair.map((clip) => media.find((item) => item.id === clip.mediaId)?.fileName ?? "Clip").join(" → ")
-    : null;
-  const selectedPairHasTransition = Boolean(
-    selectedTransitionPair &&
-    selectedTransitionPair[0].transitionOut?.toClipId === selectedTransitionPair[1].id,
-  );
   const visibleTransitionClips = clips.filter((clip) =>
     tracks.find((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.visible !== false
   );
@@ -530,6 +520,33 @@ export default function App() {
     const clipKind = getTimelineClipKind(clip, item);
     return (clipKind === "video" || clipKind === "image") && track?.visible !== false;
   });
+  const previewVisualClips = useMemo(() => {
+    const previewIds = new Set(activeVisualClips.map((clip) => clip.id));
+    for (const from of clips) {
+      const transition = from.transitionOut;
+      if (transition?.type !== "cross-dissolve") continue;
+      const to = clips.find((clip) => clip.id === transition.toClipId);
+      if (!to) continue;
+      const start = to.timelineStart - transition.durationSeconds / 2;
+      const end = to.timelineStart + transition.durationSeconds / 2;
+      if (playhead < start || playhead >= end) continue;
+      previewIds.add(from.id);
+      previewIds.add(to.id);
+    }
+    return clips
+      .filter((clip) => previewIds.has(clip.id))
+      .filter((clip) => {
+        const source = media.find((item) => item.id === clip.mediaId);
+        const track = tracks.find((item) => item.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
+        const kind = getTimelineClipKind(clip, source);
+        return source && (kind === "video" || kind === "image") && track?.visible !== false;
+      })
+      .sort((a, b) =>
+        orderedTracks.findIndex((track) => track.id === (a.trackId ?? DEFAULT_VIDEO_TRACK_ID)) -
+        orderedTracks.findIndex((track) => track.id === (b.trackId ?? DEFAULT_VIDEO_TRACK_ID)) ||
+        a.timelineStart - b.timelineStart
+      );
+  }, [activeVisualClips, clips, media, orderedTracks, playhead, tracks]);
   const activeAudioClips = activeClips.filter((clip) => {
     const track = tracks.find((item) => item.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
     const source = media.find((item) => item.id === clip.mediaId);
@@ -2502,22 +2519,86 @@ export default function App() {
   function trimEnd() {
     trimSelectedTimelineItems("end");
   }
-  function applySelectedTransition() {
-    const pair = getAdjacentClipPair(
-      clipsRef.current,
-      selectedClipIds.length ? selectedClipIds : selectedClipId ? [selectedClipId] : [],
-    );
+  function selectClipTransition(fromClipId: string) {
+    const from = clipsRef.current.find((clip) => clip.id === fromClipId);
+    if (!from?.transitionOut) return;
+    setSelectedTransitionFromClipId(fromClipId);
+    setTransitionDuration(from.transitionOut.durationSeconds);
+  }
+
+  function updateSelectedClipTransition() {
+    const from = clipsRef.current.find((clip) => clip.id === selectedTransitionFromClipId);
+    const transition = from?.transitionOut;
+    if (!from || !transition) return;
+    try {
+      commitClips(setClipTransition(
+        clipsRef.current,
+        from.id,
+        transition.toClipId,
+        transition.type,
+        transitionDuration,
+      ));
+      setMessage(`${transition.type === "cross-dissolve" ? "Dissolve" : "Fade Through Black"} duration updated.`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not update this transition.");
+    }
+  }
+
+  function isVisualTransitionPair(pair: [TimelineClip, TimelineClip], trackId: string) {
+    const track = tracksRef.current.find((item) => item.id === trackId);
+    return (track?.kind === "video" || track?.kind === "overlay") && pair.every((clip) => {
+      const source = mediaRef.current.find((item) => item.id === clip.mediaId);
+      return source && getTimelineClipKind(clip, source) !== "audio";
+    });
+  }
+
+  function getTransitionDropPair(trackId: string, clientX: number, trackElement: HTMLElement) {
+    const localX = clientX - trackElement.getBoundingClientRect().left;
+    const timelineTime = timelinePixelsToTime(localX, timelinePixelsPerSecond);
+    const tolerance = Math.max(0.15, Math.min(0.65, 18 / timelinePixelsPerSecond));
+    const pair = getAdjacentClipPairAtTime(clipsRef.current, trackId, timelineTime, tolerance);
+    return pair && isVisualTransitionPair(pair, trackId) ? pair : null;
+  }
+
+  function handleTransitionDragOver(event: ReactDragEvent<HTMLDivElement>, trackId: string) {
+    if (!Array.from(event.dataTransfer.types).includes("application/x-easyvideocut-transition")) return;
+    const pair = getTransitionDropPair(trackId, event.clientX, event.currentTarget);
     if (!pair) {
-      setMessage("Select two adjacent clips on the same visual track to add a transition.");
+      setTransitionDropTarget(null);
       return;
     }
-    if (pair.some((clip) => {
-      const source = mediaRef.current.find((item) => item.id === clip.mediaId);
-      const track = tracksRef.current.find((item) => item.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
-      return !source || (track?.kind !== "video" && track?.kind !== "overlay") ||
-        getTimelineClipKind(clip, source) === "audio";
-    })) {
-      setMessage("Transitions can only be applied to video or image clips.");
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    const next = {
+      trackId,
+      fromClipId: pair[0].id,
+      toClipId: pair[1].id,
+      cutTime: pair[1].timelineStart,
+    };
+    setTransitionDropTarget((current) =>
+      current?.trackId === next.trackId &&
+      current.fromClipId === next.fromClipId &&
+      current.toClipId === next.toClipId
+        ? current
+        : next
+    );
+  }
+
+  function handleTransitionDragLeave(event: ReactDragEvent<HTMLDivElement>) {
+    const related = event.relatedTarget;
+    if (related instanceof Node && event.currentTarget.contains(related)) return;
+    setTransitionDropTarget(null);
+  }
+
+  function handleTransitionDrop(event: ReactDragEvent<HTMLDivElement>, trackId: string) {
+    const value = event.dataTransfer.getData("application/x-easyvideocut-transition");
+    if (!isClipTransitionType(value)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const pair = getTransitionDropPair(trackId, event.clientX, event.currentTarget);
+    setTransitionDropTarget(null);
+    if (!pair) {
+      setMessage("Drop the transition directly on the join between two adjacent visual clips.");
       return;
     }
     try {
@@ -2525,16 +2606,19 @@ export default function App() {
         clipsRef.current,
         pair[0].id,
         pair[1].id,
-        "dip-black",
+        value,
         transitionDuration,
       ));
-      setMessage("Fade Through Black transition applied.");
+      setSelectedTransitionFromClipId(pair[0].id);
+      setMessage(`${value === "cross-dissolve" ? "Dissolve" : "Fade Through Black"} added between clips.`);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not apply this transition.");
+      setMessage(error instanceof Error ? error.message : "Could not add this transition.");
     }
   }
+
   function deleteClipTransition(fromClipId: string) {
     commitClips(removeClipTransition(clipsRef.current, fromClipId));
+    if (selectedTransitionFromClipId === fromClipId) setSelectedTransitionFromClipId(null);
     setMessage("Transition removed.");
   }
 
@@ -2617,17 +2701,22 @@ export default function App() {
           try { element.currentTime = targetTime; } catch { /* wait for metadata */ }
         }
         void element.play().catch(() => setMessage(`Could not play audio on ${track.name}.`));
-      } else if (clipKind === "video") {
-        const element = videoRefs.current.get(clip.id);
-        if (!element) continue;
-        if (Math.abs(element.currentTime - targetTime) > 0.75) {
-          try { element.currentTime = targetTime; } catch { /* wait for metadata */ }
-        }
-        void element.play().catch(() => {
-          setMessage(`Could not play video on ${track.name}.`);
-          setPlaying(false);
-        });
       }
+    }
+    for (const clip of previewVisualClips) {
+      const item = mediaRef.current.find((source) => source.id === clip.mediaId);
+      const track = tracksRef.current.find((candidate) => candidate.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
+      if (!item || !track || getTimelineClipKind(clip, item) !== "video") continue;
+      const element = videoRefs.current.get(clip.id);
+      if (!element) continue;
+      const targetTime = getClipPreviewSourceTime(clip, clipsRef.current, time, item.durationSeconds);
+      if (Math.abs(element.currentTime - targetTime) > 0.75) {
+        try { element.currentTime = targetTime; } catch { /* wait for metadata */ }
+      }
+      void element.play().catch(() => {
+        setMessage(`Could not play video on ${track.name}.`);
+        setPlaying(false);
+      });
     }
     setPlaying(true);
   }
@@ -2656,25 +2745,29 @@ export default function App() {
         if (element.paused) {
           void element.play().catch(() => setMessage(`Could not play audio on ${track.name}.`));
         }
-      } else if (clipKind === "video") {
-        const element = videoRefs.current.get(clip.id);
-        if (!element) continue;
-        if (!playing) {
-          element.pause();
-          continue;
-        }
-        if (Math.abs(element.currentTime - targetTime) > 0.75) {
-          try { element.currentTime = targetTime; } catch { /* wait for metadata */ }
-        }
-        if (element.paused) {
-          void element.play().catch(() => {
-            setMessage(`Could not play video on ${track.name}.`);
-            setPlaying(false);
-          });
-        }
       }
     }
-  }, [activeClips, playhead, playing, media, tracks]);
+    for (const clip of previewVisualClips) {
+      const item = mediaRef.current.find((source) => source.id === clip.mediaId);
+      const track = tracksRef.current.find((candidate) => candidate.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
+      const element = videoRefs.current.get(clip.id);
+      if (!item || !track || !element || getTimelineClipKind(clip, item) !== "video") continue;
+      if (!playing) {
+        element.pause();
+        continue;
+      }
+      const targetTime = getClipPreviewSourceTime(clip, clipsRef.current, playhead, item.durationSeconds);
+      if (Math.abs(element.currentTime - targetTime) > 0.75) {
+        try { element.currentTime = targetTime; } catch { /* wait for metadata */ }
+      }
+      if (element.paused) {
+        void element.play().catch(() => {
+          setMessage(`Could not play video on ${track.name}.`);
+          setPlaying(false);
+        });
+      }
+    }
+  }, [activeClips, previewVisualClips, playhead, playing, media, tracks]);
 
   useEffect(() => {
     if (!isTauri()) {
@@ -3318,13 +3411,13 @@ export default function App() {
           <TransitionsWorkspace
             clips={clips}
             media={media.map((item) => ({ id: item.id, fileName: item.fileName }))}
-            canApply={selectedTransitionPairIsVisual}
-            selectedPairLabel={selectedTransitionPairLabel}
-            hasSelectedTransition={selectedPairHasTransition}
+            selectedTransitionFromClipId={selectedTransitionFromClipId}
             durationSeconds={transitionDuration}
             onDurationChange={setTransitionDuration}
-            onApply={applySelectedTransition}
+            onSelect={selectClipTransition}
+            onUpdate={updateSelectedClipTransition}
             onRemove={deleteClipTransition}
+            onPresetDragEnd={() => setTransitionDropTarget(null)}
           />
         )}
         <div
@@ -3354,7 +3447,7 @@ export default function App() {
 
           <div className="preview-stage">
             <div ref={previewFrameRef} className={`video-frame ratio-${ratio.replace(":", "-")}`}>
-              {activeVisualClips.length ? activeVisualClips.map((clip) => {
+              {previewVisualClips.length ? previewVisualClips.map((clip) => {
                 const item = media.find((source) => source.id === clip.mediaId);
                 if (!item) return null;
                 const clipKind = getTimelineClipKind(clip, item);
@@ -3362,6 +3455,7 @@ export default function App() {
                   ? previewTransformDraft.crop
                   : clip.crop ?? DEFAULT_CROP_TRANSFORM;
                 const trackOrder = orderedTracks.findIndex((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
+                const transitionPreview = getClipTransitionPreviewState(clips, clip.id, playhead);
                 if (clipKind === "image") {
                   const overlay = previewTransformDraft?.clipId === clip.id
                     ? previewTransformDraft.overlay
@@ -3387,6 +3481,8 @@ export default function App() {
                       objectFit: "contain",
                       objectPosition: "center",
                       transform: getCropCssTransform(clipCrop),
+                      opacity: transitionPreview?.role === "incoming" ? transitionPreview.progress : undefined,
+                      transition: transitionPreview?.role === "incoming" ? "opacity 30ms linear" : undefined,
                     }}
                   />;
                 }
@@ -3408,6 +3504,8 @@ export default function App() {
                     objectFit: clipCrop.fitMode === "fit" ? "contain" : "cover",
                     objectPosition: getCropObjectPosition(clipCrop),
                     transform: getCropCssTransform(clipCrop),
+                    opacity: transitionPreview?.role === "incoming" ? transitionPreview.progress : undefined,
+                    transition: transitionPreview?.role === "incoming" ? "opacity 30ms linear" : undefined,
                   }}
                   onPointerDown={(event) => beginPreviewTransform(event, clip, "move")}
                   onPointerMove={(event) => movePreviewTransform(event, clip)}
@@ -3415,7 +3513,7 @@ export default function App() {
                   onPointerCancel={(event) => finishPreviewTransform(event, clip)}
                   onClick={() => { setSelectedClipId(clip.id); setSelectedClipIds([clip.id]); setSelectedCaptionId(null); setSelectedCaptionIds([]); }}
                   onLoadedMetadata={(event) => {
-                    const target = clip.sourceStart + Math.max(0, playhead - clip.timelineStart);
+                    const target = getClipPreviewSourceTime(clip, clipsRef.current, playhead, item.durationSeconds);
                     try { event.currentTarget.currentTime = target; } catch { /* metadata just loaded */ }
                     if (playing) void event.currentTarget.play().catch(() => setPlaying(false));
                   }}
@@ -3854,6 +3952,9 @@ export default function App() {
                   setMessage("Selection cleared.");
                   updatePlayheadFromTrackPointer(event.clientX, event.currentTarget.getBoundingClientRect().left);
                 }}
+                onDragOver={(event) => handleTransitionDragOver(event, track.id)}
+                onDragLeave={handleTransitionDragLeave}
+                onDrop={(event) => handleTransitionDrop(event, track.id)}
               >
                 <>
                 {captionDragPreview?.targetTrackId === track.id
@@ -3955,6 +4056,40 @@ export default function App() {
                   onPointerCancel={finishClipResize} onClick={(event) => event.stopPropagation()} />
                 </button>;
                 })}
+                {displayClips.flatMap((from) => {
+                  const transition = from.transitionOut;
+                  if (!transition) return [];
+                  const to = displayClips.find((clip) => clip.id === transition.toClipId);
+                  if (!to) return [];
+                  const width = Math.max(22, timelineTimeToPixels(transition.durationSeconds, timelinePixelsPerSecond));
+                  const left = timelineTimeToPixels(to.timelineStart, timelinePixelsPerSecond) - width / 2;
+                  return [<button
+                    key={`transition-${from.id}`}
+                    type="button"
+                    className={selectedTransitionFromClipId === from.id
+                      ? "timeline-transition-block selected"
+                      : "timeline-transition-block"}
+                    style={{ left: `${left}px`, width: `${width}px` }}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      selectClipTransition(from.id);
+                    }}
+                    title={`${transition.type === "cross-dissolve" ? "Dissolve" : "Fade Through Black"} · ${transition.durationSeconds.toFixed(2)} seconds · Select to edit`}
+                    aria-label={`Edit ${transition.type === "cross-dissolve" ? "Dissolve" : "Fade Through Black"} transition`}
+                  >
+                    <span>{transition.type === "cross-dissolve" ? "⇄" : "◐"}</span>
+                    {width >= 52 && <small>{transition.durationSeconds.toFixed(1)}s</small>}
+                  </button>];
+                })}
+                {transitionDropTarget?.trackId === track.id && (() => {
+                  const width = Math.max(26, timelineTimeToPixels(transitionDuration, timelinePixelsPerSecond));
+                  const left = timelineTimeToPixels(transitionDropTarget.cutTime, timelinePixelsPerSecond) - width / 2;
+                  return <div
+                    className="transition-drop-preview"
+                    style={{ left: `${left}px`, width: `${width}px` }}
+                    aria-hidden="true"
+                  />;
+                })()}
               </div>
               </div>;
             })}

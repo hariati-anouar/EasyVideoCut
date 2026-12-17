@@ -60,7 +60,11 @@ export interface TimelineClip {
   overlay?: ImageOverlayTransform;
 }
 
-export type ClipTransitionType = "dip-black";
+export type ClipTransitionType = "cross-dissolve" | "dip-black";
+
+export function isClipTransitionType(value: unknown): value is ClipTransitionType {
+  return value === "cross-dissolve" || value === "dip-black";
+}
 
 export interface ClipTransition {
   toClipId: string;
@@ -79,7 +83,7 @@ export function isClipTransition(value: unknown): value is ClipTransition {
   const transition = value as Record<string, unknown>;
   return typeof transition.toClipId === "string" &&
     transition.toClipId.length > 0 &&
-    transition.type === "dip-black" &&
+    isClipTransitionType(transition.type) &&
     typeof transition.durationSeconds === "number" &&
     Number.isFinite(transition.durationSeconds) &&
     transition.durationSeconds >= MIN_TRANSITION_DURATION_SECONDS &&
@@ -111,6 +115,85 @@ export function getAdjacentClipPair(
   return [earlier, later];
 }
 
+/** Find the closest touching pair on a track to a dragged transition's drop point. */
+export function getAdjacentClipPairAtTime(
+  clips: readonly TimelineClip[],
+  trackId: string,
+  timelineTime: number,
+  toleranceSeconds = 0.3,
+): [TimelineClip, TimelineClip] | null {
+  if (!Number.isFinite(timelineTime) || !Number.isFinite(toleranceSeconds) || toleranceSeconds < 0) {
+    return null;
+  }
+  const sameTrack = clips
+    .filter((clip) => (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === trackId)
+    .sort((a, b) => a.timelineStart - b.timelineStart || a.id.localeCompare(b.id));
+
+  let closest: [TimelineClip, TimelineClip] | null = null;
+  let closestDistance = Number.POSITIVE_INFINITY;
+  for (let index = 0; index < sameTrack.length - 1; index += 1) {
+    const earlier = sameTrack[index]!;
+    const later = sameTrack[index + 1]!;
+    if (Math.abs(getClipEnd(earlier) - later.timelineStart) > TRANSITION_ADJACENCY_TOLERANCE_SECONDS) continue;
+    const distance = Math.abs(timelineTime - later.timelineStart);
+    if (distance <= toleranceSeconds && distance < closestDistance) {
+      closest = [earlier, later];
+      closestDistance = distance;
+    }
+  }
+  return closest;
+}
+
+export interface ClipTransitionPreviewState {
+  type: "cross-dissolve";
+  role: "outgoing" | "incoming";
+  progress: number;
+}
+
+/** Return the blend role and progress for a clip while a cross dissolve is playing. */
+export function getClipTransitionPreviewState(
+  clips: readonly TimelineClip[],
+  clipId: string,
+  timelineTime: number,
+): ClipTransitionPreviewState | null {
+  if (!Number.isFinite(timelineTime)) return null;
+  for (const from of clips) {
+    const transition = from.transitionOut;
+    if (!transition || transition.type !== "cross-dissolve" || !isClipTransition(transition)) continue;
+    const to = clips.find((candidate) => candidate.id === transition.toClipId);
+    if (!to) continue;
+    const half = transition.durationSeconds / 2;
+    const start = to.timelineStart - half;
+    const end = to.timelineStart + half;
+    if (timelineTime < start || timelineTime >= end) continue;
+    const progress = Math.max(0, Math.min(1, (timelineTime - start) / transition.durationSeconds));
+    if (clipId === from.id) return { type: "cross-dissolve", role: "outgoing", progress };
+    if (clipId === to.id) return { type: "cross-dissolve", role: "incoming", progress };
+  }
+  return null;
+}
+
+/**
+ * Map a clip to its source time for preview. During a cross dissolve, use
+ * available source handles outside the selected range and clamp to the file.
+ */
+export function getClipPreviewSourceTime(
+  clip: TimelineClip,
+  clips: readonly TimelineClip[],
+  timelineTime: number,
+  mediaDurationSeconds?: number,
+): number {
+  const target = clip.sourceStart + timelineTime - clip.timelineStart;
+  const transitionState = getClipTransitionPreviewState(clips, clip.id, timelineTime);
+  if (!transitionState) {
+    return Math.max(clip.sourceStart, Math.min(clip.sourceEnd, target));
+  }
+  const mediaEnd = Number.isFinite(mediaDurationSeconds)
+    ? Math.max(0, (mediaDurationSeconds ?? 0) - 0.001)
+    : Math.max(clip.sourceEnd, target);
+  return Math.max(0, Math.min(mediaEnd, target));
+}
+
 /** Apply or update a transition without changing clip positions or source ranges. */
 export function setClipTransition(
   clips: readonly TimelineClip[],
@@ -119,7 +202,7 @@ export function setClipTransition(
   type: ClipTransitionType,
   durationSeconds: number,
 ): TimelineClip[] {
-  if (type !== "dip-black") throw new RangeError("Choose a supported transition.");
+  if (!isClipTransitionType(type)) throw new RangeError("Choose a supported transition.");
   if (
     !Number.isFinite(durationSeconds) ||
     durationSeconds < MIN_TRANSITION_DURATION_SECONDS ||
@@ -207,7 +290,7 @@ export function getTransitionBlackOpacity(
   let remainingTransparency = 1;
   for (const from of clips) {
     const transition = from.transitionOut;
-    if (!transition || !isClipTransition(transition)) continue;
+    if (!transition || transition.type !== "dip-black" || !isClipTransition(transition)) continue;
     const to = clips.find((clip) => clip.id === transition.toClipId);
     if (!to) continue;
     const halfDuration = transition.durationSeconds / 2;
