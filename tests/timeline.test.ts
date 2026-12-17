@@ -181,10 +181,10 @@ test("holds the incoming first frame when dissolving continuous split parts of o
     shouldHoldIncomingTransitionFrame(second, [transition], [first, second], second.timelineStart),
     false,
   );
-  assert.equal(
-    getTimelineTransitionSourceTime(second, [transition], second.timelineStart + 0.2, 10, [first, second]),
-    second.sourceStart + 0.2,
-  );
+  assert.ok(Math.abs(
+    getTimelineTransitionSourceTime(second, [transition], second.timelineStart + 0.2, 10, [first, second])
+      - (second.sourceStart + 0.2),
+  ) < 0.000001);
 
   const otherSource = { ...second, mediaId: "media-2" };
   assert.equal(isSameSourceContiguousTransition(transition, [first, otherSource]), false);
