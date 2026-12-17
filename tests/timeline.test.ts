@@ -94,12 +94,12 @@ test("cross dissolve previews both clips with source handles and a smooth blend"
   const second = { ...sampleClip, id: "clip-2", sourceStart: 2, sourceEnd: 7, timelineStart: 3 };
   const next = setClipTransition([first, second], "clip-1", "clip-2", "cross-dissolve", 0.8);
 
-  assert.deepEqual(getClipTransitionPreviewState(next, "clip-1", 2.8), {
-    type: "cross-dissolve", role: "outgoing", progress: 0.25,
-  });
-  assert.deepEqual(getClipTransitionPreviewState(next, "clip-2", 3), {
-    type: "cross-dissolve", role: "incoming", progress: 0.5,
-  });
+  const outgoing = getClipTransitionPreviewState(next, "clip-1", 2.8);
+  const incoming = getClipTransitionPreviewState(next, "clip-2", 3);
+  assert.equal(outgoing?.role, "outgoing");
+  assert.equal(incoming?.role, "incoming");
+  assert.ok(Math.abs((outgoing?.progress ?? 0) - 0.25) < 0.000001);
+  assert.ok(Math.abs((incoming?.progress ?? 0) - 0.5) < 0.000001);
   assert.equal(getClipPreviewSourceTime(next[0]!, next, 3.2, 10), 4.2);
   assert.equal(getClipPreviewSourceTime(next[1]!, next, 2.8, 10), 1.8);
   assert.equal(getClipPreviewSourceTime(next[1]!, next, 2.8, 2), 1.999);

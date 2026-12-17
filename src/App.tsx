@@ -2524,6 +2524,7 @@ export default function App() {
     if (!from?.transitionOut) return;
     setSelectedTransitionFromClipId(fromClipId);
     setTransitionDuration(from.transitionOut.durationSeconds);
+    setWorkspaceTab("transitions");
   }
 
   function updateSelectedClipTransition() {
@@ -2610,6 +2611,7 @@ export default function App() {
         transitionDuration,
       ));
       setSelectedTransitionFromClipId(pair[0].id);
+      setWorkspaceTab("transitions");
       setMessage(`${value === "cross-dissolve" ? "Dissolve" : "Fade Through Black"} added between clips.`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not add this transition.");
@@ -3155,6 +3157,7 @@ export default function App() {
             id: item.id,
             path: item.path,
             kind: item.kind,
+            durationSeconds: item.durationSeconds,
           })),
           clips: clipsRef.current.map((clip) => {
             const track = tracksRef.current.find((item) => item.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));

@@ -24,6 +24,8 @@ pub struct MediaInput {
     pub id: String,
     pub path: String,
     pub kind: String,
+    #[serde(default)]
+    pub duration_seconds: Option<f64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -254,6 +256,7 @@ pub fn export_timeline(request: ExportRequest) -> Result<ExportResult, String> {
             id: source.id.clone(),
             path: canonical.to_string_lossy().to_string(),
             kind: source.kind.clone(),
+            duration_seconds: source.duration_seconds,
         });
     }
 
@@ -649,17 +652,28 @@ fn build_filter_graph(
             } else {
                 0.0
             };
+            let media_duration = source.duration_seconds
+                .filter(|value| value.is_finite() && *value >= 0.0);
+            let incoming_source_extension = incoming_half.min(clip.source_start.max(0.0));
+            let incoming_padding = (incoming_half - incoming_source_extension).max(0.0);
+            let available_after_source = media_duration
+                .map(|value| (value - clip.source_end).max(0.0))
+                .unwrap_or(0.0);
+            let outgoing_source_extension = outgoing_half.min(available_after_source);
+            let outgoing_padding = (outgoing_half - outgoing_source_extension).max(0.0);
+            let source_trim_start = (clip.source_start - incoming_source_extension).max(0.0);
+            let source_trim_end = clip.source_end + outgoing_source_extension;
             let overlay_start = clip.timeline_start - incoming_half;
             let overlay_end = clip.timeline_start + duration + outgoing_half;
-            let padding = match (incoming_half > 0.0, outgoing_half > 0.0) {
+            let padding = match (incoming_padding > 0.0, outgoing_padding > 0.0) {
                 (true, true) => format!(
-                    "tpad=start_mode=clone:start_duration={incoming_half:.6}:stop_mode=clone:stop_duration={outgoing_half:.6},"
+                    "tpad=start_mode=clone:start_duration={incoming_padding:.6}:stop_mode=clone:stop_duration={outgoing_padding:.6},"
                 ),
                 (true, false) => format!(
-                    "tpad=start_mode=clone:start_duration={incoming_half:.6},"
+                    "tpad=start_mode=clone:start_duration={incoming_padding:.6},"
                 ),
                 (false, true) => format!(
-                    "tpad=stop_mode=clone:stop_duration={outgoing_half:.6},"
+                    "tpad=stop_mode=clone:stop_duration={outgoing_padding:.6},"
                 ),
                 (false, false) => String::new(),
             };
@@ -672,7 +686,7 @@ fn build_filter_graph(
             if source.kind == "image" {
                 let image_filter = build_image_overlay_filter(clip, width, height);
                 filters.push(format!(
-                    "[{input_index}:v:0]trim=duration={duration:.6},{padding}setpts=PTS-STARTPTS+{overlay_start:.6}/TB,{image_filter},format=rgba{alpha_fade}[v{index}]"
+                    "[{input_index}:v:0]trim=start={source_trim_start:.6}:end={source_trim_end:.6},{padding}setpts=PTS-STARTPTS+{overlay_start:.6}/TB,{image_filter},format=rgba{alpha_fade}[v{index}]"
                 ));
                 filters.push(format!(
                     "{current}[v{index}]overlay=x=(main_w-overlay_w)*{:.4}+main_w*{:.4}:y=(main_h-overlay_h)*{:.4}+main_h*{:.4}:format=auto:eof_action=pass:shortest=0:enable='between(t,{overlay_start:.6},{overlay_end:.6})'{next}",
@@ -684,8 +698,7 @@ fn build_filter_graph(
             } else {
                 let crop = build_video_filter(clip, width, height);
                 filters.push(format!(
-                    "[{input_index}:v:0]trim=start={:.6}:end={:.6},{padding}setpts=PTS-STARTPTS+{overlay_start:.6}/TB,{crop},format=rgba{alpha_fade}[v{index}]",
-                    clip.source_start, clip.source_end
+                    "[{input_index}:v:0]trim=start={source_trim_start:.6}:end={source_trim_end:.6},{padding}setpts=PTS-STARTPTS+{overlay_start:.6}/TB,{crop},format=rgba{alpha_fade}[v{index}]"
                 ));
                 filters.push(format!(
                     "{current}[v{index}]overlay=0:0:format=auto:eof_action=pass:shortest=0:enable='between(t,{overlay_start:.6},{overlay_end:.6})'{next}"
@@ -880,7 +893,12 @@ mod tests {
     use super::*;
 
     fn media(kind: &str) -> MediaInput {
-        MediaInput { id: "source-1".to_string(), path: "source.mp4".to_string(), kind: kind.to_string() }
+        MediaInput {
+            id: "source-1".to_string(),
+            path: "source.mp4".to_string(),
+            kind: kind.to_string(),
+            duration_seconds: Some(100.0),
+        }
     }
 
     fn segment() -> SegmentExport {
@@ -1135,8 +1153,10 @@ mod tests {
         second.source_end = 5.0;
         second.timeline_start = 5.0;
 
+        let mut source = media("video");
+        source.duration_seconds = Some(5.0);
         let graph = build_filter_graph(
-            &[media("video")],
+            &[source],
             &[first, second],
             1920,
             1080,
