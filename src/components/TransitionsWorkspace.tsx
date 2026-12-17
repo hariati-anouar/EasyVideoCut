@@ -1,3 +1,4 @@
+import type { PointerEvent as ReactPointerEvent } from "react";
 import type { ClipTransitionType, TimelineClip, TimelineTransition } from "../core/timeline.ts";
 type TransitionMedia = { id: string; fileName: string };
 type Preset = { type: ClipTransitionType; name: string; description: string; symbol: string; defaultDuration: number };
@@ -5,7 +6,8 @@ type Props = {
   clips: TimelineClip[]; transitions: TimelineTransition[]; media: TransitionMedia[];
   selectedTransitionId: string | null; durationSeconds: number;
   onDurationChange: (value: number) => void; onSelect: (id: string) => void;
-  onUpdate: () => void; onRemove: (id: string) => void; onPresetDragEnd: () => void;
+  onUpdate: () => void; onRemove: (id: string) => void;
+  onPresetPointerDown: (event: ReactPointerEvent<HTMLButtonElement>, type: ClipTransitionType, durationSeconds: number) => void;
 };
 const MIME = "application/x-easyvideocut-transition";
 const PRESETS: Preset[] = [
@@ -14,7 +16,7 @@ const PRESETS: Preset[] = [
 ];
 const nameOf = (type: ClipTransitionType) => type === "cross-dissolve" ? "Dissolve" : "Fade Through Black";
 export default function TransitionsWorkspace({
-  clips,transitions,media,selectedTransitionId,durationSeconds,onDurationChange,onSelect,onUpdate,onRemove,onPresetDragEnd,
+  clips,transitions,media,selectedTransitionId,durationSeconds,onDurationChange,onSelect,onUpdate,onRemove,onPresetPointerDown,
 }: Props) {
   const items = transitions.map((transition) => {
     const from=clips.find(c=>c.id===transition.fromClipId),to=clips.find(c=>c.id===transition.toClipId);
@@ -24,18 +26,17 @@ export default function TransitionsWorkspace({
   const selected=items.find(item=>item.id===selectedTransitionId);
   return <aside className="sidebar transitions-sidebar">
     <div className="media-library-heading"><div><div className="section-heading">TRANSITIONS</div>
-      <span className="media-library-subtitle">Drop a preset anywhere on a video track; it snaps to the nearest cut</span></div><span className="media-count">{items.length}</span></div>
+      <span className="media-library-subtitle">Press and drag a preset onto a video track</span></div><span className="media-count">{items.length}</span></div>
     <div className="transition-library-heading"><span className="inspector-label">BASIC</span><span className="transition-drag-hint">DRAG TO TIMELINE</span></div>
     <div className="transition-preset-list">{PRESETS.map(preset=><button key={preset.type} type="button"
-      className="transition-preset" draggable
-      onDragStart={event=>{onDurationChange(preset.defaultDuration);event.dataTransfer.setData(MIME,preset.type);event.dataTransfer.setData("text/plain",`easyvideocut-transition:${preset.type}`);event.dataTransfer.effectAllowed="copy";event.currentTarget.classList.add("dragging");}}
-      onDragEnd={event=>{event.currentTarget.classList.remove("dragging");onPresetDragEnd();}}
+      className="transition-preset" draggable={false}
+      onPointerDown={event=>onPresetPointerDown(event,preset.type,preset.defaultDuration)}
       onClick={()=>onDurationChange(preset.defaultDuration)} title={`Drag ${preset.name} to a cut`}>
       <span className="transition-preset-preview" aria-hidden="true">{preset.symbol}</span>
       <span className="transition-preset-copy"><strong>{preset.name}</strong><small>{preset.description}</small></span>
       <span className="transition-drag-grip" aria-hidden="true">⠿</span>
     </button>)}</div>
-    <p className="transition-description">Drop anywhere on a video track to apply the transition at the nearest cut between adjacent clips. On the timeline, drag the transition block to another cut, or drag either edge to change its duration. Clips stay in place.</p>
+    <p className="transition-description">Drag onto a video track to apply the transition at the nearest cut between adjacent clips. On the timeline, drag the transition block to another cut, or drag either edge to change its duration. Clips stay in place.</p>
     {selected&&<div className="inspector-section transition-controls">
       <div className="inspector-label">SELECTED TRANSITION</div><strong className="transition-selected-name">{nameOf(selected.type)}</strong>
       <span className="transition-selected-pair">{selected.fromName} → {selected.toName}</span>

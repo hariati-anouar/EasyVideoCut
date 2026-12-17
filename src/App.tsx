@@ -1,7 +1,7 @@
 import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 import {
   findClipAtTimelineTime,
   getClipDuration,
@@ -36,7 +36,6 @@ import {
   getTimelineTransitionSourceTime,
   getTimelineTransitionBlackOpacity,
   normalizeTimelineTransitions,
-  isClipTransitionType,
   DEFAULT_TRANSITION_DURATION_SECONDS,
   getImageOverlayPositionPercent,
   snapImageOverlayOffsetToCenter,
@@ -170,6 +169,7 @@ type CaptionResizeDrag = { captionId: string; edge: "start" | "end"; startX: num
 type CaptionFontSizeDrag = { startX: number; startY: number; styleIds: string[]; initialSizes: Record<string, number>; moved: boolean };
 type TimelineHistorySnapshot = { clips: TimelineClip[]; transitions: TimelineTransition[]; captions: CaptionCue[]; captionStyles: CaptionStyle[] };
 type TimelineTransitionDrag = { transitionId: string; mode: "move" | "resize"; edge?: "start" | "end"; startX: number; initial: TimelineTransition; next: TimelineTransition | null; moved: boolean; };
+type TransitionPresetDrag = { type: ClipTransitionType; durationSeconds: number; pointerId: number; startX: number; startY: number; moved: boolean; sourceElement: HTMLButtonElement; };
 type PreviewTransformDraft = {
   clipId: string;
   crop: CropTransform;
@@ -383,6 +383,7 @@ export default function App() {
   const suppressTimelineClickRef = useRef(false);
   const suppressTransitionClickRef = useRef(false);
   const transitionDragRef = useRef<TimelineTransitionDrag | null>(null);
+  const transitionPresetDragRef = useRef<TransitionPresetDrag | null>(null);
   const mediaRef = useRef<MediaItem[]>([]);
   const clipsRef = useRef<TimelineClip[]>([]);
   const transitionsRef = useRef<TimelineTransition[]>([]);
@@ -2705,68 +2706,121 @@ export default function App() {
     return pair && isVisualTransitionPair(pair, trackId) ? pair : null;
   }
 
-  function handleTransitionDragOver(event: ReactDragEvent<HTMLDivElement>, trackId: string) {
-    const types = Array.from(event.dataTransfer.types);
-    const isTransitionDrag =
-      types.includes("application/x-easyvideocut-transition") || types.includes("text/plain");
-    if (!isTransitionDrag) return;
-
-    // Accept the drag over the whole track. Requiring the pointer to be within
-    // a few pixels of a cut makes Chromium show the forbidden-drop cursor.
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "copy";
-
-    const pair = getTransitionDropPair(trackId, event.clientX, event.currentTarget);
-    if (!pair) {
-      setTransitionDropTarget(null);
-      return;
-    }
-    const next = {
-      trackId,
-      fromClipId: pair[0].id,
-      toClipId: pair[1].id,
-      cutTime: pair[1].timelineStart,
-    };
-    setTransitionDropTarget((current) =>
-      current?.trackId === next.trackId &&
-      current.fromClipId === next.fromClipId &&
-      current.toClipId === next.toClipId
-        ? current
-        : next
+  function resolveTransitionDropAtPoint(clientX: number, clientY: number) {
+    const trackElements = Array.from(
+      document.querySelectorAll<HTMLElement>(".track-content[data-track-id]"),
     );
+    const trackElement = trackElements.find((element) => {
+      const bounds = element.getBoundingClientRect();
+      return clientX >= bounds.left && clientX <= bounds.right
+        && clientY >= bounds.top && clientY <= bounds.bottom;
+    });
+    const trackId = trackElement?.dataset.trackId;
+    if (!trackElement || !trackId) return null;
+    const pair = getTransitionDropPair(trackId, clientX, trackElement);
+    if (!pair) return null;
+    return {
+      target: {
+        trackId,
+        fromClipId: pair[0].id,
+        toClipId: pair[1].id,
+        cutTime: pair[1].timelineStart,
+      },
+      pair,
+    };
   }
 
-  function handleTransitionDragLeave(event: ReactDragEvent<HTMLDivElement>) {
-    const related = event.relatedTarget;
-    if (related instanceof Node && event.currentTarget.contains(related)) return;
-    setTransitionDropTarget(null);
-  }
-
-  function handleTransitionDrop(event: ReactDragEvent<HTMLDivElement>, trackId: string) {
-    const customValue = event.dataTransfer.getData("application/x-easyvideocut-transition");
-    const plainValue = event.dataTransfer.getData("text/plain");
-    const fallbackValue = plainValue.startsWith("easyvideocut-transition:")
-      ? plainValue.slice("easyvideocut-transition:".length)
-      : "";
-    const value = isClipTransitionType(customValue) ? customValue : fallbackValue;
-    if (!isClipTransitionType(value)) return;
+  function beginTransitionPresetDrag(
+    event: ReactPointerEvent<HTMLButtonElement>,
+    type: ClipTransitionType,
+    durationSeconds: number,
+  ) {
+    if (event.button !== 0 || !event.isPrimary) return;
     event.preventDefault();
     event.stopPropagation();
-    const pair = getTransitionDropPair(trackId, event.clientX, event.currentTarget);
+
+    const sourceElement = event.currentTarget;
+    sourceElement.classList.add("dragging");
+    setTransitionDuration(durationSeconds);
     setTransitionDropTarget(null);
-    if (!pair) {
-      setMessage("Drop the transition directly on the join between two adjacent visual clips.");
-      return;
-    }
-    try {
-      const nextTransition = createTimelineTransition(pair, value, transitionDuration, makeId());
-      commitTransitions([...transitionsRef.current, nextTransition]);
-      setSelectedTransitionId(nextTransition.id);
-      setWorkspaceTab("transitions");
-      setMessage(`${value === "cross-dissolve" ? "Dissolve" : "Fade Through Black"} added between clips.`);
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not add this transition.");
-    }
+    transitionPresetDragRef.current = {
+      type,
+      durationSeconds,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      moved: false,
+      sourceElement,
+    };
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", handleMove, true);
+      window.removeEventListener("pointerup", handleUp, true);
+      window.removeEventListener("pointercancel", handleCancel, true);
+      window.removeEventListener("blur", handleBlur);
+      sourceElement.classList.remove("dragging");
+      transitionPresetDragRef.current = null;
+      setTransitionDropTarget(null);
+    };
+
+    const handleMove = (pointerEvent: PointerEvent) => {
+      const drag = transitionPresetDragRef.current;
+      if (!drag || drag.pointerId !== pointerEvent.pointerId) return;
+      if (!drag.moved && Math.hypot(
+        pointerEvent.clientX - drag.startX,
+        pointerEvent.clientY - drag.startY,
+      ) < 4) return;
+
+      drag.moved = true;
+      const resolved = resolveTransitionDropAtPoint(pointerEvent.clientX, pointerEvent.clientY);
+      setTransitionDropTarget(resolved?.target ?? null);
+    };
+
+    const handleUp = (pointerEvent: PointerEvent) => {
+      const drag = transitionPresetDragRef.current;
+      if (!drag || drag.pointerId !== pointerEvent.pointerId) return;
+      const didMove = drag.moved;
+      const resolved = didMove
+        ? resolveTransitionDropAtPoint(pointerEvent.clientX, pointerEvent.clientY)
+        : null;
+      cleanup();
+      if (!didMove) return;
+
+      if (!resolved) {
+        setMessage("Drop the transition over a video track, near a cut between two adjacent clips.");
+        return;
+      }
+
+      try {
+        const nextTransition = createTimelineTransition(
+          resolved.pair,
+          drag.type,
+          drag.durationSeconds,
+          makeId(),
+        );
+        commitTransitions([...transitionsRef.current, nextTransition]);
+        setSelectedTransitionId(nextTransition.id);
+        setWorkspaceTab("transitions");
+        setMessage(`${drag.type === "cross-dissolve" ? "Dissolve" : "Fade Through Black"} added between clips.`);
+      } catch (error) {
+        setMessage(error instanceof Error ? error.message : "Could not add this transition.");
+      }
+    };
+
+    const handleCancel = (pointerEvent: PointerEvent) => {
+      const drag = transitionPresetDragRef.current;
+      if (!drag || drag.pointerId !== pointerEvent.pointerId) return;
+      cleanup();
+    };
+
+    const handleBlur = () => {
+      if (transitionPresetDragRef.current?.pointerId === event.pointerId) cleanup();
+    };
+
+    window.addEventListener("pointermove", handleMove, true);
+    window.addEventListener("pointerup", handleUp, true);
+    window.addEventListener("pointercancel", handleCancel, true);
+    window.addEventListener("blur", handleBlur);
   }
 
   function deleteTimelineTransition(transitionId: string) {
@@ -3577,7 +3631,7 @@ export default function App() {
             onSelect={selectTimelineTransition}
             onUpdate={updateSelectedTimelineTransition}
             onRemove={deleteTimelineTransition}
-            onPresetDragEnd={() => setTransitionDropTarget(null)}
+            onPresetPointerDown={beginTransitionPresetDrag}
           />
         )}
         <div
@@ -4114,9 +4168,6 @@ export default function App() {
                   setMessage("Selection cleared.");
                   updatePlayheadFromTrackPointer(event.clientX, event.currentTarget.getBoundingClientRect().left);
                 }}
-                onDragOver={(event) => handleTransitionDragOver(event, track.id)}
-                onDragLeave={handleTransitionDragLeave}
-                onDrop={(event) => handleTransitionDrop(event, track.id)}
               >
                 <>
                 {captionDragPreview?.targetTrackId === track.id

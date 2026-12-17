@@ -619,3 +619,6 @@
 .timeline-transition-block{touch-action:none;user-select:none}
 .transition-block-icon{font-size:10px;font-weight:800;line-height:1;pointer-events:none}
 .timeline-transition-block small{pointer-events:none}
+
+
+.transition-preset{touch-action:none}
