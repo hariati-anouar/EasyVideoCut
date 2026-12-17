@@ -1088,6 +1088,7 @@ export default function App() {
       }
       commitClips([...clipsRef.current, clip]);
       setSelectedClipId(clip.id);
+    setSelectedTransitionId(null);
       setSelectedClipIds([clip.id]);
       setMessage(`${fileName} added to ${track.name}.`);
 
@@ -1120,6 +1121,7 @@ export default function App() {
     };
     commitClips([...clipsRef.current, clip]);
     setSelectedClipId(clip.id);
+    setSelectedTransitionId(null);
     setSelectedClipIds([clip.id]);
     setPlayhead(timelineStart);
     setMessage(`Added another ${item.kind} clip from ${item.fileName} to ${track.name}.`);
@@ -1724,6 +1726,7 @@ export default function App() {
       moved: false,
     };
     setSelectedClipId(clip.id);
+    setSelectedTransitionId(null);
     setSelectedClipIds(clipIds);
     setSelectedCaptionId(null);
     setSelectedCaptionIds([]);
@@ -1996,6 +1999,7 @@ export default function App() {
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
     setSelectedCaptionId(caption.id);
+    setSelectedTransitionId(null);
     setSelectedCaptionIds([caption.id]);
     setSelectedClipId(null);
     setSelectedClipIds([]);
@@ -2117,6 +2121,7 @@ export default function App() {
       ...(initialCaptions.length ? ["caption"] : []),
     ]);
     setSelectedClipId(clip.id);
+    setSelectedTransitionId(null);
     setSelectedClipIds(groupClips.map((item) => item.id));
     if (!keepGroup) {
       setSelectedCaptionId(null);
@@ -2298,6 +2303,7 @@ export default function App() {
         : `Moved ${drag.clipIds.length} clip${drag.clipIds.length === 1 ? "" : "s"}${drag.captionIds.length ? ` and ${drag.captionIds.length} subtitles` : ""} together to ${tracksRef.current.find((track) => track.id === targetTrackId)?.name ?? "the selected track"}.`);
     } else {
       setSelectedClipId(clip.id);
+    setSelectedTransitionId(null);
       setSelectedClipIds(drag.clipIds);
     }
     clipDragRef.current = null;
@@ -2335,6 +2341,7 @@ export default function App() {
       moved: false,
     };
     setSelectedClipId(clip.id);
+    setSelectedTransitionId(null);
     setSelectedClipIds([clip.id]);
     setSelectedCaptionId(null);
     setSelectedCaptionIds([]);
@@ -3612,7 +3619,8 @@ export default function App() {
                     onPointerMove={(event) => movePreviewTransform(event, clip)}
                     onPointerUp={(event) => finishPreviewTransform(event, clip)}
                     onPointerCancel={(event) => finishPreviewTransform(event, clip)}
-                    onClick={() => { setSelectedClipId(clip.id); setSelectedClipIds([clip.id]); setSelectedCaptionId(null); setSelectedCaptionIds([]); }}
+                    onClick={() => { setSelectedClipId(clip.id);
+    setSelectedTransitionId(null); setSelectedClipIds([clip.id]); setSelectedCaptionId(null); setSelectedCaptionIds([]); }}
                     style={{
                       zIndex: orderedTracks.length - trackOrder + 1,
                       display: isTrackVisible(clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) ? undefined : "none",
@@ -3653,7 +3661,8 @@ export default function App() {
                   onPointerMove={(event) => movePreviewTransform(event, clip)}
                   onPointerUp={(event) => finishPreviewTransform(event, clip)}
                   onPointerCancel={(event) => finishPreviewTransform(event, clip)}
-                  onClick={() => { setSelectedClipId(clip.id); setSelectedClipIds([clip.id]); setSelectedCaptionId(null); setSelectedCaptionIds([]); }}
+                  onClick={() => { setSelectedClipId(clip.id);
+    setSelectedTransitionId(null); setSelectedClipIds([clip.id]); setSelectedCaptionId(null); setSelectedCaptionIds([]); }}
                   onLoadedMetadata={(event) => {
                     const target = getTimelineTransitionSourceTime(clip, transitionsRef.current, playhead, item.durationSeconds);
                     try { event.currentTarget.currentTime = target; } catch { /* metadata just loaded */ }
