@@ -1,7 +1,13 @@
-import { MAX_IMAGE_OVERLAY_OFFSET_PERCENT, MAX_IMAGE_OVERLAY_SCALE, MIN_IMAGE_OVERLAY_SCALE } from "./timeline.ts";
+import {
+  isClipTransition,
+  normalizeClipTransitions,
+  MAX_IMAGE_OVERLAY_OFFSET_PERCENT,
+  MAX_IMAGE_OVERLAY_SCALE,
+  MIN_IMAGE_OVERLAY_SCALE,
+  type TimelineClip,
+} from "./timeline.ts";
 import { CAPTION_STYLE_PRESETS, DEFAULT_CAPTION_STYLE_ID } from "./captions.ts";
 import type { CaptionCue, CaptionStyle } from "./captions.ts";
-import type { TimelineClip } from "./timeline.ts";
 import { MAX_CROP_ZOOM } from "./crop.ts";
 import type { CropTransform } from "./crop.ts";
 import type {
@@ -244,7 +250,8 @@ export function parseProjectDocument(serialized: string): ProjectDocument {
   value.tracks = normalizedTimeline.tracks;
   value.clips = normalizedTimeline.clips;
   const tracks = normalizedTimeline.tracks;
-  const clips = normalizedTimeline.clips;
+  const clips = normalizeClipTransitions(normalizedTimeline.clips);
+  value.clips = clips;
   const captions = value.captions as CaptionCue[];
   const mediaIds = new Set(media.map((item) => item.id));
   const trackIds = new Set(tracks.map((item) => item.id));
@@ -437,6 +444,7 @@ function isTimelineClip(value: unknown): value is TimelineClip {
     value.timelineStart >= 0 &&
     (value.trackId === undefined || typeof value.trackId === "string") &&
     (value.audioEnabled === undefined || typeof value.audioEnabled === "boolean") &&
+    (value.transitionOut === undefined || isClipTransition(value.transitionOut)) &&
     (value.crop === undefined || isCropTransform(value.crop)) &&
     (value.overlay === undefined || isImageOverlayTransform(value.overlay))
   );

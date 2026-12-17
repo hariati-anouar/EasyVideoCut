@@ -29,6 +29,14 @@ pub struct MediaInput {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SegmentExport {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub transition_to_clip_id: Option<String>,
+    #[serde(default)]
+    pub transition_type: Option<String>,
+    #[serde(default)]
+    pub transition_duration_seconds: Option<f64>,
     pub media_id: String,
     pub track_id: String,
     #[serde(default = "default_video_track_kind")]
@@ -449,6 +457,58 @@ fn validate_request(request: &ExportRequest) -> Result<(), String> {
             has_visual = true;
         }
     }
+    let mut incoming_transition_targets = HashSet::new();
+    for clip in &request.clips {
+        match clip.transition_to_clip_id.as_deref() {
+            Some(target_id) => {
+                if clip.id.is_empty() || !incoming_transition_targets.insert(target_id.to_string()) {
+                    return Err("Every transition must have a unique source and destination clip.".to_string());
+                }
+                if clip.transition_type.as_deref() != Some("dip-black") {
+                    return Err("A transition has an unsupported type.".to_string());
+                }
+                let duration = clip.transition_duration_seconds
+                    .ok_or_else(|| "A transition is missing its duration.".to_string())?;
+                if !duration.is_finite() || !(0.1..=4.0).contains(&duration) {
+                    return Err("Transition duration must be between 0.1 and 4 seconds.".to_string());
+                }
+                let target = request.clips.iter().find(|candidate| candidate.id == target_id)
+                    .ok_or_else(|| "A transition references a missing next clip.".to_string())?;
+                if target.id.is_empty()
+                    || target.track_id != clip.track_id
+                    || target.track_kind != clip.track_kind
+                    || !["video", "overlay"].contains(&clip.track_kind.as_str())
+                    || (clip.source_end - clip.source_start) < duration / 2.0
+                    || (target.source_end - target.source_start) < duration / 2.0
+                    || (clip.timeline_start + clip.source_end - clip.source_start - target.timeline_start).abs() > 0.025
+                {
+                    return Err("A transition must connect adjacent visual clips on the same track.".to_string());
+                }
+                let next_on_track = request.clips.iter()
+                    .filter(|candidate| candidate.track_id == clip.track_id && candidate.id != clip.id)
+                    .filter(|candidate| candidate.timeline_start >= clip.timeline_start)
+                    .min_by(|a, b| a.timeline_start.total_cmp(&b.timeline_start));
+                if next_on_track.map(|candidate| candidate.id.as_str()) != Some(target_id) {
+                    return Err("A transition must connect neighboring clips on the same track.".to_string());
+                }
+            }
+            None if clip.transition_type.is_some() || clip.transition_duration_seconds.is_some() => {
+                return Err("A transition is missing its destination clip.".to_string());
+            }
+            None => {}
+        }
+    }
+    for clip in &request.clips {
+        let incoming_duration = request.clips.iter()
+            .find(|candidate| candidate.transition_to_clip_id.as_deref() == Some(clip.id.as_str()))
+            .and_then(|candidate| candidate.transition_duration_seconds)
+            .unwrap_or_default();
+        let outgoing_duration = clip.transition_duration_seconds.unwrap_or_default();
+        if (incoming_duration + outgoing_duration) / 2.0 > clip.source_end - clip.source_start + 0.000001 {
+            return Err("Incoming and outgoing transitions overlap inside a clip.".to_string());
+        }
+    }
+
     if request.mode == "video" && !has_visual {
         return Err("Add at least one video or image clip before exporting a video.".to_string());
     }
@@ -605,10 +665,39 @@ fn build_filter_graph(
         if visual_clips.is_empty() {
             video_label = Some("[base]".to_string());
         } else {
-            let last = visual_clips.len() - 1;
-            filters.push(format!("{current}null[vout]"));
+            let mut composite = current;
+            let mut transition_sources: Vec<&SegmentExport> = clips.iter()
+                .filter(|clip| clip.video_enabled && clip.transition_to_clip_id.is_some())
+                .filter(|clip| {
+                    match clip.transition_to_clip_id.as_deref() {
+                        Some(target_id) => clips.iter().any(|target| target.id == target_id && target.video_enabled),
+                        None => false,
+                    }
+                })
+                .collect();
+            transition_sources.sort_by(|a, b| a.timeline_start.total_cmp(&b.timeline_start));
+            for (index, outgoing) in transition_sources.iter().enumerate() {
+                let target_id = outgoing.transition_to_clip_id.as_deref().unwrap();
+                let target = clips.iter().find(|clip| clip.id == target_id)
+                    .ok_or_else(|| "A transition references a missing next clip.".to_string())?;
+                let total = outgoing.transition_duration_seconds.unwrap_or_default();
+                let half = total / 2.0;
+                let cut = target.timeline_start;
+                let start = cut - half;
+                let mask = format!("[transition-mask{index}]");
+                let next = format!("[transitioned{index}]");
+                filters.push(format!(
+                    "color=c=black@0.0:s={}x{}:r={}:d={total_duration:.6},format=rgba,fade=t=in:st={start:.6}:d={half:.6}:alpha=1,fade=t=out:st={cut:.6}:d={half:.6}:alpha=1{mask}",
+                    width, height, format_fps(fps)
+                ));
+                filters.push(format!(
+                    "{composite}{mask}overlay=0:0:format=auto:eof_action=pass:shortest=0{next}"
+                ));
+                composite = next;
+            }
+            filters.push(format!("{composite}null[vout]"));
             video_label = Some("[vout]".to_string());
-            debug_assert!(last < MAX_TIMELINE_CLIPS);
+            debug_assert!(visual_clips.len() <= MAX_TIMELINE_CLIPS);
         }
     }
 
@@ -761,6 +850,10 @@ mod tests {
 
     fn segment() -> SegmentExport {
         SegmentExport {
+            id: "test-clip".to_string(),
+            transition_to_clip_id: None,
+            transition_type: None,
+            transition_duration_seconds: None,
             media_id: "source-1".to_string(),
             track_id: "video-1".to_string(),
             track_kind: "video".to_string(),
@@ -956,6 +1049,40 @@ mod tests {
         assert!(graph.graph.contains("amix=inputs=1"));
     }
 
+
+    #[test]
+    fn adds_a_full_frame_fade_through_black_between_adjacent_clips() {
+        let mut first = segment();
+        first.id = "first".to_string();
+        first.source_start = 0.0;
+        first.source_end = 5.0;
+        first.transition_to_clip_id = Some("second".to_string());
+        first.transition_type = Some("dip-black".to_string());
+        first.transition_duration_seconds = Some(0.6);
+
+        let mut second = segment();
+        second.id = "second".to_string();
+        second.source_start = 5.0;
+        second.source_end = 10.0;
+        second.timeline_start = 5.0;
+
+        let graph = build_filter_graph(
+            &[media("video")],
+            &[first, second],
+            1920,
+            1080,
+            30.0,
+            10.0,
+            &HashSet::new(),
+            true,
+        ).expect("transition filter graph");
+
+        assert!(graph.graph.contains("color=c=black@0.0:s=1920x1080"));
+        assert!(graph.graph.contains("fade=t=in:st=4.700000:d=0.300000:alpha=1"));
+        assert!(graph.graph.contains("fade=t=out:st=5.000000:d=0.300000:alpha=1"));
+        assert!(graph.graph.contains("overlay=0:0:format=auto"));
+    }
+
     #[test]
     fn parses_common_frame_rate_values() {
         assert_eq!(parse_frame_rate("30000/1001"), Some(30000.0 / 1001.0));
@@ -1029,6 +1156,10 @@ mod rotation_filter_tests {
 
     fn segment() -> SegmentExport {
         SegmentExport {
+            id: "test-clip".to_string(),
+            transition_to_clip_id: None,
+            transition_type: None,
+            transition_duration_seconds: None,
             media_id: "source-1".to_string(),
             track_id: "video-1".to_string(),
             track_kind: "video".to_string(),
@@ -1054,6 +1185,10 @@ mod rotation_filter_tests {
     #[test]
     fn applies_clockwise_rotation_before_video_scaling() {
         let mut value = SegmentExport {
+            id: "test-clip".to_string(),
+            transition_to_clip_id: None,
+            transition_type: None,
+            transition_duration_seconds: None,
             media_id: "source-1".to_string(),
             track_id: "video-1".to_string(),
             track_kind: "video".to_string(),
@@ -1083,6 +1218,10 @@ mod rotation_filter_tests {
     #[test]
     fn places_reduced_fit_frames_on_the_canvas_without_stretching() {
         let mut value = SegmentExport {
+            id: "test-clip".to_string(),
+            transition_to_clip_id: None,
+            transition_type: None,
+            transition_duration_seconds: None,
             media_id: "source-1".to_string(),
             track_id: "video-1".to_string(),
             track_kind: "video".to_string(),
@@ -1127,6 +1266,10 @@ mod rotation_filter_tests {
     #[test]
     fn applies_rotation_to_transparent_image_overlays() {
         let mut value = SegmentExport {
+            id: "test-clip".to_string(),
+            transition_to_clip_id: None,
+            transition_type: None,
+            transition_duration_seconds: None,
             media_id: "source-1".to_string(),
             track_id: "overlay-1".to_string(),
             track_kind: "overlay".to_string(),

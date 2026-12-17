@@ -32,6 +32,12 @@ import {
   resizeClipEndAtTime,
   getClipDuration,
   getClipEnd,
+  getAdjacentClipPair,
+  setClipTransition,
+  removeClipTransition,
+  normalizeClipTransitions,
+  getTransitionBlackOpacity,
+  DEFAULT_TRANSITION_DURATION_SECONDS,
   snapTimeToPoints,
   snapClipStartTime,
   type TimelineClip,
@@ -45,6 +51,64 @@ const sampleClip: TimelineClip = {
   sourceEnd: 12,
   timelineStart: 0,
 };
+
+
+test("creates a dip-to-black transition between two adjacent clips", () => {
+  const first = { ...sampleClip, sourceStart: 0, sourceEnd: 4, timelineStart: 0 };
+  const second = { ...sampleClip, id: "clip-2", sourceStart: 4, sourceEnd: 8, timelineStart: 4 };
+  const pair = getAdjacentClipPair([first, second], ["clip-2", "clip-1"]);
+  assert.deepEqual(pair?.map((clip) => clip.id), ["clip-1", "clip-2"]);
+
+  const next = setClipTransition([first, second], "clip-1", "clip-2", "dip-black", DEFAULT_TRANSITION_DURATION_SECONDS);
+  assert.deepEqual(next[0]?.transitionOut, {
+    toClipId: "clip-2",
+    type: "dip-black",
+    durationSeconds: 0.6,
+  });
+  assert.equal(next[0]?.timelineStart, 0);
+  assert.equal(next[1]?.timelineStart, 4);
+  assert.equal(getTransitionBlackOpacity(next, 3.7), 0);
+  assert.ok(Math.abs(getTransitionBlackOpacity(next, 3.85) - 0.5) < 0.000001);
+  assert.equal(getTransitionBlackOpacity(next, 4), 1);
+  assert.ok(Math.abs(getTransitionBlackOpacity(next, 4.15) - 0.5) < 0.000001);
+  assert.equal(getTransitionBlackOpacity(next, 4.3), 0);
+});
+
+test("only allows transitions between immediate neighbors on the same track", () => {
+  const first = { ...sampleClip, sourceStart: 0, sourceEnd: 2, timelineStart: 0 };
+  const middle = { ...sampleClip, id: "clip-2", sourceStart: 0, sourceEnd: 2, timelineStart: 2, trackId: "video-1" };
+  const last = { ...sampleClip, id: "clip-3", sourceStart: 0, sourceEnd: 2, timelineStart: 4, trackId: "video-1" };
+  const otherTrack = { ...last, id: "clip-4", trackId: "video-2" };
+  assert.equal(getAdjacentClipPair([first, middle, last], ["clip-1", "clip-3"]), null);
+  assert.equal(getAdjacentClipPair([first, otherTrack], ["clip-1", "clip-4"]), null);
+  assert.equal(getAdjacentClipPair([first, { ...middle, timelineStart: 2.1 }], ["clip-1", "clip-2"]), null);
+  assert.throws(() => setClipTransition([first, middle, last], "clip-1", "clip-3", "dip-black", 0.6), /adjacent clips/);
+});
+
+test("removes transitions when neighboring clips are moved apart or deleted", () => {
+  const first = {
+    ...sampleClip,
+    sourceStart: 0,
+    sourceEnd: 2,
+    timelineStart: 0,
+    transitionOut: { toClipId: "clip-2", type: "dip-black" as const, durationSeconds: 0.6 },
+  };
+  const second = { ...sampleClip, id: "clip-2", sourceStart: 0, sourceEnd: 2, timelineStart: 2 };
+  assert.equal(normalizeClipTransitions([first, { ...second, timelineStart: 3 }])[0]?.transitionOut, undefined);
+  assert.equal(normalizeClipTransitions([first])[0]?.transitionOut, undefined);
+  assert.equal(removeClipTransition([first, second], "clip-1")[0]?.transitionOut, undefined);
+});
+
+test("prevents incoming and outgoing transitions from overlapping inside a short middle clip", () => {
+  const first = { ...sampleClip, sourceStart: 0, sourceEnd: 2, timelineStart: 0 };
+  const middle = { ...sampleClip, id: "clip-2", sourceStart: 0, sourceEnd: 0.5, timelineStart: 2 };
+  const last = { ...sampleClip, id: "clip-3", sourceStart: 0, sourceEnd: 2, timelineStart: 2.5 };
+  const incoming = setClipTransition([first, middle, last], "clip-1", "clip-2", "dip-black", 0.6);
+  assert.throws(
+    () => setClipTransition(incoming, "clip-2", "clip-3", "dip-black", 0.6),
+    /overlap inside this clip/,
+  );
+});
 
 test("splits a clip into two matching source ranges", () => {
   const result = splitClip(sampleClip, 4);

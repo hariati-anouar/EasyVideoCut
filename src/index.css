@@ -504,3 +504,32 @@
 .caption-timeline-time{color:#ffd0a8}
 .caption-resize-handle{background:#ffc08a}
 .caption-drop-preview{border-color:#e6a16c;background:#98552a55;color:#fff0e3}
+
+
+/* Timeline transitions */
+.transitions-sidebar{display:flex;flex-direction:column;gap:12px}
+.transition-preset-card{display:flex;align-items:center;gap:10px;padding:11px;border:1px solid #49436f;background:linear-gradient(135deg,#282638,#20232c);border-radius:9px}
+.transition-preset-icon{width:34px;height:34px;flex:0 0 34px;border-radius:8px;background:#39344f;color:#c2b8ff;display:grid;place-items:center;font-size:22px}
+.transition-preset-copy{display:flex;flex-direction:column;gap:4px;min-width:0}
+.transition-preset-copy strong{font-size:11px;color:#eceaff}
+.transition-preset-copy span{font-size:9px;color:#9290a5}
+.transition-preset-tag{margin-left:auto;color:#9c93d9;font-size:8px;letter-spacing:1px;font-weight:700}
+.transition-description{margin:0 2px 6px;color:#8d93a2;font-size:10px;line-height:1.6}
+.transition-controls{padding:12px 10px;background:#1d2028;border:1px solid #303541;border-radius:8px}
+.transition-controls .range-control{margin:10px 0 14px}
+.transition-selection{display:flex;flex-direction:column;gap:6px;padding:10px 0;border-top:1px solid #303541}
+.transition-selection strong{font-size:10px;line-height:1.5;color:#e0e2eb;overflow-wrap:anywhere}
+.transition-selection small{color:#828999;font-size:9px;line-height:1.5}
+.transition-apply-button{margin-top:4px}
+.transition-applied-section{margin-top:4px}
+.transition-applied-list{display:flex;flex-direction:column;gap:7px}
+.transition-applied-item{display:flex;align-items:center;gap:8px;padding:9px;border:1px solid #303541;background:#20232c;border-radius:7px}
+.transition-applied-copy{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
+.transition-applied-copy strong,.transition-applied-copy span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px}
+.transition-applied-copy strong{color:#dcd8ff}
+.transition-applied-copy span{color:#9298a6}
+.transition-applied-copy small{color:#777f90;font-size:8px}
+.transition-remove-button{border:1px solid #4a3c46;background:#2c242c;color:#dca6ad;border-radius:5px;padding:6px 8px;font-size:9px}
+.transition-remove-button:hover{background:#3a2a35;border-color:#805363}
+.transition-empty{padding:12px 9px;border:1px dashed #363b48;border-radius:7px;color:#858c9b;font-size:10px;line-height:1.6}
+.preview-transition-overlay{border-radius:6px}

@@ -47,7 +47,8 @@ A feature is not considered complete until it works end-to-end, including save/r
 - [ ] Bundle or provision FFmpeg/FFprobe automatically for supported desktop targets.
 - [ ] Show export progress, allow cancellation, and report failures clearly.
 - [ ] Add audio volume, mute, fade-in/fade-out, and waveform display.
-- [ ] Add transitions and fade effects.
+- [x] Add Fade Through Black transitions between adjacent clips, including project save/reopen, preview, and export.
+- [ ] Add more transition types and standalone fade effects.
 
 ## Milestone 5 — Desktop and mobile delivery
 - [ ] Complete manual Windows testing of all media types, layers, project save/reopen, and export codecs.

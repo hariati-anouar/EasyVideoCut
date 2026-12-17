@@ -44,6 +44,67 @@ test("normalizes legacy mixed-media tracks and preserves extracted video audio l
   assert.equal(extractedAudio.mediaId, "video");
 });
 
+
+test("saves and restores a clip transition in the project file", () => {
+  const project = createEmptyProject("Transition round trip", "transition-project");
+  project.media = [{ id: "source", fileName: "scene.mp4", durationSeconds: 8, kind: "video", sourcePath: "C:/media/scene.mp4" }];
+  project.tracks = [{ id: "video-track", name: "Video 1", kind: "video" }];
+  project.clips = [
+    {
+      id: "first",
+      mediaId: "source",
+      trackId: "video-track",
+      sourceStart: 0,
+      sourceEnd: 4,
+      timelineStart: 0,
+      transitionOut: { toClipId: "second", type: "dip-black", durationSeconds: 0.6 },
+    },
+    {
+      id: "second",
+      mediaId: "source",
+      trackId: "video-track",
+      sourceStart: 4,
+      sourceEnd: 8,
+      timelineStart: 4,
+    },
+  ];
+
+  const parsed = parseProjectDocument(serializeProjectDocument(project));
+  assert.deepEqual(parsed.clips[0]?.transitionOut, {
+    toClipId: "second",
+    type: "dip-black",
+    durationSeconds: 0.6,
+  });
+});
+
+test("drops a saved transition when its clips are no longer adjacent", () => {
+  const project = createEmptyProject("Stale transition", "stale-transition-project");
+  project.media = [{ id: "source", fileName: "scene.mp4", durationSeconds: 8, kind: "video", sourcePath: "C:/media/scene.mp4" }];
+  project.tracks = [{ id: "video-track", name: "Video 1", kind: "video" }];
+  project.clips = [
+    {
+      id: "first",
+      mediaId: "source",
+      trackId: "video-track",
+      sourceStart: 0,
+      sourceEnd: 2,
+      timelineStart: 0,
+      transitionOut: { toClipId: "second", type: "dip-black", durationSeconds: 0.6 },
+    },
+    {
+      id: "second",
+      mediaId: "source",
+      trackId: "video-track",
+      sourceStart: 2,
+      sourceEnd: 4,
+      timelineStart: 3,
+    },
+  ];
+
+  const parsed = parseProjectDocument(serializeProjectDocument(project));
+  assert.equal(parsed.clips[0]?.transitionOut, undefined);
+});
+
 test("creates a predictable empty project document", () => {
   const project = createEmptyProject(
     "Test edit",

@@ -30,6 +30,12 @@ import {
   MIN_IMAGE_OVERLAY_SCALE,
   MAX_IMAGE_OVERLAY_SCALE,
   extractAudioFromClip,
+  getAdjacentClipPair,
+  setClipTransition,
+  removeClipTransition,
+  normalizeClipTransitions,
+  getTransitionBlackOpacity,
+  DEFAULT_TRANSITION_DURATION_SECONDS,
   getImageOverlayPositionPercent,
   snapImageOverlayOffsetToCenter,
   type ImageOverlayTransform,
@@ -79,6 +85,7 @@ import {
   type CaptionCue,
   type CaptionStyle,
 } from "./core/captions";
+import TransitionsWorkspace from "./components/TransitionsWorkspace";
 import CaptionsWorkspace, {
   type CaptionModelOption,
   type CaptionPanelSection,
@@ -390,7 +397,8 @@ export default function App() {
   const [selectedCaptionId, setSelectedCaptionId] = useState<string | null>(null);
   const [selectedCaptionIds, setSelectedCaptionIds] = useState<string[]>([]);
   const [styleEditingScope, setStyleEditingScope] = useState<"all" | "selected">("all");
-  const [workspaceTab, setWorkspaceTab] = useState<"media" | "captions">("media");
+  const [workspaceTab, setWorkspaceTab] = useState<"media" | "captions" | "transitions">("media");
+  const [transitionDuration, setTransitionDuration] = useState(DEFAULT_TRANSITION_DURATION_SECONDS);
   const [captionSection, setCaptionSection] = useState<CaptionPanelSection>("captions");
   const [defaultCaptionStyleId, setDefaultCaptionStyleId] = useState(DEFAULT_CAPTION_STYLE_ID);
   const [draggedClipId, setDraggedClipId] = useState<string | null>(null);
@@ -470,6 +478,27 @@ export default function App() {
   const selectedCaptionCount = selectedCaptionIds.length || (selectedCaption ? 1 : 0);
   const selectedMedia = selectedClip ? media.find((item) => item.id === selectedClip.mediaId) ?? null : null;
   const selectedClipKind = selectedClip ? getTimelineClipKind(selectedClip, selectedMedia ?? undefined) : null;
+  const transitionSelectionIds = selectedClipIds.length
+    ? selectedClipIds
+    : selectedClipId ? [selectedClipId] : [];
+  const selectedTransitionPair = getAdjacentClipPair(clips, transitionSelectionIds);
+  const selectedTransitionPairIsVisual = Boolean(selectedTransitionPair?.every((clip) => {
+    const source = media.find((item) => item.id === clip.mediaId);
+    const track = tracks.find((item) => item.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
+    return source && (track?.kind === "video" || track?.kind === "overlay") &&
+      getTimelineClipKind(clip, source) !== "audio";
+  }));
+  const selectedTransitionPairLabel = selectedTransitionPair
+    ? selectedTransitionPair.map((clip) => media.find((item) => item.id === clip.mediaId)?.fileName ?? "Clip").join(" → ")
+    : null;
+  const selectedPairHasTransition = Boolean(
+    selectedTransitionPair &&
+    selectedTransitionPair[0].transitionOut?.toClipId === selectedTransitionPair[1].id,
+  );
+  const visibleTransitionClips = clips.filter((clip) =>
+    tracks.find((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.visible !== false
+  );
+  const transitionBlackOpacity = getTransitionBlackOpacity(visibleTransitionClips, playhead);
   const crop = selectedClip?.crop ?? DEFAULT_CROP_TRANSFORM;
   const orderedTracks = useMemo(() => orderTracksForTimelineLayers(tracks), [tracks]);
   const timelineTracks = useMemo(() => {
@@ -774,8 +803,9 @@ export default function App() {
     setMessage(`${track.name} deleted.`);
   }
   function syncClips(next: TimelineClip[]) {
-    clipsRef.current = next;
-    setClips(next);
+    const normalized = normalizeClipTransitions(next);
+    clipsRef.current = normalized;
+    setClips(normalized);
   }
   function syncCaptions(next: CaptionCue[]) {
     captionsRef.current = next;
@@ -2472,6 +2502,42 @@ export default function App() {
   function trimEnd() {
     trimSelectedTimelineItems("end");
   }
+  function applySelectedTransition() {
+    const pair = getAdjacentClipPair(
+      clipsRef.current,
+      selectedClipIds.length ? selectedClipIds : selectedClipId ? [selectedClipId] : [],
+    );
+    if (!pair) {
+      setMessage("Select two adjacent clips on the same visual track to add a transition.");
+      return;
+    }
+    if (pair.some((clip) => {
+      const source = mediaRef.current.find((item) => item.id === clip.mediaId);
+      const track = tracksRef.current.find((item) => item.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
+      return !source || (track?.kind !== "video" && track?.kind !== "overlay") ||
+        getTimelineClipKind(clip, source) === "audio";
+    })) {
+      setMessage("Transitions can only be applied to video or image clips.");
+      return;
+    }
+    try {
+      commitClips(setClipTransition(
+        clipsRef.current,
+        pair[0].id,
+        pair[1].id,
+        "dip-black",
+        transitionDuration,
+      ));
+      setMessage("Fade Through Black transition applied.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not apply this transition.");
+    }
+  }
+  function deleteClipTransition(fromClipId: string) {
+    commitClips(removeClipTransition(clipsRef.current, fromClipId));
+    setMessage("Transition removed.");
+  }
+
   function deleteSelectedClip() {
     const ids = new Set(selectedClipIds.length ? selectedClipIds : selectedClipId ? [selectedClipId] : []);
     if (!ids.size) return;
@@ -3020,6 +3086,10 @@ export default function App() {
               overlayPositionY: clip.overlay?.positionY ?? DEFAULT_IMAGE_OVERLAY.positionY,
               overlayOffsetX: clip.overlay?.offsetX ?? 0,
               overlayOffsetY: clip.overlay?.offsetY ?? 0,
+              id: clip.id,
+              transitionToClipId: clip.transitionOut?.toClipId ?? null,
+              transitionType: clip.transitionOut?.type ?? null,
+              transitionDurationSeconds: clip.transitionOut?.durationSeconds ?? null,
             };
           }),
           outputPath,
@@ -3118,8 +3188,13 @@ export default function App() {
           <button type="button" className={workspaceTab === "captions" ? "workspace-tab active" : "workspace-tab"} aria-current={workspaceTab === "captions" ? "page" : undefined} onClick={() => setWorkspaceTab("captions")}>
             <span className="workspace-tab-icon">◷</span> Captions
           </button>
-          <button type="button" className="workspace-tab" disabled title="Transitions are planned for a future update">
-            <span className="workspace-tab-icon">⇄</span> Transitions <small>Soon</small>
+          <button
+            type="button"
+            className={workspaceTab === "transitions" ? "workspace-tab active" : "workspace-tab"}
+            aria-current={workspaceTab === "transitions" ? "page" : undefined}
+            onClick={() => setWorkspaceTab("transitions")}
+          >
+            <span className="workspace-tab-icon">⇄</span> Transitions
           </button>
           <button type="button" className="workspace-tab" disabled title="Effects are planned for a future update">
             <span className="workspace-tab-icon">✧</span> Effects <small>Soon</small>
@@ -3188,7 +3263,7 @@ export default function App() {
             <input ref={fileInputRef} type="file" accept="video/*,image/*,audio/*" multiple hidden onChange={(event) => void importBrowserFiles(event.target.files)} />
           </div>
         </aside>
-        ) : (
+        ) : workspaceTab === "captions" ? (
           <CaptionsWorkspace
             section={captionSection}
             onSectionChange={setCaptionSection}
@@ -3239,12 +3314,24 @@ export default function App() {
             onDeleteStyle={deleteCaptionStyle}
             onUpdateStyle={updateCaptionStyle}
           />
+        ) : (
+          <TransitionsWorkspace
+            clips={clips}
+            media={media.map((item) => ({ id: item.id, fileName: item.fileName }))}
+            canApply={selectedTransitionPairIsVisual}
+            selectedPairLabel={selectedTransitionPairLabel}
+            hasSelectedTransition={selectedPairHasTransition}
+            durationSeconds={transitionDuration}
+            onDurationChange={setTransitionDuration}
+            onApply={applySelectedTransition}
+            onRemove={deleteClipTransition}
+          />
         )}
         <div
           className="panel-resize-handle"
           role="separator"
           aria-orientation="vertical"
-          aria-label={workspaceTab === "media" ? "Resize Media Library panel" : "Resize Text panel"}
+          aria-label={workspaceTab === "media" ? "Resize Media Library panel" : workspaceTab === "captions" ? "Resize Text panel" : "Resize Transitions panel"}
           aria-valuemin={155}
           aria-valuemax={480}
           aria-valuenow={mediaPanelWidth}
@@ -3347,6 +3434,18 @@ export default function App() {
                 <span>Import video, images, or audio to see them here</span>
                 <button onClick={() => void chooseMedia()}>Import media</button>
               </div>}
+              {transitionBlackOpacity > 0 && <div
+                className="preview-transition-overlay"
+                aria-hidden="true"
+                style={{
+                  position: "absolute",
+                  inset: 0,
+                  zIndex: orderedTracks.length + 1,
+                  pointerEvents: "none",
+                  backgroundColor: `rgba(0, 0, 0, ${transitionBlackOpacity})`,
+                  transition: "background-color 80ms linear",
+                }}
+              />}
               {activeCaptionCues.map((caption) => {
                 const style = getCaptionStyle(captionStyles, caption.styleId);
                 return <div
@@ -3633,7 +3732,7 @@ export default function App() {
       />
       <section className="timeline-panel" style={{ height: `${timelinePanelHeight}px` }}>
           <div className="timeline-header">
-            <div className="timeline-heading"><strong>Timeline</strong><span className="timeline-subtitle">{clips.length} clips · {captions.length} captions · {tracks.length} layers</span></div>
+            <div className="timeline-heading"><strong>Timeline</strong><span className="timeline-subtitle">{clips.length} clips · {captions.length} captions · {clips.filter((clip) => clip.transitionOut).length} transitions · {tracks.length} layers</span></div>
             <div className="timeline-edit-actions" aria-label="Timeline editing tools">
               <button type="button" onClick={undoTimeline} disabled={!historyState.canUndo} title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
               <button type="button" onClick={redoTimeline} disabled={!historyState.canRedo} title="Redo (Ctrl+Y)" aria-label="Redo">↷</button>

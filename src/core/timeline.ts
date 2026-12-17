@@ -54,8 +54,173 @@ export interface TimelineClip {
   trackId?: string;
   /** Whether this clip should play/export the source file's embedded audio. */
   audioEnabled?: boolean;
+  /** Optional transition from this clip to the next clip on the same track. */
+  transitionOut?: ClipTransition;
   crop?: CropTransform;
   overlay?: ImageOverlayTransform;
+}
+
+export type ClipTransitionType = "dip-black";
+
+export interface ClipTransition {
+  toClipId: string;
+  type: ClipTransitionType;
+  /** Total duration; half plays before and half after the cut. */
+  durationSeconds: number;
+}
+
+export const MIN_TRANSITION_DURATION_SECONDS = 0.1;
+export const MAX_TRANSITION_DURATION_SECONDS = 4;
+export const DEFAULT_TRANSITION_DURATION_SECONDS = 0.6;
+const TRANSITION_ADJACENCY_TOLERANCE_SECONDS = 0.025;
+
+export function isClipTransition(value: unknown): value is ClipTransition {
+  if (!value || typeof value !== "object") return false;
+  const transition = value as Record<string, unknown>;
+  return typeof transition.toClipId === "string" &&
+    transition.toClipId.length > 0 &&
+    transition.type === "dip-black" &&
+    typeof transition.durationSeconds === "number" &&
+    Number.isFinite(transition.durationSeconds) &&
+    transition.durationSeconds >= MIN_TRANSITION_DURATION_SECONDS &&
+    transition.durationSeconds <= MAX_TRANSITION_DURATION_SECONDS;
+}
+
+/** Return two selected clips in timeline order only when they touch on the same lane. */
+export function getAdjacentClipPair(
+  clips: readonly TimelineClip[],
+  selectedClipIds: readonly string[],
+): [TimelineClip, TimelineClip] | null {
+  if (selectedClipIds.length !== 2 || selectedClipIds[0] === selectedClipIds[1]) return null;
+  const first = clips.find((clip) => clip.id === selectedClipIds[0]);
+  const second = clips.find((clip) => clip.id === selectedClipIds[1]);
+  if (!first || !second) return null;
+  if ((first.trackId ?? DEFAULT_VIDEO_TRACK_ID) !== (second.trackId ?? DEFAULT_VIDEO_TRACK_ID)) return null;
+
+  const earlier = first.timelineStart <= second.timelineStart ? first : second;
+  const later = earlier.id === first.id ? second : first;
+  const sameTrack = clips
+    .filter((clip) => (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === (earlier.trackId ?? DEFAULT_VIDEO_TRACK_ID))
+    .sort((x, y) => x.timelineStart - y.timelineStart || x.id.localeCompare(y.id));
+  const earlierIndex = sameTrack.findIndex((clip) => clip.id === earlier.id);
+  if (
+    earlierIndex < 0 ||
+    sameTrack[earlierIndex + 1]?.id !== later.id ||
+    Math.abs(getClipEnd(earlier) - later.timelineStart) > TRANSITION_ADJACENCY_TOLERANCE_SECONDS
+  ) return null;
+  return [earlier, later];
+}
+
+/** Apply or update a transition without changing clip positions or source ranges. */
+export function setClipTransition(
+  clips: readonly TimelineClip[],
+  fromClipId: string,
+  toClipId: string,
+  type: ClipTransitionType,
+  durationSeconds: number,
+): TimelineClip[] {
+  if (type !== "dip-black") throw new RangeError("Choose a supported transition.");
+  if (
+    !Number.isFinite(durationSeconds) ||
+    durationSeconds < MIN_TRANSITION_DURATION_SECONDS ||
+    durationSeconds > MAX_TRANSITION_DURATION_SECONDS
+  ) throw new RangeError("Transition duration must be between 0.1 and 4 seconds.");
+
+  const pair = getAdjacentClipPair(clips, [fromClipId, toClipId]);
+  if (!pair || pair[0].id !== fromClipId || pair[1].id !== toClipId) {
+    throw new RangeError("A transition needs two adjacent clips on the same track.");
+  }
+  const [from, to] = pair;
+  const halfDuration = durationSeconds / 2;
+  if (halfDuration > getClipDuration(from) || halfDuration > getClipDuration(to)) {
+    throw new RangeError("The selected clips are too short for this transition duration.");
+  }
+  const incoming = clips.find((clip) => clip.transitionOut?.toClipId === fromClipId);
+  if (
+    incoming &&
+    ((incoming.transitionOut?.durationSeconds ?? 0) + durationSeconds) / 2 >
+      getClipDuration(from) + 0.000001
+  ) {
+    throw new RangeError("The incoming and outgoing transitions would overlap inside this clip.");
+  }
+  if (clips.some((clip) => clip.id !== fromClipId && clip.transitionOut?.toClipId === toClipId)) {
+    throw new RangeError("The next clip already has an incoming transition.");
+  }
+
+  return normalizeClipTransitions(clips.map((clip) => clip.id === fromClipId
+    ? { ...clip, transitionOut: { toClipId, type, durationSeconds } }
+    : { ...clip }));
+}
+
+/** Drop stale transitions after clips are moved, trimmed, split, or deleted. */
+export function normalizeClipTransitions(clips: readonly TimelineClip[]): TimelineClip[] {
+  const tracks = new Map<string, TimelineClip[]>();
+  for (const clip of clips) {
+    const trackId = clip.trackId ?? DEFAULT_VIDEO_TRACK_ID;
+    const group = tracks.get(trackId) ?? [];
+    group.push(clip);
+    tracks.set(trackId, group);
+  }
+
+  const validOutgoingIds = new Set<string>();
+  const incomingHalfDurations = new Map<string, number>();
+  for (const group of tracks.values()) {
+    const ordered = [...group].sort((x, y) => x.timelineStart - y.timelineStart || x.id.localeCompare(y.id));
+    for (let index = 0; index < ordered.length; index += 1) {
+      const from = ordered[index]!;
+      const transition = from.transitionOut;
+      if (!transition || !isClipTransition(transition)) continue;
+      const to = ordered[index + 1];
+      if (
+        !to ||
+        to.id !== transition.toClipId ||
+        Math.abs(getClipEnd(from) - to.timelineStart) > TRANSITION_ADJACENCY_TOLERANCE_SECONDS
+      ) continue;
+
+      const halfDuration = transition.durationSeconds / 2;
+      const incomingHalfDuration = incomingHalfDurations.get(from.id) ?? 0;
+      if (
+        halfDuration > getClipDuration(from) ||
+        halfDuration > getClipDuration(to) ||
+        incomingHalfDuration + halfDuration > getClipDuration(from) + 0.000001 ||
+        incomingHalfDurations.has(to.id)
+      ) continue;
+      validOutgoingIds.add(from.id);
+      incomingHalfDurations.set(to.id, halfDuration);
+    }
+  }
+
+  return clips.map((clip) => {
+    if (!clip.transitionOut || validOutgoingIds.has(clip.id)) return { ...clip };
+    const copy = { ...clip };
+    delete copy.transitionOut;
+    return copy;
+  });
+}
+
+/** Opacity of the full-frame black overlay at the current playhead position. */
+export function getTransitionBlackOpacity(
+  clips: readonly TimelineClip[],
+  timelineTime: number,
+): number {
+  if (!Number.isFinite(timelineTime)) return 0;
+  let remainingTransparency = 1;
+  for (const from of clips) {
+    const transition = from.transitionOut;
+    if (!transition || !isClipTransition(transition)) continue;
+    const to = clips.find((clip) => clip.id === transition.toClipId);
+    if (!to) continue;
+    const halfDuration = transition.durationSeconds / 2;
+    const cut = to.timelineStart;
+    let opacity = 0;
+    if (timelineTime >= cut - halfDuration && timelineTime < cut) {
+      opacity = (timelineTime - (cut - halfDuration)) / halfDuration;
+    } else if (timelineTime >= cut && timelineTime < cut + halfDuration) {
+      opacity = 1 - (timelineTime - cut) / halfDuration;
+    }
+    remainingTransparency *= 1 - Math.max(0, Math.min(1, opacity));
+  }
+  return 1 - remainingTransparency;
 }
 
 export const MIN_CLIP_DURATION_SECONDS = 0.04;
@@ -637,6 +802,19 @@ export function moveClipsTogetherPreservingTracks(
   return clips.map((clip) => movingIds.has(clip.id)
     ? { ...clip, timelineStart: clip.timelineStart + delta }
     : clip);
+}
+
+/** Remove a clip's outgoing transition while keeping its timeline position unchanged. */
+export function removeClipTransition(
+  clips: readonly TimelineClip[],
+  fromClipId: string,
+): TimelineClip[] {
+  return clips.map((clip) => {
+    if (clip.id !== fromClipId || !clip.transitionOut) return { ...clip };
+    const copy = { ...clip };
+    delete copy.transitionOut;
+    return copy;
+  });
 }
 
 /**
