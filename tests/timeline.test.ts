@@ -32,6 +32,7 @@ import {
   resizeClipEndAtTime,
   getClipDuration,
   getClipEnd,
+  getClipPreviewPlayerKey,
   getAdjacentClipPair,
   getAdjacentClipPairAtTime,
   createTimelineTransition,
@@ -207,6 +208,41 @@ test("splits a clip into two matching source ranges", () => {
   assert.equal(result[1].sourceEnd, 12);
   assert.equal(result[1].timelineStart, 4);
   assert.equal(result[0].trackId, "video-1");
+});
+
+test("reuses the same preview player for both sides of a split", () => {
+  const originalKey = getClipPreviewPlayerKey(sampleClip, [sampleClip]);
+  const split = splitClip(sampleClip, 4);
+  assert.ok(split);
+
+  assert.equal(getClipPreviewPlayerKey(split[0], split), originalKey);
+  assert.equal(getClipPreviewPlayerKey(split[1], split), originalKey);
+});
+
+test("keeps preview players separate across source gaps and transitions", () => {
+  const split = splitClip(sampleClip, 4);
+  assert.ok(split);
+  const [first, second] = split;
+
+  const sourceGapSecond = { ...second, sourceStart: second.sourceStart + 1 };
+  assert.notEqual(
+    getClipPreviewPlayerKey(first, [first, sourceGapSecond]),
+    getClipPreviewPlayerKey(sourceGapSecond, [first, sourceGapSecond]),
+  );
+
+  const transition = {
+    id: "transition-1",
+    type: "cross-dissolve" as const,
+    trackId: "video-1",
+    fromClipId: first.id,
+    toClipId: second.id,
+    timelineStart: 3.7,
+    durationSeconds: 0.6,
+  };
+  assert.notEqual(
+    getClipPreviewPlayerKey(first, split, [transition]),
+    getClipPreviewPlayerKey(second, split, [transition]),
+  );
 });
 
 test("does not split too close to an edge", () => {

@@ -482,6 +482,60 @@ export function getClipEnd(clip: TimelineClip): number {
   return clip.timelineStart + getClipDuration(clip);
 }
 
+
+/**
+ * Keep one HTML video element alive when playback crosses a split that still
+ * represents a continuous range of the same source on the same track.
+ *
+ * A transition deliberately gets a separate player for each side because both
+ * frames must be available at the same time for compositing.
+ */
+export function getClipPreviewPlayerKey(
+  clip: TimelineClip,
+  clips: readonly TimelineClip[],
+  transitions: readonly TimelineTransition[] = [],
+): string {
+  const continuityToleranceSeconds = 0.001;
+  const transitioningClipIds = new Set<string>();
+
+  for (const transition of transitions) {
+    transitioningClipIds.add(transition.fromClipId);
+    transitioningClipIds.add(transition.toClipId);
+  }
+  for (const candidate of clips) {
+    if (!isClipTransition(candidate.transitionOut)) continue;
+    transitioningClipIds.add(candidate.id);
+    transitioningClipIds.add(candidate.transitionOut.toClipId);
+  }
+
+  if (transitioningClipIds.has(clip.id)) return `video-clip:${clip.id}`;
+
+  const trackId = clip.trackId ?? DEFAULT_VIDEO_TRACK_ID;
+  const isContinuousPredecessor = (earlier: TimelineClip, later: TimelineClip) =>
+    earlier.id !== later.id &&
+    earlier.mediaId === later.mediaId &&
+    (earlier.trackId ?? DEFAULT_VIDEO_TRACK_ID) === (later.trackId ?? DEFAULT_VIDEO_TRACK_ID) &&
+    !transitioningClipIds.has(earlier.id) &&
+    !transitioningClipIds.has(later.id) &&
+    Math.abs(getClipEnd(earlier) - later.timelineStart) <= continuityToleranceSeconds &&
+    Math.abs(earlier.sourceEnd - later.sourceStart) <= continuityToleranceSeconds;
+
+  let firstClip = clip;
+  const visited = new Set<string>([clip.id]);
+  while (true) {
+    const predecessor = clips
+      .filter((candidate) => !visited.has(candidate.id) && isContinuousPredecessor(candidate, firstClip))
+      .sort((a, b) => b.timelineStart - a.timelineStart)[0];
+    if (!predecessor) break;
+    firstClip = predecessor;
+    visited.add(predecessor.id);
+  }
+
+  // The start coordinates remain unchanged when splitClip divides a clip, so
+  // this key is stable both before and after the edit (and across later splits).
+  return `video-sequence:${trackId}:${clip.mediaId}:${firstClip.timelineStart}:${firstClip.sourceStart}`;
+}
+
 /** Snap threshold is supplied in seconds so the caller can adapt it to timeline zoom. */
 export function snapTimeToPoints(
   time: number,

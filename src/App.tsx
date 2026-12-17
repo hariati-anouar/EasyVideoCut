@@ -6,6 +6,7 @@ import {
   findClipAtTimelineTime,
   getClipDuration,
   getClipEnd,
+  getClipPreviewPlayerKey,
   getTimelineDuration,
   getTimelineCanvasDuration,
   timelinePixelsToTime,
@@ -3738,7 +3739,7 @@ export default function App() {
                 }
                 const isMaster = masterVideoClip?.id === clip.id;
                 return <video
-                  key={clip.id}
+                  key={getClipPreviewPlayerKey(clip, clips, transitionTimelinePreview ?? transitions)}
                   className={`preview-layer ${selectedClipId === clip.id ? "transformable" : ""}`}
                   ref={(element) => {
                     if (element) videoRefs.current.set(clip.id, element);
