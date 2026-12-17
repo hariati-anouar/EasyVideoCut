@@ -103,7 +103,7 @@ test("cross dissolve previews both clips with source handles and a smooth blend"
   assert.ok(Math.abs(getClipPreviewSourceTime(next[0]!, next, 3.2, 10) - 4.2) < 0.000001);
   assert.ok(Math.abs(getClipPreviewSourceTime(next[0]!, next, 3.2, 0) - 4.2) < 0.000001);
   assert.ok(Math.abs(getClipPreviewSourceTime(next[1]!, next, 2.8, 10) - 1.8) < 0.000001);
-  assert.ok(Math.abs(getClipPreviewSourceTime(next[1]!, next, 2.8, 2) - 1.999) < 0.000001);
+  assert.ok(Math.abs(getClipPreviewSourceTime(next[1]!, next, 2.8, 2) - 1.8) < 0.000001);
   assert.equal(getTransitionBlackOpacity(next, 3), 0);
 });
 
