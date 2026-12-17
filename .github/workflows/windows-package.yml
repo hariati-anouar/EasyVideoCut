@@ -2,7 +2,7 @@ name: Windows Setup
 
 on:
   push:
-    branches: [feature/multitrack-export]
+    branches: [feature/multitrack-export, experiment/concat-timeline-2026-12-17]
   workflow_dispatch:
 
 permissions:
