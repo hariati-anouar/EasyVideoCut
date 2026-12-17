@@ -5,6 +5,10 @@ import {
   MAX_IMAGE_OVERLAY_SCALE,
   MIN_IMAGE_OVERLAY_SCALE,
   type TimelineClip,
+  type TimelineTransition,
+  isTimelineTransition,
+  normalizeClipTransitions,
+  normalizeTimelineTransitions,
 } from "./timeline.ts";
 import { CAPTION_STYLE_PRESETS, DEFAULT_CAPTION_STYLE_ID } from "./captions.ts";
 import type { CaptionCue, CaptionStyle } from "./captions.ts";
@@ -112,6 +116,8 @@ export interface ProjectDocument {
   media: ProjectMedia[];
   tracks: ProjectTrack[];
   clips: TimelineClip[];
+  /** Standalone transition items, separate from the clips they affect. */
+  transitions: TimelineTransition[];
   captions: CaptionCue[];
   captionStyles: CaptionStyle[];
   defaultCaptionStyleId: string;
@@ -141,6 +147,7 @@ export function createEmptyProject(
     media: [],
     tracks: [{ id: "track-video-main", name: "Track 1", kind: "general" }],
     clips: [],
+    transitions: [],
     captions: [],
     captionStyles: CAPTION_STYLE_PRESETS.map((style) => ({ ...style })),
     defaultCaptionStyleId: DEFAULT_CAPTION_STYLE_ID,
@@ -187,6 +194,7 @@ export function parseProjectDocument(serialized: string): ProjectDocument {
         : clip,
     );
   }
+  if (value.transitions === undefined) value.transitions = [];
   if (value.captions === undefined) value.captions = [];
   if (value.captionStyles === undefined || (Array.isArray(value.captionStyles) && value.captionStyles.length === 0)) {
     value.captionStyles = CAPTION_STYLE_PRESETS.map((style) => ({ ...style }));
@@ -231,9 +239,11 @@ export function parseProjectDocument(serialized: string): ProjectDocument {
     !Array.isArray(value.media) ||
     !Array.isArray(value.tracks) ||
     !Array.isArray(value.clips) ||
+    !Array.isArray(value.transitions) ||
     !value.media.every(isProjectMedia) ||
     !value.tracks.every(isProjectTrack) ||
     !value.clips.every(isTimelineClip) ||
+    !value.transitions.every(isTimelineTransition) ||
     !Array.isArray(value.captions) ||
     !value.captions.every(isCaptionCue) ||
     !Array.isArray(value.captionStyles) ||
@@ -250,8 +260,32 @@ export function parseProjectDocument(serialized: string): ProjectDocument {
   value.tracks = normalizedTimeline.tracks;
   value.clips = normalizedTimeline.clips;
   const tracks = normalizedTimeline.tracks;
-  const clips = normalizeClipTransitions(normalizedTimeline.clips);
+  const legacyClips = normalizeClipTransitions(normalizedTimeline.clips);
+  const legacyTransitions: TimelineTransition[] = legacyClips.flatMap((from) => {
+    const legacy = from.transitionOut;
+    const to = legacy ? legacyClips.find((clip) => clip.id === legacy.toClipId) : undefined;
+    if (!legacy || !to) return [];
+    return [{
+      id: `transition-${from.id}`,
+      type: legacy.type,
+      trackId: from.trackId ?? "track-video-main",
+      fromClipId: from.id,
+      toClipId: to.id,
+      timelineStart: Math.max(0, to.timelineStart - legacy.durationSeconds / 2),
+      durationSeconds: legacy.durationSeconds,
+    }];
+  });
+  const rawTransitions = value.transitions as TimelineTransition[];
+  const mergedTransitions = rawTransitions.length ? rawTransitions : legacyTransitions;
+  const transitions = normalizeTimelineTransitions(mergedTransitions, legacyClips);
+  const clips = legacyClips.map((clip) => {
+    if (!clip.transitionOut) return clip;
+    const copy = { ...clip };
+    delete copy.transitionOut;
+    return copy;
+  });
   value.clips = clips;
+  value.transitions = transitions;
   const captions = value.captions as CaptionCue[];
   const mediaIds = new Set(media.map((item) => item.id));
   const trackIds = new Set(tracks.map((item) => item.id));
@@ -259,8 +293,10 @@ export function parseProjectDocument(serialized: string): ProjectDocument {
   const captionIds = new Set(captions.map((caption) => caption.id));
   const captionStyles = value.captionStyles as CaptionStyle[];
   const captionStyleIds = new Set(captionStyles.map((style) => style.id));
+  const transitionIds = new Set(transitions.map((transition) => transition.id));
   if (
     mediaIds.size !== media.length ||
+    transitionIds.size !== transitions.length ||
     trackIds.size !== tracks.length ||
     captionIds.size !== captions.length ||
     captionStyleIds.size !== captionStyles.length ||

@@ -73,6 +73,21 @@ export interface ClipTransition {
   durationSeconds: number;
 }
 
+/**
+ * An independent transition item on the timeline. Its time span is centred
+ * on the cut between fromClipId and toClipId, but it has its own identity,
+ * selection, duration and drag/trim lifecycle.
+ */
+export interface TimelineTransition {
+  id: string;
+  type: ClipTransitionType;
+  trackId: string;
+  fromClipId: string;
+  toClipId: string;
+  timelineStart: number;
+  durationSeconds: number;
+}
+
 export const MIN_TRANSITION_DURATION_SECONDS = 0.1;
 export const MAX_TRANSITION_DURATION_SECONDS = 4;
 export const DEFAULT_TRANSITION_DURATION_SECONDS = 0.6;
@@ -86,6 +101,21 @@ export function isClipTransition(value: unknown): value is ClipTransition {
     isClipTransitionType(transition.type) &&
     typeof transition.durationSeconds === "number" &&
     Number.isFinite(transition.durationSeconds) &&
+    transition.durationSeconds >= MIN_TRANSITION_DURATION_SECONDS &&
+    transition.durationSeconds <= MAX_TRANSITION_DURATION_SECONDS;
+}
+
+export function isTimelineTransition(value: unknown): value is TimelineTransition {
+  if (!value || typeof value !== "object") return false;
+  const transition = value as Record<string, unknown>;
+  return typeof transition.id === "string" && transition.id.length > 0 &&
+    isClipTransitionType(transition.type) &&
+    typeof transition.trackId === "string" && transition.trackId.length > 0 &&
+    typeof transition.fromClipId === "string" && transition.fromClipId.length > 0 &&
+    typeof transition.toClipId === "string" && transition.toClipId.length > 0 &&
+    typeof transition.timelineStart === "number" && Number.isFinite(transition.timelineStart) &&
+    transition.timelineStart >= 0 &&
+    typeof transition.durationSeconds === "number" && Number.isFinite(transition.durationSeconds) &&
     transition.durationSeconds >= MIN_TRANSITION_DURATION_SECONDS &&
     transition.durationSeconds <= MAX_TRANSITION_DURATION_SECONDS;
 }
@@ -280,6 +310,137 @@ export function normalizeClipTransitions(clips: readonly TimelineClip[]): Timeli
     delete copy.transitionOut;
     return copy;
   });
+}
+
+/** Build a standalone transition item from a validated cut. */
+export function createTimelineTransition(
+  pair: [TimelineClip, TimelineClip],
+  type: ClipTransitionType,
+  durationSeconds: number,
+  id: string,
+): TimelineTransition {
+  if (!isClipTransitionType(type)) throw new RangeError("Choose a supported transition.");
+  if (!id.trim()) throw new RangeError("A transition needs an id.");
+  if (!Number.isFinite(durationSeconds) ||
+      durationSeconds < MIN_TRANSITION_DURATION_SECONDS ||
+      durationSeconds > MAX_TRANSITION_DURATION_SECONDS) {
+    throw new RangeError("Transition duration must be between 0.1 and 4 seconds.");
+  }
+  const [from, to] = pair;
+  if (!getAdjacentClipPair([from, to], [from.id, to.id])) {
+    throw new RangeError("A transition needs two adjacent clips on the same track.");
+  }
+  const half = durationSeconds / 2;
+  if (half > getClipDuration(from) || half > getClipDuration(to)) {
+    throw new RangeError("The selected clips are too short for this transition duration.");
+  }
+  return {
+    id,
+    type,
+    trackId: from.trackId ?? DEFAULT_VIDEO_TRACK_ID,
+    fromClipId: from.id,
+    toClipId: to.id,
+    timelineStart: Math.max(0, to.timelineStart - half),
+    durationSeconds,
+  };
+}
+
+/** Keep transition items tied to valid cuts, following clips when their pair moves. */
+export function normalizeTimelineTransitions(
+  transitions: readonly TimelineTransition[],
+  clips: readonly TimelineClip[],
+): TimelineTransition[] {
+  const accepted: TimelineTransition[] = [];
+  const incomingHalf = new Map<string, number>();
+  const outgoingHalf = new Map<string, number>();
+  for (const transition of transitions) {
+    if (!isTimelineTransition(transition)) continue;
+    const pair = getAdjacentClipPair(clips, [transition.fromClipId, transition.toClipId]);
+    if (!pair || pair[0].id !== transition.fromClipId || pair[1].id !== transition.toClipId) continue;
+    const [from, to] = pair;
+    const half = transition.durationSeconds / 2;
+    const priorIncoming = incomingHalf.get(from.id) ?? 0;
+    const nextOutgoing = outgoingHalf.get(to.id) ?? 0;
+    if (
+      half > getClipDuration(from) ||
+      half > getClipDuration(to) ||
+      priorIncoming + half > getClipDuration(from) + 0.000001 ||
+      nextOutgoing + half > getClipDuration(to) + 0.000001 ||
+      accepted.some((item) => item.id === transition.id || item.toClipId === to.id)
+    ) continue;
+    accepted.push({
+      ...transition,
+      trackId: from.trackId ?? DEFAULT_VIDEO_TRACK_ID,
+      timelineStart: Math.max(0, to.timelineStart - half),
+    });
+    outgoingHalf.set(from.id, (outgoingHalf.get(from.id) ?? 0) + half);
+    incomingHalf.set(to.id, (incomingHalf.get(to.id) ?? 0) + half);
+  }
+  return accepted;
+}
+
+/** Return the active transition role for one clip at a given timeline instant. */
+export function getTimelineTransitionPreviewState(
+  transitions: readonly TimelineTransition[],
+  clipId: string,
+  timelineTime: number,
+): ClipTransitionPreviewState | null {
+  if (!Number.isFinite(timelineTime)) return null;
+  for (const transition of transitions) {
+    if (transition.type !== "cross-dissolve") continue;
+    const end = transition.timelineStart + transition.durationSeconds;
+    if (timelineTime < transition.timelineStart || timelineTime >= end) continue;
+    const progress = Math.max(0, Math.min(1,
+      (timelineTime - transition.timelineStart) / transition.durationSeconds));
+    if (clipId === transition.fromClipId) return { type: "cross-dissolve", role: "outgoing", progress };
+    if (clipId === transition.toClipId) return { type: "cross-dissolve", role: "incoming", progress };
+  }
+  return null;
+}
+
+/** Allow source handles to run through a transition, clamped to the media file. */
+export function getTimelineTransitionSourceTime(
+  clip: TimelineClip,
+  transitions: readonly TimelineTransition[],
+  timelineTime: number,
+  mediaDurationSeconds?: number,
+): number {
+  const target = clip.sourceStart + timelineTime - clip.timelineStart;
+  const participating = transitions.some((transition) =>
+    transition.type === "cross-dissolve" &&
+    (transition.fromClipId === clip.id || transition.toClipId === clip.id) &&
+    timelineTime >= transition.timelineStart &&
+    timelineTime < transition.timelineStart + transition.durationSeconds
+  );
+  if (!participating) return Math.max(clip.sourceStart, Math.min(clip.sourceEnd, target));
+  const hasMediaDuration = Number.isFinite(mediaDurationSeconds) && (mediaDurationSeconds ?? 0) > 0;
+  const mediaEnd = hasMediaDuration
+    ? Math.max(0, (mediaDurationSeconds ?? 0) - 0.001)
+    : Math.max(clip.sourceEnd, target);
+  return Math.max(0, Math.min(mediaEnd, target));
+}
+
+/** Opacity of a black dip transition at the current playhead position. */
+export function getTimelineTransitionBlackOpacity(
+  transitions: readonly TimelineTransition[],
+  timelineTime: number,
+): number {
+  if (!Number.isFinite(timelineTime)) return 0;
+  let transparency = 1;
+  for (const transition of transitions) {
+    if (transition.type !== "dip-black") continue;
+    const half = transition.durationSeconds / 2;
+    const middle = transition.timelineStart + half;
+    const end = transition.timelineStart + transition.durationSeconds;
+    let opacity = 0;
+    if (timelineTime >= transition.timelineStart && timelineTime < middle) {
+      opacity = (timelineTime - transition.timelineStart) / half;
+    } else if (timelineTime >= middle && timelineTime < end) {
+      opacity = 1 - (timelineTime - middle) / half;
+    }
+    transparency *= 1 - Math.max(0, Math.min(1, opacity));
+  }
+  return 1 - transparency;
 }
 
 /** Opacity of the full-frame black overlay at the current playhead position. */
