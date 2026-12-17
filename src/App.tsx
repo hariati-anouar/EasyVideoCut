@@ -35,6 +35,7 @@ import {
   createTimelineTransition,
   getTimelineTransitionPreviewState,
   getTimelineTransitionSourceTime,
+  getTimelinePreviewLayerZIndex,
   shouldHoldIncomingTransitionFrame,
   shouldHoldOutgoingTransitionFrame,
   normalizeTimelineTransitions,
@@ -3761,7 +3762,7 @@ export default function App() {
                     onClick={() => { setSelectedClipId(clip.id);
     setSelectedTransitionId(null); setSelectedClipIds([clip.id]); setSelectedCaptionId(null); setSelectedCaptionIds([]); }}
                     style={{
-                      zIndex: orderedTracks.length - trackOrder + 1 + (transitionPreview?.role === "incoming" ? 0.5 : 0),
+                      zIndex: getTimelinePreviewLayerZIndex(orderedTracks.length, trackOrder, transitionPreview?.role === "incoming"),
                       display: isTrackVisible(clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) ? undefined : "none",
                       left: `${overlayPosition.left}%`,
                       top: `${overlayPosition.top}%`,
@@ -3789,7 +3790,7 @@ export default function App() {
                   playsInline
                   preload="auto"
                   style={{
-                    zIndex: orderedTracks.length - trackOrder + 1 + (transitionPreview?.role === "incoming" ? 0.5 : 0),
+                    zIndex: getTimelinePreviewLayerZIndex(orderedTracks.length, trackOrder, transitionPreview?.role === "incoming"),
                      display: isTrackVisible(clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) ? undefined : "none",
                     objectFit: clipCrop.fitMode === "fit" ? "contain" : "cover",
                     objectPosition: getCropObjectPosition(clipCrop),
@@ -4372,17 +4373,7 @@ export default function App() {
                       onPointerMove={moveTimelineTransitionPointer} onPointerUp={finishTimelineTransitionPointer}
                       onPointerCancel={finishTimelineTransitionPointer}/>
                     </button>
-                    {selectedTransitionId === transition.id && <button
-                      type="button"
-                      className="timeline-transition-delete"
-                      title="Delete transition"
-                      aria-label="Delete selected transition"
-                      onPointerDown={(event) => event.stopPropagation()}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        deleteTimelineTransition(transition.id);
-                      }}
-                    >×</button>}
+
                   </div>;
                 })}
                 {transitionDropTarget?.trackId === track.id && (() => {

@@ -40,6 +40,7 @@ import {
   getClipPreviewSourceTime,
   getTimelineTransitionPreviewState,
   getTimelineTransitionSourceTime,
+  getTimelinePreviewLayerZIndex,
   isSameSourceContiguousTransition,
   shouldHoldIncomingTransitionFrame,
   shouldHoldOutgoingTransitionFrame,
@@ -141,6 +142,18 @@ test("creates, moves, and trims an independent transition timeline item", () => 
   assert.equal(normalizeTimelineTransitions([transition], [first, { ...second, timelineStart: 3.5 }, third]).length, 0);
   const legacyBlack = { ...transition, type: "dip-black" as const };
   assert.equal(normalizeTimelineTransitions([legacyBlack], [first, second])[0]?.type, "cross-dissolve");
+});
+
+test("preview transition layers use valid integer z-index values without crossing track order", () => {
+  const outgoing = getTimelinePreviewLayerZIndex(3, 1, false);
+  const incoming = getTimelinePreviewLayerZIndex(3, 1, true);
+  const higherTrack = getTimelinePreviewLayerZIndex(3, 0, false);
+  const lowerTrackIncoming = getTimelinePreviewLayerZIndex(3, 2, true);
+
+  assert.equal(Number.isInteger(outgoing), true);
+  assert.equal(Number.isInteger(incoming), true);
+  assert.equal(incoming, outgoing + 1);
+  assert.ok(higherTrack > lowerTrackIncoming);
 });
 
 test("standalone transition preview identifies both shots through its own time range", () => {

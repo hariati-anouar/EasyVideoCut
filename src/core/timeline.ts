@@ -94,6 +94,18 @@ export const DEFAULT_TRANSITION_DURATION_SECONDS = 0.6;
 export const TRANSITION_PRELOAD_SECONDS = 0.75;
 const TRANSITION_ADJACENCY_TOLERANCE_SECONDS = 0.025;
 
+/** Integer stacking order for preview layers; incoming transition frames sit above their partner. */
+export function getTimelinePreviewLayerZIndex(
+  trackCount: number,
+  trackOrder: number,
+  isIncomingTransition: boolean,
+): number {
+  const count = Number.isFinite(trackCount) ? Math.max(0, Math.floor(trackCount)) : 0;
+  const order = Number.isFinite(trackOrder) ? Math.max(0, Math.floor(trackOrder)) : 0;
+  const trackPriority = Math.max(1, count - order + 1);
+  return trackPriority * 2 + (isIncomingTransition ? 1 : 0);
+}
+
 export function isClipTransition(value: unknown): value is ClipTransition {
   if (!value || typeof value !== "object") return false;
   const transition = value as Record<string, unknown>;

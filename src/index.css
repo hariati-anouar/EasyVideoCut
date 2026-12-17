@@ -645,10 +645,4 @@
 .timeline-transition-item .timeline-transition-block{position:absolute;top:0;left:0;z-index:28;width:100%;pointer-events:auto}
 .timeline-transition-block .transition-block-icon{font-size:12px}
 .timeline-transition-block .transition-block-duration{font-size:8px;color:#d8d0ff;pointer-events:none}
-.timeline-transition-delete{
-  position:absolute;top:-5px;right:-6px;z-index:32;display:grid;place-items:center;
-  width:17px;height:17px;padding:0;border:1px solid #f4b6bf;border-radius:50%;
-  background:#492b35;color:#fff;font-size:12px;font-weight:800;line-height:1;
-  box-shadow:0 1px 5px #000b;cursor:pointer;pointer-events:auto;
-}
-.timeline-transition-delete:hover{background:#713b49;border-color:#ffd4da}
+
