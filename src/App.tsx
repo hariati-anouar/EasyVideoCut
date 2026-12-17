@@ -31,18 +31,18 @@ import {
   MAX_IMAGE_OVERLAY_SCALE,
   extractAudioFromClip,
   getAdjacentClipPairAtTime,
-  getClipTransitionPreviewState,
-  getClipPreviewSourceTime,
+  createTimelineTransition,
+  getTimelineTransitionPreviewState,
+  getTimelineTransitionSourceTime,
+  getTimelineTransitionBlackOpacity,
+  normalizeTimelineTransitions,
   isClipTransitionType,
-  setClipTransition,
-  removeClipTransition,
-  normalizeClipTransitions,
-  getTransitionBlackOpacity,
   DEFAULT_TRANSITION_DURATION_SECONDS,
   getImageOverlayPositionPercent,
   snapImageOverlayOffsetToCenter,
   type ImageOverlayTransform,
   type TimelineClip,
+  type TimelineTransition,
 } from "./core/timeline";
 import {
   createEmptyProject,
@@ -168,7 +168,8 @@ type CaptionDragState = {
 };
 type CaptionResizeDrag = { captionId: string; edge: "start" | "end"; startX: number; initialCaption: CaptionCue; nextCaption: CaptionCue; moved: boolean };
 type CaptionFontSizeDrag = { startX: number; startY: number; styleIds: string[]; initialSizes: Record<string, number>; moved: boolean };
-type TimelineHistorySnapshot = { clips: TimelineClip[]; captions: CaptionCue[]; captionStyles: CaptionStyle[] };
+type TimelineHistorySnapshot = { clips: TimelineClip[]; transitions: TimelineTransition[]; captions: CaptionCue[]; captionStyles: CaptionStyle[] };
+type TimelineTransitionDrag = { transitionId: string; mode: "move" | "resize"; edge?: "start" | "end"; startX: number; initial: TimelineTransition; next: TimelineTransition | null; moved: boolean; };
 type PreviewTransformDraft = {
   clipId: string;
   crop: CropTransform;
@@ -380,8 +381,11 @@ export default function App() {
     moved: boolean;
   } | null>(null);
   const suppressTimelineClickRef = useRef(false);
+  const suppressTransitionClickRef = useRef(false);
+  const transitionDragRef = useRef<TimelineTransitionDrag | null>(null);
   const mediaRef = useRef<MediaItem[]>([]);
   const clipsRef = useRef<TimelineClip[]>([]);
+  const transitionsRef = useRef<TimelineTransition[]>([]);
   const captionsRef = useRef<CaptionCue[]>([]);
   const tracksRef = useRef<ProjectTrack[]>(initialTracks);
   const videoRefs = useRef(new Map<string, HTMLVideoElement>());
@@ -390,6 +394,7 @@ export default function App() {
   const redoStackRef = useRef<TimelineHistorySnapshot[]>([]);
   const [media, setMedia] = useState<MediaItem[]>([]);
   const [clips, setClips] = useState<TimelineClip[]>([]);
+  const [transitions, setTransitions] = useState<TimelineTransition[]>([]);
   const [captions, setCaptions] = useState<CaptionCue[]>([]);
   const [captionStyles, setCaptionStyles] = useState<CaptionStyle[]>(() => CAPTION_STYLE_PRESETS.map((style) => ({ ...style })));
   const [tracks, setTracks] = useState<ProjectTrack[]>(initialTracks);
@@ -402,7 +407,8 @@ export default function App() {
   const [styleEditingScope, setStyleEditingScope] = useState<"all" | "selected">("all");
   const [workspaceTab, setWorkspaceTab] = useState<"media" | "captions" | "transitions">("media");
   const [transitionDuration, setTransitionDuration] = useState(DEFAULT_TRANSITION_DURATION_SECONDS);
-  const [selectedTransitionFromClipId, setSelectedTransitionFromClipId] = useState<string | null>(null);
+  const [selectedTransitionId, setSelectedTransitionId] = useState<string | null>(null);
+  const [transitionTimelinePreview, setTransitionTimelinePreview] = useState<TimelineTransition[] | null>(null);
   const [transitionDropTarget, setTransitionDropTarget] = useState<{
     trackId: string; fromClipId: string; toClipId: string; cutTime: number;
   } | null>(null);
@@ -488,7 +494,7 @@ export default function App() {
   const visibleTransitionClips = clips.filter((clip) =>
     tracks.find((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.visible !== false
   );
-  const transitionBlackOpacity = getTransitionBlackOpacity(visibleTransitionClips, playhead);
+  const transitionBlackOpacity = getTimelineTransitionBlackOpacity(transitions, playhead);
   const crop = selectedClip?.crop ?? DEFAULT_CROP_TRANSFORM;
   const orderedTracks = useMemo(() => orderTracksForTimelineLayers(tracks), [tracks]);
   const timelineTracks = useMemo(() => {
@@ -522,16 +528,11 @@ export default function App() {
   });
   const previewVisualClips = useMemo(() => {
     const previewIds = new Set(activeVisualClips.map((clip) => clip.id));
-    for (const from of clips) {
-      const transition = from.transitionOut;
-      if (transition?.type !== "cross-dissolve") continue;
-      const to = clips.find((clip) => clip.id === transition.toClipId);
-      if (!to) continue;
-      const start = to.timelineStart - transition.durationSeconds / 2;
-      const end = to.timelineStart + transition.durationSeconds / 2;
-      if (playhead < start || playhead >= end) continue;
-      previewIds.add(from.id);
-      previewIds.add(to.id);
+    for (const transition of transitions) {
+      const end = transition.timelineStart + transition.durationSeconds;
+      if (playhead < transition.timelineStart || playhead >= end || transition.type !== "cross-dissolve") continue;
+      previewIds.add(transition.fromClipId);
+      previewIds.add(transition.toClipId);
     }
     return clips
       .filter((clip) => previewIds.has(clip.id))
@@ -546,7 +547,7 @@ export default function App() {
         orderedTracks.findIndex((track) => track.id === (b.trackId ?? DEFAULT_VIDEO_TRACK_ID)) ||
         a.timelineStart - b.timelineStart
       );
-  }, [activeVisualClips, clips, media, orderedTracks, playhead, tracks]);
+  }, [activeVisualClips, clips, transitions, media, orderedTracks, playhead, tracks]);
   const activeAudioClips = activeClips.filter((clip) => {
     const track = tracks.find((item) => item.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
     const source = media.find((item) => item.id === clip.mediaId);
@@ -2519,27 +2520,28 @@ export default function App() {
   function trimEnd() {
     trimSelectedTimelineItems("end");
   }
-  function selectClipTransition(fromClipId: string) {
-    const from = clipsRef.current.find((clip) => clip.id === fromClipId);
-    if (!from?.transitionOut) return;
-    setSelectedTransitionFromClipId(fromClipId);
-    setTransitionDuration(from.transitionOut.durationSeconds);
+  function selectTimelineTransition(transitionId: string) {
+    const transition = transitionsRef.current.find((item) => item.id === transitionId);
+    if (!transition) return;
+    setSelectedTransitionId(transitionId);
+    setSelectedClipId(null);
+    setSelectedClipIds([]);
+    setSelectedCaptionId(null);
+    setSelectedCaptionIds([]);
+    setTransitionDuration(transition.durationSeconds);
     setWorkspaceTab("transitions");
   }
 
-  function updateSelectedClipTransition() {
-    const from = clipsRef.current.find((clip) => clip.id === selectedTransitionFromClipId);
-    const transition = from?.transitionOut;
-    if (!from || !transition) return;
+  function updateSelectedTimelineTransition() {
+    const selected = transitionsRef.current.find((item) => item.id === selectedTransitionId);
+    if (!selected) return;
     try {
-      commitClips(setClipTransition(
-        clipsRef.current,
-        from.id,
-        transition.toClipId,
-        transition.type,
-        transitionDuration,
-      ));
-      setMessage(`${transition.type === "cross-dissolve" ? "Dissolve" : "Fade Through Black"} duration updated.`);
+      const updated = normalizeTimelineTransitions(transitionsRef.current.map((item) =>
+        item.id === selected.id ? { ...item, durationSeconds: transitionDuration } : item,
+      ), clipsRef.current);
+      if (!updated.some((item) => item.id === selected.id)) throw new RangeError("This transition no longer fits between its two clips.");
+      commitTransitions(updated);
+      setMessage(`${selected.type === "cross-dissolve" ? "Dissolve" : "Fade Through Black"} duration updated.`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not update this transition.");
     }
@@ -2603,14 +2605,9 @@ export default function App() {
       return;
     }
     try {
-      commitClips(setClipTransition(
-        clipsRef.current,
-        pair[0].id,
-        pair[1].id,
-        value,
-        transitionDuration,
-      ));
-      setSelectedTransitionFromClipId(pair[0].id);
+      const nextTransition = createTimelineTransition(pair, value, transitionDuration, makeId());
+      commitTransitions([...transitionsRef.current, nextTransition]);
+      setSelectedTransitionId(nextTransition.id);
       setWorkspaceTab("transitions");
       setMessage(`${value === "cross-dissolve" ? "Dissolve" : "Fade Through Black"} added between clips.`);
     } catch (error) {
@@ -2618,9 +2615,10 @@ export default function App() {
     }
   }
 
-  function deleteClipTransition(fromClipId: string) {
-    commitClips(removeClipTransition(clipsRef.current, fromClipId));
-    if (selectedTransitionFromClipId === fromClipId) setSelectedTransitionFromClipId(null);
+  function deleteTimelineTransition(transitionId: string) {
+    commitTransitions(transitionsRef.current.filter((item) => item.id !== transitionId));
+    if (selectedTransitionId === transitionId) setSelectedTransitionId(null);
+    setTransitionTimelinePreview(null);
     setMessage("Transition removed.");
   }
 
@@ -3413,13 +3411,14 @@ export default function App() {
         ) : (
           <TransitionsWorkspace
             clips={clips}
+            transitions={transitions}
             media={media.map((item) => ({ id: item.id, fileName: item.fileName }))}
-            selectedTransitionFromClipId={selectedTransitionFromClipId}
+            selectedTransitionId={selectedTransitionId}
             durationSeconds={transitionDuration}
             onDurationChange={setTransitionDuration}
-            onSelect={selectClipTransition}
-            onUpdate={updateSelectedClipTransition}
-            onRemove={deleteClipTransition}
+            onSelect={selectTimelineTransition}
+            onUpdate={updateSelectedTimelineTransition}
+            onRemove={deleteTimelineTransition}
             onPresetDragEnd={() => setTransitionDropTarget(null)}
           />
         )}
@@ -3458,7 +3457,7 @@ export default function App() {
                   ? previewTransformDraft.crop
                   : clip.crop ?? DEFAULT_CROP_TRANSFORM;
                 const trackOrder = orderedTracks.findIndex((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
-                const transitionPreview = getClipTransitionPreviewState(clips, clip.id, playhead);
+                const transitionPreview = getTimelineTransitionPreviewState(transitions, clip.id, playhead);
                 if (clipKind === "image") {
                   const overlay = previewTransformDraft?.clipId === clip.id
                     ? previewTransformDraft.overlay
@@ -3516,7 +3515,7 @@ export default function App() {
                   onPointerCancel={(event) => finishPreviewTransform(event, clip)}
                   onClick={() => { setSelectedClipId(clip.id); setSelectedClipIds([clip.id]); setSelectedCaptionId(null); setSelectedCaptionIds([]); }}
                   onLoadedMetadata={(event) => {
-                    const target = getClipPreviewSourceTime(clip, clipsRef.current, playhead, item.durationSeconds);
+                    const target = getTimelineTransitionSourceTime(clip, transitionsRef.current, playhead, item.durationSeconds);
                     try { event.currentTarget.currentTime = target; } catch { /* metadata just loaded */ }
                     if (playing) void event.currentTarget.play().catch(() => setPlaying(false));
                   }}
