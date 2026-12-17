@@ -70,11 +70,16 @@ test("saves and restores a clip transition in the project file", () => {
   ];
 
   const parsed = parseProjectDocument(serializeProjectDocument(project));
-  assert.deepEqual(parsed.clips[0]?.transitionOut, {
-    toClipId: "second",
+  assert.equal(parsed.clips[0]?.transitionOut, undefined);
+  assert.deepEqual(parsed.transitions, [{
+    id: "transition-first",
     type: "dip-black",
+    trackId: "video-track",
+    fromClipId: "first",
+    toClipId: "second",
+    timelineStart: 3.7,
     durationSeconds: 0.6,
-  });
+  }]);
 });
 
 test("drops a saved transition when its clips are no longer adjacent", () => {
@@ -102,6 +107,30 @@ test("drops a saved transition when its clips are no longer adjacent", () => {
   ];
 
   const parsed = parseProjectDocument(serializeProjectDocument(project));
+  assert.equal(parsed.clips[0]?.transitionOut, undefined);
+  assert.deepEqual(parsed.transitions, []);
+});
+
+test("saves and restores a standalone transition item", () => {
+  const project = createEmptyProject("Standalone transition", "standalone-transition");
+  project.media = [{ id: "source", fileName: "scene.mp4", durationSeconds: 8, kind: "video", sourcePath: "C:/media/scene.mp4" }];
+  project.tracks = [{ id: "video-track", name: "Video 1", kind: "video" }];
+  project.clips = [
+    { id: "first", mediaId: "source", trackId: "video-track", sourceStart: 0, sourceEnd: 4, timelineStart: 0 },
+    { id: "second", mediaId: "source", trackId: "video-track", sourceStart: 4, sourceEnd: 8, timelineStart: 4 },
+  ];
+  project.transitions = [{
+    id: "transition-1",
+    type: "cross-dissolve",
+    trackId: "video-track",
+    fromClipId: "first",
+    toClipId: "second",
+    timelineStart: 3.7,
+    durationSeconds: 0.6,
+  }];
+
+  const parsed = parseProjectDocument(serializeProjectDocument(project));
+  assert.deepEqual(parsed.transitions, project.transitions);
   assert.equal(parsed.clips[0]?.transitionOut, undefined);
 });
 

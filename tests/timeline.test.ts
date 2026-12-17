@@ -34,8 +34,11 @@ import {
   getClipEnd,
   getAdjacentClipPair,
   getAdjacentClipPairAtTime,
+  createTimelineTransition,
   getClipTransitionPreviewState,
   getClipPreviewSourceTime,
+  getTimelineTransitionPreviewState,
+  normalizeTimelineTransitions,
   setClipTransition,
   removeClipTransition,
   normalizeClipTransitions,
@@ -105,6 +108,42 @@ test("cross dissolve previews both clips with source handles and a smooth blend"
   assert.ok(Math.abs(getClipPreviewSourceTime(next[1]!, next, 2.8, 10) - 1.8) < 0.000001);
   assert.ok(Math.abs(getClipPreviewSourceTime(next[1]!, next, 2.8, 2) - 1.8) < 0.000001);
   assert.equal(getTransitionBlackOpacity(next, 3), 0);
+});
+
+test("creates, moves, and trims an independent transition timeline item", () => {
+  const first = { ...sampleClip, sourceStart: 0, sourceEnd: 3, timelineStart: 0 };
+  const second = { ...sampleClip, id: "clip-2", sourceStart: 3, sourceEnd: 6, timelineStart: 3 };
+  const third = { ...sampleClip, id: "clip-3", sourceStart: 6, sourceEnd: 9, timelineStart: 6 };
+  const transition = createTimelineTransition([first, second], "cross-dissolve", 0.6, "transition-1");
+  assert.deepEqual(transition, {
+    id: "transition-1",
+    type: "cross-dissolve",
+    trackId: "video-1",
+    fromClipId: "clip-1",
+    toClipId: "clip-2",
+    timelineStart: 2.7,
+    durationSeconds: 0.6,
+  });
+
+  const moved = { ...transition, fromClipId: "clip-2", toClipId: "clip-3", timelineStart: 5.7 };
+  assert.deepEqual(
+    normalizeTimelineTransitions([moved], [first, second, third]),
+    [{ ...moved, trackId: "video-1", timelineStart: 5.7 }],
+  );
+  const trimmed = { ...transition, durationSeconds: 1.2 };
+  assert.ok(normalizeTimelineTransitions([trimmed], [first, second]).length === 1);
+  assert.equal(normalizeTimelineTransitions([transition], [first, second, { ...third, timelineStart: 6.5 }]).length, 0);
+});
+
+test("standalone transition preview identifies both shots through its own time range", () => {
+  const first = { ...sampleClip, sourceStart: 0, sourceEnd: 3, timelineStart: 0 };
+  const second = { ...sampleClip, id: "clip-2", sourceStart: 3, sourceEnd: 6, timelineStart: 3 };
+  const transition = createTimelineTransition([first, second], "cross-dissolve", 0.8, "transition-1");
+  const outgoing = getTimelineTransitionPreviewState([transition], "clip-1", 2.6);
+  const incoming = getTimelineTransitionPreviewState([transition], "clip-2", 2.8);
+  assert.equal(outgoing?.role, "outgoing");
+  assert.equal(incoming?.role, "incoming");
+  assert.ok(Math.abs((incoming?.progress ?? 0) - 0.25) < 0.000001);
 });
 
 test("only allows transitions between immediate neighbors on the same track", () => {
