@@ -720,8 +720,10 @@ export default function App() {
   }
   function canMoveTrack(trackId: string, delta: -1 | 1): boolean {
     const index = tracksRef.current.findIndex((item) => item.id === trackId);
+    const current = tracksRef.current[index];
     const neighbour = tracksRef.current[index + delta];
-    return index >= 0 && Boolean(neighbour) && neighbour.kind === tracksRef.current[index]?.kind;
+    return Boolean(current) && current?.locked !== true && Boolean(neighbour)
+      && neighbour?.locked !== true && neighbour?.kind === current?.kind;
   }
   function moveTrack(trackId: string, delta: -1 | 1) {
     if (isTrackLocked(trackId)) return;
@@ -1715,11 +1717,11 @@ export default function App() {
           && bounds.bottom >= top && bounds.top <= bottom;
       };
       const selectedClipIdsInBox = Array.from(drag.listElement.querySelectorAll<HTMLElement>(".clip-block"))
-        .filter(intersectsMarquee)
+        .filter((element) => intersectsMarquee(element) && !isTrackLocked(element.closest<HTMLElement>(".track-area")?.dataset.trackId ?? ""))
         .map((element) => element.dataset.clipId)
         .filter((id): id is string => Boolean(id));
       const selectedCaptionIdsInBox = Array.from(drag.listElement.querySelectorAll<HTMLElement>(".caption-timeline-block"))
-        .filter(intersectsMarquee)
+        .filter((element) => intersectsMarquee(element) && !isTrackLocked(element.closest<HTMLElement>(".track-area")?.dataset.trackId ?? ""))
         .map((element) => element.dataset.captionId)
         .filter((id): id is string => Boolean(id));
       const primaryClipId = selectedClipIdsInBox.at(-1) ?? null;
@@ -2947,29 +2949,47 @@ export default function App() {
   function deleteSelectedTimelineItems() {
     const requestedClipIds = selectedClipIds.length ? selectedClipIds : selectedClipId ? [selectedClipId] : [];
     const requestedCaptionIds = selectedCaptionIds.length ? selectedCaptionIds : selectedCaptionId ? [selectedCaptionId] : [];
-    const clipIds = new Set(requestedClipIds.filter((id) => { const clip = clipsRef.current.find((item) => item.id === id); return clip && !isTrackLocked(clip.trackId ?? DEFAULT_VIDEO_TRACK_ID); }));
-    const captionIds = new Set(requestedCaptionIds.filter((id) => { const caption = captionsRef.current.find((item) => item.id === id); return caption && !isTrackLocked(caption.trackId); }));
+    const clipIds = new Set(requestedClipIds.filter((id) => {
+      const clip = clipsRef.current.find((item) => item.id === id);
+      return clip && !isTrackLocked(clip.trackId ?? DEFAULT_VIDEO_TRACK_ID);
+    }));
+    const captionIds = new Set(requestedCaptionIds.filter((id) => {
+      const caption = captionsRef.current.find((item) => item.id === id);
+      return caption && !isTrackLocked(caption.trackId);
+    }));
     if (selectedTransitionId && !clipIds.size && !captionIds.size) {
       const selectedTransition = transitionsRef.current.find((item) => item.id === selectedTransitionId);
-      if (selectedTransition && isTrackLocked(selectedTransition.trackId)) { setMessage("Unlock the track before deleting its transition."); return; }
+      if (selectedTransition && isTrackLocked(selectedTransition.trackId)) {
+        setMessage("Unlock the track before deleting its transition.");
+        return;
+      }
       deleteTimelineTransition(selectedTransitionId);
       return;
     }
-    if (clipIds.size && captionIds.size) {
-      const nextClips = clipsRef.current.filter((clip) => !clipIds.has(clip.id));
-      const nextCaptions = captionsRef.current.filter((caption) => !captionIds.has(caption.id));
-      commitTimelineItems(nextClips, nextCaptions);
-      setSelectedClipId(null); setSelectedClipIds([]);
-      setSelectedCaptionId(null); setSelectedCaptionIds([]);
-      setPlayhead((current) => Math.min(current, Math.max(getTimelineDuration(nextClips), nextCaptions.reduce((end, cue) => Math.max(end, cue.end), 0))));
-      setMessage(`Deleted ${clipIds.size} clips and ${captionIds.size} subtitles.`);
-    } else if (!clipIds.size && !captionIds.size && (requestedClipIds.length || requestedCaptionIds.length)) {
-      setMessage("The selected item(s) are on a locked track. Unlock the track to edit them.");
-    } else if (clipIds.size) {
-      deleteSelectedClip();
-    } else if (captionIds.size) {
-      deleteSelectedCaption();
+    if (!clipIds.size && !captionIds.size) {
+      if (requestedClipIds.length || requestedCaptionIds.length) {
+        setMessage("The selected item(s) are on a locked track. Unlock the track to edit them.");
+      }
+      return;
     }
+
+    const nextClips = clipsRef.current.filter((clip) => !clipIds.has(clip.id));
+    const nextCaptions = captionsRef.current.filter((caption) => !captionIds.has(caption.id));
+    if (clipIds.size && captionIds.size) commitTimelineItems(nextClips, nextCaptions);
+    else if (clipIds.size) commitClips(nextClips);
+    else commitCaptions(nextCaptions);
+
+    setSelectedClipId(null);
+    setSelectedClipIds([]);
+    setSelectedCaptionId(null);
+    setSelectedCaptionIds([]);
+    setSelectedTransitionId(null);
+    setPlayhead((current) => Math.min(current, Math.max(
+      getTimelineDuration(nextClips),
+      nextCaptions.reduce((end, cue) => Math.max(end, cue.end), 0),
+    )));
+    const skippedLockedItems = clipIds.size < requestedClipIds.length || captionIds.size < requestedCaptionIds.length;
+    setMessage("Deleted " + clipIds.size + " clips and " + captionIds.size + " subtitles." + (skippedLockedItems ? " Locked items were skipped." : ""));
   }
 
   function moveClipToTrack(clipId: string, trackId: string, timelineStart: number) {
@@ -4267,6 +4287,7 @@ export default function App() {
               style={{ width: `${timelineCanvasWidth}px` }}
               onClick={(event) => {
                 if (suppressTimelineClickRef.current) { suppressTimelineClickRef.current = false; event.stopPropagation(); return; }
+                if (timelineTool === "hand") return;
                 clearTimelineSelection();
                 setMessage("Selection cleared.");
                 updatePlayheadFromTrackPointer(event.clientX, event.currentTarget.getBoundingClientRect().left);
@@ -4347,6 +4368,7 @@ export default function App() {
                     event.stopPropagation();
                     return;
                   }
+                  if (timelineTool === "hand") return;
                   clearTimelineSelection();
                   setMessage("Selection cleared.");
                   updatePlayheadFromTrackPointer(event.clientX, event.currentTarget.getBoundingClientRect().left);

@@ -88,6 +88,7 @@
 .timeline-edit-actions .timeline-tool-button{min-width:27px;width:27px;padding:4px 5px;font-size:13px}
 .timeline-edit-actions .timeline-tool-button.active{color:#e7e2ff;background:#393451;border-color:#a89aff;box-shadow:inset 0 0 0 1px #a89aff33}
 .timeline-zoom-controls button:first-child{min-width:25px;width:25px}
+.track-label-heading select{cursor:pointer}
 .track-label-heading{display:flex;align-items:center;gap:4px;min-width:0;width:100%}
 .track-label-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1 1 auto;color:#c0c4d0;font-size:8px;font-weight:700;letter-spacing:.45px}
 .track-reorder-controls{display:flex;align-items:center;gap:1px;flex:0 0 auto}
