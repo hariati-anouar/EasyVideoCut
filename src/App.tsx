@@ -197,7 +197,7 @@ type PreviewTransformDrag = {
 const ratios: AspectRatio[] = ["16:9", "9:16", "1:1", "4:5"];
 const RECENT_PROJECTS_STORAGE_KEY = "easyvideocut.recent-projects.v1";
 const MAX_RECENT_PROJECTS = 12;
-const TIMELINE_LABEL_WIDTH = 140;
+const TIMELINE_LABEL_WIDTH = 188;
 const PREVIEW_CENTER_SNAP_THRESHOLD_PX = 8;
 const MIN_CAPTION_DURATION_SECONDS = 0.05;
 const initialTrack: ProjectTrack = { id: DEFAULT_VIDEO_TRACK_ID, name: "Track 1", kind: "general", visible: true, audioEnabled: true };
@@ -456,6 +456,9 @@ export default function App() {
   const [playhead, setPlayhead] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [snapEnabled, setSnapEnabled] = useState(true);
+  const [timelineTool, setTimelineTool] = useState<"select" | "split" | "hand">("select");
+  const [trackSizes, setTrackSizes] = useState<Record<string, "auto" | "small" | "medium" | "large">>({});
+  const timelinePanRef = useRef<{ pointerId: number; startX: number; scrollLeft: number; scrollElement: HTMLDivElement; moved: boolean } | null>(null);
   const [message, setMessage] = useState("Import video, images, or audio to start editing.");
   const [mediaTools, setMediaTools] = useState({ ready: false, message: "Checking FFmpeg and FFprobe…" });
   const [projectName, setProjectName] = useState("Untitled project");
@@ -705,6 +708,40 @@ export default function App() {
     syncTracks(tracksRef.current.map((item) => item.id === trackId ? { ...item, audioEnabled } : item));
     setMessage(audioEnabled ? track.name + " audio enabled." : track.name + " audio muted.");
   }
+  function isTrackLocked(trackId: string): boolean {
+    return tracksRef.current.find((item) => item.id === trackId)?.locked === true;
+  }
+  function toggleTrackLock(trackId: string) {
+    const track = tracksRef.current.find((item) => item.id === trackId);
+    if (!track) return;
+    const locked = track.locked !== true;
+    syncTracks(tracksRef.current.map((item) => item.id === trackId ? { ...item, locked } : item));
+    setMessage(locked ? `${track.name} locked.` : `${track.name} unlocked.`);
+  }
+  function canMoveTrack(trackId: string, delta: -1 | 1): boolean {
+    const index = tracksRef.current.findIndex((item) => item.id === trackId);
+    const neighbour = tracksRef.current[index + delta];
+    return index >= 0 && Boolean(neighbour) && neighbour.kind === tracksRef.current[index]?.kind;
+  }
+  function moveTrack(trackId: string, delta: -1 | 1) {
+    if (isTrackLocked(trackId)) return;
+    const next = [...tracksRef.current];
+    const index = next.findIndex((item) => item.id === trackId);
+    const target = index + delta;
+    if (index < 0 || target < 0 || target >= next.length || next[target]?.kind !== next[index]?.kind || next[target]?.locked) return;
+    [next[index], next[target]] = [next[target]!, next[index]!];
+    syncTracks(next);
+  }
+  function getTimelineTrackHeight(track: ProjectTrack): number {
+    const size = trackSizes[track.id] ?? "auto";
+    if (size === "small") return 34;
+    if (size === "medium") return 52;
+    if (size === "large") return 78;
+    return track.kind === "video" ? 66
+      : track.kind === "audio" ? 62
+        : track.kind === "overlay" ? 56
+          : track.kind === "caption" ? 42 : 54;
+  }
   function trackPrefix(kind: TrackKind): string {
     return kind === "video" ? "Video"
       : kind === "overlay" ? "Images"
@@ -721,6 +758,7 @@ export default function App() {
       kind,
       visible: true,
       audioEnabled: true,
+      locked: false,
     };
   }
   function isTrackEmpty(trackId: string): boolean {
@@ -728,11 +766,11 @@ export default function App() {
       && !captionsRef.current.some((caption) => caption.trackId === trackId);
   }
   function canDropOnTrack(track: ProjectTrack, kind: TrackKind): boolean {
-    return track.kind === kind || (track.kind === "general" && isTrackEmpty(track.id));
+    return track.locked !== true && (track.kind === kind || (track.kind === "general" && isTrackEmpty(track.id)));
   }
   function claimTrackKind(trackId: string, kind: TrackKind): boolean {
     const track = tracksRef.current.find((item) => item.id === trackId);
-    if (!track) return false;
+    if (!track || track.locked === true) return false;
     if (track.kind === kind) return true;
     if (track.kind !== "general" || !isTrackEmpty(trackId)) return false;
     const prefix = trackPrefix(kind);
@@ -802,6 +840,7 @@ export default function App() {
   function deleteTrack(trackId: string) {
     const track = tracksRef.current.find((item) => item.id === trackId);
     if (!track) return;
+    if (track.locked === true) { setMessage(`Unlock ${track.name} before deleting it.`); return; }
     const trackClips = clipsRef.current.filter((clip) => (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === trackId);
     const trackCaptions = captionsRef.current.filter((caption) => caption.trackId === trackId);
     const itemCount = trackClips.length + trackCaptions.length;
@@ -1531,6 +1570,16 @@ export default function App() {
     return snapTimeToPoints(value, [...getTimelineSnapPoints(excludeClipIds), ...captionEdges], getSnapThresholdSeconds());
   }
 
+  function zoomTimelineToFit() {
+    const timeline = timelineScrollRef.current;
+    if (!timeline || timelineCanvasDuration <= 0) return;
+    const availableWidth = Math.max(120, timeline.clientWidth - TIMELINE_LABEL_WIDTH - 28);
+    const fitZoom = Math.max(MIN_TIMELINE_PIXELS_PER_SECOND, Math.min(MAX_TIMELINE_PIXELS_PER_SECOND,
+      Math.floor((availableWidth / timelineCanvasDuration) * 2) / 2));
+    timelineZoomAnchorRef.current = { timeSeconds: 0, viewportX: 0 };
+    setTimelinePixelsPerSecond(fitZoom);
+  }
+
   function handleTimelineWheel(event: ReactWheelEvent<HTMLDivElement>) {
     if (!event.ctrlKey) return;
     event.preventDefault();
@@ -1594,6 +1643,15 @@ export default function App() {
 
   function beginCaptionMarquee(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return;
+    const scrollElement = event.currentTarget;
+    if (timelineTool === "hand") {
+      event.preventDefault();
+      event.stopPropagation();
+      timelinePanRef.current = { pointerId: event.pointerId, startX: event.clientX, scrollLeft: scrollElement.scrollLeft, scrollElement, moved: false };
+      scrollElement.setPointerCapture(event.pointerId);
+      return;
+    }
+    if (timelineTool !== "select") return;
     const target = event.target as HTMLElement;
     if (target.closest(".timeline-ruler, .track-label, .track-control, .clip-block, .caption-timeline-block, .clip-resize-handle, .caption-resize-handle, .timeline-playhead-handle")) return;
     const scrollElement = event.currentTarget;
@@ -1612,6 +1670,13 @@ export default function App() {
   }
 
   function moveCaptionMarquee(event: ReactPointerEvent<HTMLDivElement>) {
+    const pan = timelinePanRef.current;
+    if (pan && pan.pointerId === event.pointerId) {
+      const deltaX = event.clientX - pan.startX;
+      if (Math.abs(deltaX) >= 2) pan.moved = true;
+      if (pan.moved) { event.preventDefault(); pan.scrollElement.scrollLeft = Math.max(0, pan.scrollLeft - deltaX); }
+      return;
+    }
     const drag = captionMarqueeRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     const deltaX = event.clientX - drag.startClientX;
@@ -1628,6 +1693,14 @@ export default function App() {
   }
 
   function finishCaptionMarquee(event: ReactPointerEvent<HTMLDivElement>) {
+    const pan = timelinePanRef.current;
+    if (pan && pan.pointerId === event.pointerId) {
+      event.preventDefault();
+      timelinePanRef.current = null;
+      if (pan.scrollElement.hasPointerCapture(event.pointerId)) pan.scrollElement.releasePointerCapture(event.pointerId);
+      if (pan.moved) { suppressTimelineClickRef.current = true; window.setTimeout(() => { suppressTimelineClickRef.current = false; }, 0); }
+      return;
+    }
     const drag = captionMarqueeRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     if (drag.moved) {
@@ -1679,6 +1752,12 @@ export default function App() {
   }
 
   function cancelCaptionMarquee(event: ReactPointerEvent<HTMLDivElement>) {
+    const pan = timelinePanRef.current;
+    if (pan && pan.pointerId === event.pointerId) {
+      timelinePanRef.current = null;
+      if (pan.scrollElement.hasPointerCapture(event.pointerId)) pan.scrollElement.releasePointerCapture(event.pointerId);
+      return;
+    }
     const drag = captionMarqueeRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     captionMarqueeRef.current = null;
@@ -1712,7 +1791,7 @@ export default function App() {
     clip: TimelineClip,
     edge: "start" | "end",
   ) {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || timelineTool !== "select" || isTrackLocked(clip.trackId ?? DEFAULT_VIDEO_TRACK_ID)) return;
     event.preventDefault();
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -1805,7 +1884,7 @@ export default function App() {
   }
 
   function beginCaptionDrag(event: ReactPointerEvent<HTMLButtonElement>, caption: CaptionCue) {
-    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.button !== 0 || timelineTool !== "select" || isTrackLocked(caption.trackId) || event.ctrlKey || event.metaKey || event.shiftKey) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     const keepGroup = selectedCaptionIds.includes(caption.id);
@@ -2002,7 +2081,7 @@ export default function App() {
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   }
   function beginCaptionResize(event: ReactPointerEvent<HTMLSpanElement>, caption: CaptionCue, edge: "start" | "end") {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || timelineTool !== "select" || isTrackLocked(caption.trackId)) return;
     event.preventDefault();
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -2109,7 +2188,7 @@ export default function App() {
   }
 
   function beginClipDrag(event: ReactPointerEvent<HTMLButtonElement>, clip: TimelineClip) {
-    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.button !== 0 || timelineTool !== "select" || isTrackLocked(clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) || event.ctrlKey || event.metaKey || event.shiftKey) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
 
@@ -2456,9 +2535,11 @@ export default function App() {
   }
 
   function splitAtPlayhead() {
-    const clipIds = selectedClipIds.length ? selectedClipIds : selectedClipId ? [selectedClipId] : [];
-    const captionIds = selectedCaptionIds.length ? selectedCaptionIds : selectedCaptionId ? [selectedCaptionId] : [];
-    const hasSelection = clipIds.length > 0 || captionIds.length > 0;
+    const requestedClipIds = selectedClipIds.length ? selectedClipIds : selectedClipId ? [selectedClipId] : [];
+    const requestedCaptionIds = selectedCaptionIds.length ? selectedCaptionIds : selectedCaptionId ? [selectedCaptionId] : [];
+    const hasSelection = requestedClipIds.length > 0 || requestedCaptionIds.length > 0;
+    const clipIds = requestedClipIds.filter((id) => { const clip = clipsRef.current.find((item) => item.id === id); return clip && !isTrackLocked(clip.trackId ?? DEFAULT_VIDEO_TRACK_ID); });
+    const captionIds = requestedCaptionIds.filter((id) => { const caption = captionsRef.current.find((item) => item.id === id); return caption && !isTrackLocked(caption.trackId); });
     const targetClipIds = [...clipIds];
     if (!hasSelection) {
       const clipAtPlayhead = findClipAtTimelineTime(clipsRef.current, playhead);
@@ -2497,8 +2578,8 @@ export default function App() {
 
     if (!splitClipCount && !splitCaptionCount) {
       setMessage(hasSelection
-        ? "Move the playhead inside at least one selected clip or subtitle before splitting."
-        : "Move the playhead inside a clip before splitting.");
+        ? "Unlock the selected track(s), then place the playhead inside a clip or subtitle to split."
+        : "Move the playhead inside an unlocked clip before splitting.");
       return;
     }
     commitTimelineItems(nextClips, nextCaptions);
@@ -2587,7 +2668,7 @@ export default function App() {
   }
 
   function beginTimelineTransitionDrag(event: ReactPointerEvent<HTMLElement>, transition: TimelineTransition) {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || timelineTool !== "select" || isTrackLocked(transition.trackId)) return;
     event.preventDefault();
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -2607,7 +2688,7 @@ export default function App() {
     transition: TimelineTransition,
     edge: "start" | "end",
   ) {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || timelineTool !== "select" || isTrackLocked(transition.trackId)) return;
     event.preventDefault();
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -2864,9 +2945,13 @@ export default function App() {
     setMessage(`${ids.size} clip${ids.size === 1 ? "" : "s"} deleted.`);
   }
   function deleteSelectedTimelineItems() {
-    const clipIds = new Set(selectedClipIds.length ? selectedClipIds : selectedClipId ? [selectedClipId] : []);
-    const captionIds = new Set(selectedCaptionIds.length ? selectedCaptionIds : selectedCaptionId ? [selectedCaptionId] : []);
+    const requestedClipIds = selectedClipIds.length ? selectedClipIds : selectedClipId ? [selectedClipId] : [];
+    const requestedCaptionIds = selectedCaptionIds.length ? selectedCaptionIds : selectedCaptionId ? [selectedCaptionId] : [];
+    const clipIds = new Set(requestedClipIds.filter((id) => { const clip = clipsRef.current.find((item) => item.id === id); return clip && !isTrackLocked(clip.trackId ?? DEFAULT_VIDEO_TRACK_ID); }));
+    const captionIds = new Set(requestedCaptionIds.filter((id) => { const caption = captionsRef.current.find((item) => item.id === id); return caption && !isTrackLocked(caption.trackId); }));
     if (selectedTransitionId && !clipIds.size && !captionIds.size) {
+      const selectedTransition = transitionsRef.current.find((item) => item.id === selectedTransitionId);
+      if (selectedTransition && isTrackLocked(selectedTransition.trackId)) { setMessage("Unlock the track before deleting its transition."); return; }
       deleteTimelineTransition(selectedTransitionId);
       return;
     }
@@ -2878,6 +2963,8 @@ export default function App() {
       setSelectedCaptionId(null); setSelectedCaptionIds([]);
       setPlayhead((current) => Math.min(current, Math.max(getTimelineDuration(nextClips), nextCaptions.reduce((end, cue) => Math.max(end, cue.end), 0))));
       setMessage(`Deleted ${clipIds.size} clips and ${captionIds.size} subtitles.`);
+    } else if (!clipIds.size && !captionIds.size && (requestedClipIds.length || requestedCaptionIds.length)) {
+      setMessage("The selected item(s) are on a locked track. Unlock the track to edit them.");
     } else if (clipIds.size) {
       deleteSelectedClip();
     } else if (captionIds.size) {
@@ -4123,6 +4210,10 @@ export default function App() {
           <div className="timeline-header">
             <div className="timeline-heading"><strong>Timeline</strong><span className="timeline-subtitle">{clips.length} clips · {captions.length} captions · {transitions.length} transitions · {tracks.length} layers</span></div>
             <div className="timeline-edit-actions" aria-label="Timeline editing tools">
+              <button type="button" className={timelineTool === "select" ? "timeline-tool-button active" : "timeline-tool-button"} onClick={() => setTimelineTool("select")} aria-pressed={timelineTool === "select"} title="Select and move clips">↖</button>
+              <button type="button" className={timelineTool === "split" ? "timeline-tool-button active" : "timeline-tool-button"} onClick={() => setTimelineTool("split")} aria-pressed={timelineTool === "split"} title="Split tool · click a clip to cut at that point">✂</button>
+              <button type="button" className={timelineTool === "hand" ? "timeline-tool-button active" : "timeline-tool-button"} onClick={() => setTimelineTool("hand")} aria-pressed={timelineTool === "hand"} title="Hand tool · drag to pan the timeline">✋</button>
+              <span className="toolbar-separator" />
               <button type="button" onClick={undoTimeline} disabled={!historyState.canUndo} title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
               <button type="button" onClick={redoTimeline} disabled={!historyState.canRedo} title="Redo (Ctrl+Y)" aria-label="Redo">↷</button>
               <button type="button" onClick={trimStart} disabled={!selectedClip && !selectedCaption} title="Trim selected clip or caption start to the playhead" aria-label="Trim start">◧</button>
@@ -4145,6 +4236,7 @@ export default function App() {
               <button type="button" className="delete-action" onClick={deleteSelectedTimelineItems} disabled={!selectedClip && !selectedCaption && !selectedTransitionId} title="Delete all selected items (Delete / Backspace)" aria-label="Delete selected items">⌫</button>
             </div>
             <div className="timeline-zoom-controls" aria-label="Timeline zoom controls">
+              <button type="button" onClick={zoomTimelineToFit} title="Zoom to fit the full timeline">⊡</button>
               <button type="button" onClick={() => setTimelinePixelsPerSecond((value) => Math.max(MIN_TIMELINE_PIXELS_PER_SECOND, Math.round((value / 1.25) * 2) / 2))} disabled={timelinePixelsPerSecond <= MIN_TIMELINE_PIXELS_PER_SECOND} title="Zoom out">−</button>
               <input
                 aria-label="Timeline zoom"
@@ -4160,7 +4252,7 @@ export default function App() {
             </div>
           </div>
           <div
-            className="timeline-scroll"
+            className={`timeline-scroll ${timelineTool === "hand" ? "timeline-pan-mode" : ""}`}
             ref={timelineScrollRef}
             onWheel={handleTimelineWheel}
             onPointerDownCapture={beginCaptionMarquee}
@@ -4169,11 +4261,12 @@ export default function App() {
             onPointerCancel={cancelCaptionMarquee}
           >
             <div className="timeline-ruler" style={{ width: `${timelineCanvasWidth + TIMELINE_LABEL_WIDTH}px` }}>
-            <div className="ruler-label-spacer">TIME</div>
+            <div className="ruler-label-spacer">TRACKS</div>
             <div
               className="ruler-track"
               style={{ width: `${timelineCanvasWidth}px` }}
               onClick={(event) => {
+                if (suppressTimelineClickRef.current) { suppressTimelineClickRef.current = false; event.stopPropagation(); return; }
                 clearTimelineSelection();
                 setMessage("Selection cleared.");
                 updatePlayheadFromTrackPointer(event.clientX, event.currentTarget.getBoundingClientRect().left);
@@ -4214,25 +4307,40 @@ export default function App() {
                   .map((clip) => ({ ...clip, trackId: track.id, timelineStart: clipDragPreview.timelineStarts[clip.id] ?? clip.timelineStart }))
                 : [];
               const displayClips = [...rowClips, ...pendingClips];
-              return <div className={`track-area ${isPendingTrack ? "track-area-pending" : ""}`} key={track.id} data-track-id={track.id}>
+              const trackHeight = getTimelineTrackHeight(track);
+              return <div className={`track-area ${isPendingTrack ? "track-area-pending" : ""}`} key={track.id} data-track-id={track.id} style={{ height: `${trackHeight}px` }}>
               <div className="track-label">
-                <span className="track-label-name">{isPendingTrack ? `NEW ${trackLabel(track)}` : trackLabel(track)}</span>
-                {isPendingTrack ? <span className="track-pending-mark">＋</span> : <div className="track-controls">
-                <button type="button" className={track.visible === false ? "track-control off" : "track-control"} title={track.visible === false ? "Show this track" : "Hide this track"} aria-label={track.visible === false ? "Show track" : "Hide track"} onClick={() => toggleTrackVisibility(track.id)}>
+                {isPendingTrack ? <div className="track-label-heading"><span className="track-label-name">NEW {trackLabel(track)}</span><span className="track-pending-mark">＋</span></div> : <>
+                  <div className="track-label-heading">
+                    <span className="track-label-name">{trackLabel(track)}</span>
+                    <div className="track-reorder-controls">
+                      <button type="button" className="track-order-control" disabled={!canMoveTrack(track.id, -1)} onClick={() => moveTrack(track.id, -1)} title="Move track up" aria-label="Move track up">↑</button>
+                      <button type="button" className="track-order-control" disabled={!canMoveTrack(track.id, 1)} onClick={() => moveTrack(track.id, 1)} title="Move track down" aria-label="Move track down">↓</button>
+                    </div>
+                    <select className="track-size-control" aria-label={`${track.name} height`} title="Track height" value={trackSizes[track.id] ?? "auto"} onChange={(event) => setTrackSizes((current) => ({ ...current, [track.id]: event.target.value as "auto" | "small" | "medium" | "large" }))}>
+                      <option value="auto">Auto</option><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option>
+                    </select>
+                  </div>
+                  <div className="track-controls">
+                    <button type="button" className={track.locked ? "track-control locked" : "track-control"} title={track.locked ? "Unlock track" : "Lock track"} aria-label={track.locked ? "Unlock track" : "Lock track"} aria-pressed={track.locked === true} onClick={() => toggleTrackLock(track.id)}>
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2" /><path d={track.locked ? "M7 10V7a5 5 0 0 1 10 0v3" : "M7 10V7a5 5 0 0 1 9.2-2.7"} /></svg>
+                    </button>
+                    <button type="button" className={track.visible === false ? "track-control off" : "track-control"} title={track.visible === false ? "Show this track" : "Hide this track"} aria-label={track.visible === false ? "Show track" : "Hide track"} onClick={() => toggleTrackVisibility(track.id)}>
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" />{track.visible === false && <path d="M4 4l16 16" />}</svg>
                 </button>
                 <button type="button" className={track.audioEnabled === false ? "track-control off" : "track-control"} title={track.audioEnabled === false ? "Enable track audio" : "Mute track audio"} aria-label={track.audioEnabled === false ? "Enable track audio" : "Mute track audio"} onClick={() => toggleTrackAudio(track.id)}>
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9H3Z" />{track.audioEnabled === false ? <path d="m17 9 5 6m0-6-5 6" /> : <><path d="M16 9a4 4 0 0 1 0 6" /><path d="M18.5 6a8 8 0 0 1 0 12" /></>}</svg>
                 </button>
-                <button type="button" className="track-control track-delete" title={`Delete ${track.name} and its clips`} aria-label={`Delete ${track.name}`} onClick={() => deleteTrack(track.id)}>
+                <button type="button" className="track-control track-delete" disabled={track.locked === true} title={track.locked ? "Unlock the track before deleting it" : `Delete ${track.name} and its clips`} aria-label={`Delete ${track.name}`} onClick={() => deleteTrack(track.id)}>
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m3 3v7m6-7v7" /></svg>
                 </button>
-                </div>}
+                </div>
+                </>}
               </div>
               <div
                 className={`track-content track-${track.kind} ${isPendingTrack ? "track-content-pending" : ""} ${rowClips.length > 0 && rowCaptions.length > 0 ? "track-content-mixed" : ""}`}
                 data-track-id={track.id}
-                style={{ width: `${timelineCanvasWidth}px` }}
+                style={{ width: `${timelineCanvasWidth}px`, height: `${trackHeight}px` }}
                 onClick={(event) => {
                   if (suppressTimelineClickRef.current) {
                     suppressTimelineClickRef.current = false;
@@ -4316,6 +4424,25 @@ export default function App() {
                   onPointerCancel={(event) => finishClipDrag(event, clip)}
                   onClick={(event) => {
                     event.stopPropagation();
+                    if (timelineTool === "split") {
+                      const trackId = clip.trackId ?? DEFAULT_VIDEO_TRACK_ID;
+                      if (isTrackLocked(trackId)) { setMessage("Unlock this track before splitting its clips."); return; }
+                      const bounds = event.currentTarget.getBoundingClientRect();
+                      const fraction = bounds.width > 0 ? Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)) : 0.5;
+                      const splitTime = clip.timelineStart + getClipDuration(clip) * fraction;
+                      const parts = splitClip(clip, splitTime);
+                      if (!parts) { setMessage("Move the split point farther from the clip edges."); return; }
+                      const nextClips = clipsRef.current.flatMap((item) => item.id === clip.id ? parts : [item]);
+                      commitClips(nextClips);
+                      setSelectedClipId(parts[1].id);
+                      setSelectedClipIds([parts[1].id]);
+                      setSelectedCaptionId(null);
+                      setSelectedCaptionIds([]);
+                      setSelectedTransitionId(null);
+                      setPlayhead(splitTime);
+                      setMessage(`Clip split at ${formatTime(splitTime)}.`);
+                      return;
+                    }
                     if (event.ctrlKey || event.metaKey || event.shiftKey) {
                       const nextIds = selectedClipIds.includes(clip.id)
                         ? selectedClipIds.filter((id) => id !== clip.id)
@@ -4403,7 +4530,7 @@ export default function App() {
             className="timeline-playhead"
             style={{
               left: `${TIMELINE_LABEL_WIDTH + timelineTimeToPixels(playhead, timelinePixelsPerSecond)}px`,
-              height: `${28 + timelineTracks.length * 43 + Math.max(0, timelineTracks.length - 1) * 6}px`,
+              height: `${28 + timelineTracks.reduce((total, track) => total + getTimelineTrackHeight(track) + 6, 0)}px`,
             }}
             >
             <button

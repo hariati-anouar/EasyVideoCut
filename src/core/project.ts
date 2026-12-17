@@ -68,6 +68,8 @@ export interface ProjectTrack {
   visible?: boolean;
   /** Audio enable state for video and audio tracks. Older projects default to enabled. */
   audioEnabled?: boolean;
+  /** A locked lane cannot be moved, trimmed, split, or edited. */
+  locked?: boolean;
 }
 
 /**
@@ -461,7 +463,8 @@ function isProjectTrack(value: unknown): value is ProjectTrack {
     typeof value.name === "string" &&
     (value.kind === "general" || value.kind === "video" || value.kind === "overlay" || value.kind === "audio" || value.kind === "caption") &&
     (value.visible === undefined || typeof value.visible === "boolean") &&
-    (value.audioEnabled === undefined || typeof value.audioEnabled === "boolean")
+    (value.audioEnabled === undefined || typeof value.audioEnabled === "boolean") &&
+    (value.locked === undefined || typeof value.locked === "boolean")
   );
 }
 function isTimelineClip(value: unknown): value is TimelineClip {
