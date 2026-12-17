@@ -1656,7 +1656,6 @@ export default function App() {
     if (timelineTool !== "select") return;
     const target = event.target as HTMLElement;
     if (target.closest(".timeline-ruler, .track-label, .track-control, .clip-block, .caption-timeline-block, .clip-resize-handle, .caption-resize-handle, .timeline-playhead-handle")) return;
-    const scrollElement = event.currentTarget;
     const listElement = scrollElement.querySelector<HTMLDivElement>(".track-list");
     if (!listElement) return;
     event.preventDefault();
@@ -2936,16 +2935,6 @@ export default function App() {
     setMessage("Transition removed.");
   }
 
-  function deleteSelectedClip() {
-    const ids = new Set(selectedClipIds.length ? selectedClipIds : selectedClipId ? [selectedClipId] : []);
-    if (!ids.size) return;
-    const next = [...ids].reduce((current, id) => removeClip(current, id), clipsRef.current);
-    commitClips(next);
-    setSelectedClipId(null);
-    setSelectedClipIds([]);
-    setPlayhead(Math.min(playhead, getTimelineDuration(next)));
-    setMessage(`${ids.size} clip${ids.size === 1 ? "" : "s"} deleted.`);
-  }
   function deleteSelectedTimelineItems() {
     const requestedClipIds = selectedClipIds.length ? selectedClipIds : selectedClipId ? [selectedClipId] : [];
     const requestedCaptionIds = selectedCaptionIds.length ? selectedCaptionIds : selectedCaptionId ? [selectedCaptionId] : [];
