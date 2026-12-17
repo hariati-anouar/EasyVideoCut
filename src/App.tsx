@@ -821,9 +821,20 @@ export default function App() {
     setMessage(`${track.name} deleted.`);
   }
   function syncClips(next: TimelineClip[]) {
-    const normalized = normalizeClipTransitions(next);
+    const normalized = next.map((clip) => {
+      if (!clip.transitionOut) return clip;
+      const copy = { ...clip };
+      delete copy.transitionOut;
+      return copy;
+    });
     clipsRef.current = normalized;
     setClips(normalized);
+    syncTransitions(transitionsRef.current);
+  }
+  function syncTransitions(next: TimelineTransition[]) {
+    const normalized = normalizeTimelineTransitions(next, clipsRef.current);
+    transitionsRef.current = normalized;
+    setTransitions(normalized);
   }
   function syncCaptions(next: CaptionCue[]) {
     captionsRef.current = next;
@@ -987,9 +998,8 @@ export default function App() {
   }
   function pushTimelineHistory() {
     undoStackRef.current = [...undoStackRef.current, {
-      clips: clipsRef.current,
-      captions: captionsRef.current,
-      captionStyles,
+      clips: clipsRef.current, transitions: transitionsRef.current,
+      captions: captionsRef.current, captionStyles,
     }].slice(-50);
     redoStackRef.current = [];
   }
@@ -998,6 +1008,11 @@ export default function App() {
     const compactTracks = pruneEmptyTracks(tracksRef.current, next, captionsRef.current);
     if (compactTracks.length !== tracksRef.current.length) syncTracks(compactTracks);
     syncClips(next);
+    syncHistoryState();
+  }
+  function commitTransitions(next: TimelineTransition[]) {
+    pushTimelineHistory();
+    syncTransitions(next);
     syncHistoryState();
   }
   function commitCaptions(next: CaptionCue[]) {
@@ -1024,11 +1039,13 @@ export default function App() {
   function resetProjectState(
     nextMedia: MediaItem[],
     nextClips: TimelineClip[],
+    nextTransitions: TimelineTransition[],
     nextTracks: ProjectTrack[],
     nextCaptions: CaptionCue[] = [],
   ) {
     syncMedia(nextMedia);
     resetClips(nextClips);
+    syncTransitions(nextTransitions);
     syncCaptions(nextCaptions);
     syncTracks(nextTracks);
     setSelectedClipId(nextClips[0]?.id ?? null);
@@ -1222,8 +1239,12 @@ export default function App() {
   function undoTimeline() {
     const previous = undoStackRef.current.pop();
     if (!previous) return;
-    redoStackRef.current = [...redoStackRef.current, { clips: clipsRef.current, captions: captionsRef.current, captionStyles }].slice(-50);
+    redoStackRef.current = [...redoStackRef.current, {
+      clips: clipsRef.current, transitions: transitionsRef.current,
+      captions: captionsRef.current, captionStyles,
+    }].slice(-50);
     syncClips(previous.clips);
+    syncTransitions(previous.transitions);
     syncCaptions(previous.captions);
     setCaptionStyles(previous.captionStyles);
     const currentClipIds = selectedClipIds.length ? selectedClipIds : selectedClipId ? [selectedClipId] : [];
@@ -1244,8 +1265,12 @@ export default function App() {
   function redoTimeline() {
     const next = redoStackRef.current.pop();
     if (!next) return;
-    undoStackRef.current = [...undoStackRef.current, { clips: clipsRef.current, captions: captionsRef.current, captionStyles }].slice(-50);
+    undoStackRef.current = [...undoStackRef.current, {
+      clips: clipsRef.current, transitions: transitionsRef.current,
+      captions: captionsRef.current, captionStyles,
+    }].slice(-50);
     syncClips(next.clips);
+    syncTransitions(next.transitions);
     syncCaptions(next.captions);
     setCaptionStyles(next.captionStyles);
     const currentClipIds = selectedClipIds.length ? selectedClipIds : selectedClipId ? [selectedClipId] : [];
@@ -1295,7 +1320,7 @@ export default function App() {
     for (const item of mediaRef.current) {
       if (item.url.startsWith("blob:")) URL.revokeObjectURL(item.url);
     }
-    resetProjectState([], [], initialTracks, []);
+    resetProjectState([], [], [], initialTracks, []);
     setCaptionStyles(CAPTION_STYLE_PRESETS.map((style) => ({ ...style })));
     setDefaultCaptionStyleId(DEFAULT_CAPTION_STYLE_ID);
     setWorkspaceTab("media");
@@ -1339,6 +1364,7 @@ export default function App() {
     }));
     project.tracks = tracksRef.current;
     project.clips = clipsRef.current;
+    project.transitions = transitionsRef.current;
     project.captions = captionsRef.current;
     project.captionStyles = captionStyles;
     project.defaultCaptionStyleId = defaultCaptionStyleId;
@@ -1400,7 +1426,7 @@ export default function App() {
       if (restoredClips.some((clip) => !mediaIds.has(clip.mediaId))) {
         throw new Error("The project references media files that could not be restored.");
       }
-      resetProjectState(restoredMedia, restoredClips, restoredTracks, project.captions);
+      resetProjectState(restoredMedia, restoredClips, project.transitions, restoredTracks, project.captions);
       setCaptionStyles(project.captionStyles);
       setDefaultCaptionStyleId(project.defaultCaptionStyleId);
       for (const item of restoredMedia) {
@@ -1542,6 +1568,7 @@ export default function App() {
     setSelectedClipIds([]);
     setSelectedCaptionId(null);
     setSelectedCaptionIds([]);
+    setSelectedTransitionId(null);
   }
 
   function updatePlayheadFromHandlePointer(clientX: number) {
@@ -2635,6 +2662,10 @@ export default function App() {
   function deleteSelectedTimelineItems() {
     const clipIds = new Set(selectedClipIds.length ? selectedClipIds : selectedClipId ? [selectedClipId] : []);
     const captionIds = new Set(selectedCaptionIds.length ? selectedCaptionIds : selectedCaptionId ? [selectedCaptionId] : []);
+    if (selectedTransitionId && !clipIds.size && !captionIds.size) {
+      deleteTimelineTransition(selectedTransitionId);
+      return;
+    }
     if (clipIds.size && captionIds.size) {
       const nextClips = clipsRef.current.filter((clip) => !clipIds.has(clip.id));
       const nextCaptions = captionsRef.current.filter((caption) => !captionIds.has(caption.id));
@@ -2709,7 +2740,7 @@ export default function App() {
       if (!item || !track || getTimelineClipKind(clip, item) !== "video") continue;
       const element = videoRefs.current.get(clip.id);
       if (!element) continue;
-      const targetTime = getClipPreviewSourceTime(clip, clipsRef.current, time, item.durationSeconds);
+      const targetTime = getTimelineTransitionSourceTime(clip, clipsRef.current, time, item.durationSeconds);
       if (Math.abs(element.currentTime - targetTime) > 0.75) {
         try { element.currentTime = targetTime; } catch { /* wait for metadata */ }
       }
@@ -2756,7 +2787,7 @@ export default function App() {
         element.pause();
         continue;
       }
-      const targetTime = getClipPreviewSourceTime(clip, clipsRef.current, playhead, item.durationSeconds);
+      const targetTime = getTimelineTransitionSourceTime(clip, clipsRef.current, playhead, item.durationSeconds);
       if (Math.abs(element.currentTime - targetTime) > 0.75) {
         try { element.currentTime = targetTime; } catch { /* wait for metadata */ }
       }
@@ -3181,9 +3212,9 @@ export default function App() {
               overlayOffsetX: clip.overlay?.offsetX ?? 0,
               overlayOffsetY: clip.overlay?.offsetY ?? 0,
               id: clip.id,
-              transitionToClipId: clip.transitionOut?.toClipId ?? null,
-              transitionType: clip.transitionOut?.type ?? null,
-              transitionDurationSeconds: clip.transitionOut?.durationSeconds ?? null,
+              transitionToClipId: transitionsRef.current.find((item) => item.fromClipId === clip.id)?.toClipId ?? null,
+              transitionType: transitionsRef.current.find((item) => item.fromClipId === clip.id)?.type ?? null,
+              transitionDurationSeconds: transitionsRef.current.find((item) => item.fromClipId === clip.id)?.durationSeconds ?? null,
             };
           }),
           outputPath,
@@ -3832,7 +3863,7 @@ export default function App() {
       />
       <section className="timeline-panel" style={{ height: `${timelinePanelHeight}px` }}>
           <div className="timeline-header">
-            <div className="timeline-heading"><strong>Timeline</strong><span className="timeline-subtitle">{clips.length} clips · {captions.length} captions · {clips.filter((clip) => clip.transitionOut).length} transitions · {tracks.length} layers</span></div>
+            <div className="timeline-heading"><strong>Timeline</strong><span className="timeline-subtitle">{clips.length} clips · {captions.length} captions · {transitions.length} transitions · {tracks.length} layers</span></div>
             <div className="timeline-edit-actions" aria-label="Timeline editing tools">
               <button type="button" onClick={undoTimeline} disabled={!historyState.canUndo} title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
               <button type="button" onClick={redoTimeline} disabled={!historyState.canRedo} title="Redo (Ctrl+Y)" aria-label="Redo">↷</button>
@@ -3853,7 +3884,7 @@ export default function App() {
                   <path d="M4 6h3m10 0h3" />
                 </svg>
               </button>
-              <button type="button" className="delete-action" onClick={deleteSelectedTimelineItems} disabled={!selectedClip && !selectedCaption} title="Delete all selected items (Delete / Backspace)" aria-label="Delete selected items">⌫</button>
+              <button type="button" className="delete-action" onClick={deleteSelectedTimelineItems} disabled={!selectedClip && !selectedCaption && !selectedTransitionId} title="Delete all selected items (Delete / Backspace)" aria-label="Delete selected items">⌫</button>
             </div>
             <div className="timeline-zoom-controls" aria-label="Timeline zoom controls">
               <button type="button" onClick={() => setTimelinePixelsPerSecond((value) => Math.max(MIN_TIMELINE_PIXELS_PER_SECOND, Math.round((value / 1.25) * 2) / 2))} disabled={timelinePixelsPerSecond <= MIN_TIMELINE_PIXELS_PER_SECOND} title="Zoom out">−</button>
