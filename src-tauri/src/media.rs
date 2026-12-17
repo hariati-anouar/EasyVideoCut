@@ -687,7 +687,7 @@ fn build_filter_graph(
                 let mask = format!("[transition-mask{index}]");
                 let next = format!("[transitioned{index}]");
                 filters.push(format!(
-                    "color=c=black@0.0:s={}x{}:r={}:d={total_duration:.6},format=rgba,fade=t=in:st={start:.6}:d={half:.6}:alpha=1,fade=t=out:st={cut:.6}:d={half:.6}:alpha=1{mask}",
+                    "color=c=black:s={}x{}:r={}:d={total_duration:.6},format=rgba,fade=t=in:st={start:.6}:d={half:.6}:alpha=1,fade=t=out:st={cut:.6}:d={half:.6}:alpha=1{mask}",
                     width, height, format_fps(fps)
                 ));
                 filters.push(format!(
@@ -1077,7 +1077,7 @@ mod tests {
             true,
         ).expect("transition filter graph");
 
-        assert!(graph.graph.contains("color=c=black@0.0:s=1920x1080"));
+        assert!(graph.graph.contains("color=c=black:s=1920x1080"));
         assert!(graph.graph.contains("fade=t=in:st=4.700000:d=0.300000:alpha=1"));
         assert!(graph.graph.contains("fade=t=out:st=5.000000:d=0.300000:alpha=1"));
         assert!(graph.graph.contains("overlay=0:0:format=auto"));
