@@ -4089,30 +4089,33 @@ export default function App() {
                   onPointerCancel={finishClipResize} onClick={(event) => event.stopPropagation()} />
                 </button>;
                 })}
-                {displayClips.flatMap((from) => {
-                  const transition = from.transitionOut;
-                  if (!transition) return [];
-                  const to = displayClips.find((clip) => clip.id === transition.toClipId);
-                  if (!to) return [];
-                  const width = Math.max(22, timelineTimeToPixels(transition.durationSeconds, timelinePixelsPerSecond));
-                  const left = timelineTimeToPixels(to.timelineStart, timelinePixelsPerSecond) - width / 2;
-                  return [<button
-                    key={`transition-${from.id}`}
-                    type="button"
-                    className={selectedTransitionFromClipId === from.id
-                      ? "timeline-transition-block selected"
-                      : "timeline-transition-block"}
+                {(transitionTimelinePreview ?? transitions).filter((transition) => transition.trackId === track.id).map((transition) => {
+                  const width = Math.max(28, timelineTimeToPixels(transition.durationSeconds, timelinePixelsPerSecond));
+                  const left = timelineTimeToPixels(transition.timelineStart, timelinePixelsPerSecond);
+                  return <button key={transition.id} type="button"
+                    className={selectedTransitionId === transition.id ? "timeline-transition-block selected" : "timeline-transition-block"}
                     style={{ left: `${left}px`, width: `${width}px` }}
+                    onPointerDown={(event) => beginTimelineTransitionDrag(event, transition)}
+                    onPointerMove={moveTimelineTransitionPointer} onPointerUp={finishTimelineTransitionPointer}
+                    onPointerCancel={finishTimelineTransitionPointer}
                     onClick={(event) => {
                       event.stopPropagation();
-                      selectClipTransition(from.id);
+                      if (suppressTransitionClickRef.current) { suppressTransitionClickRef.current = false; return; }
+                      selectTimelineTransition(transition.id);
                     }}
-                    title={`${transition.type === "cross-dissolve" ? "Dissolve" : "Fade Through Black"} · ${transition.durationSeconds.toFixed(2)} seconds · Select to edit`}
-                    aria-label={`Edit ${transition.type === "cross-dissolve" ? "Dissolve" : "Fade Through Black"} transition`}
-                  >
-                    <span>{transition.type === "cross-dissolve" ? "⇄" : "◐"}</span>
+                    title={`${transition.type === "cross-dissolve" ? "Dissolve" : "Fade Through Black"} · ${transition.durationSeconds.toFixed(2)}s · Drag to move; drag either edge to trim`}
+                    aria-label="Move or trim transition">
+                    <span className="transition-resize-handle left" title="Drag to change start"
+                      onPointerDown={(event) => beginTimelineTransitionResize(event, transition, "start")}
+                      onPointerMove={moveTimelineTransitionPointer} onPointerUp={finishTimelineTransitionPointer}
+                      onPointerCancel={finishTimelineTransitionPointer}/>
+                    <span className="transition-block-icon">{transition.type === "cross-dissolve" ? "⇄" : "◐"}</span>
                     {width >= 52 && <small>{transition.durationSeconds.toFixed(1)}s</small>}
-                  </button>];
+                    <span className="transition-resize-handle right" title="Drag to change end"
+                      onPointerDown={(event) => beginTimelineTransitionResize(event, transition, "end")}
+                      onPointerMove={moveTimelineTransitionPointer} onPointerUp={finishTimelineTransitionPointer}
+                      onPointerCancel={finishTimelineTransitionPointer}/>
+                  </button>;
                 })}
                 {transitionDropTarget?.trackId === track.id && (() => {
                   const width = Math.max(26, timelineTimeToPixels(transitionDuration, timelinePixelsPerSecond));

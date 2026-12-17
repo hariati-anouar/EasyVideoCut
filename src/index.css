@@ -611,3 +611,11 @@
   background:#a99cff44;box-shadow:0 0 0 1px #7062be55;
   pointer-events:none;
 }
+
+.transition-resize-handle{position:absolute;top:0;bottom:0;width:7px;z-index:3;cursor:ew-resize;background:#d6c9ff55}
+.transition-resize-handle.left{left:0;border-radius:4px 0 0 4px}
+.transition-resize-handle.right{right:0;border-radius:0 4px 4px 0}
+.transition-resize-handle:hover{background:#eee6ff}
+.timeline-transition-block{touch-action:none;user-select:none}
+.transition-block-icon{font-size:10px;font-weight:800;line-height:1;pointer-events:none}
+.timeline-transition-block small{pointer-events:none}
