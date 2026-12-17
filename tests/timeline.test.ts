@@ -42,6 +42,7 @@ import {
   getTimelineTransitionSourceTime,
   isSameSourceContiguousTransition,
   shouldHoldIncomingTransitionFrame,
+  shouldHoldOutgoingTransitionFrame,
   TRANSITION_PRELOAD_SECONDS,
   normalizeTimelineTransitions,
   setClipTransition,
@@ -186,9 +187,21 @@ test("holds the incoming first frame when dissolving continuous split parts of o
       - (second.sourceStart + 0.2),
   ) < 0.000001);
 
+  const afterCutTime = second.timelineStart + 0.2;
+  assert.equal(shouldHoldOutgoingTransitionFrame(first, [transition], [first, second], afterCutTime), true);
+  assert.ok(Math.abs(
+    getTimelineTransitionSourceTime(first, [transition], afterCutTime, 10, [first, second])
+      - (first.sourceEnd - 0.001),
+  ) < 0.000001);
+  assert.equal(
+    shouldHoldOutgoingTransitionFrame(first, [transition], [first, second], transition.timelineStart),
+    false,
+  );
+
   const otherSource = { ...second, mediaId: "media-2" };
   assert.equal(isSameSourceContiguousTransition(transition, [first, otherSource]), false);
   assert.equal(shouldHoldIncomingTransitionFrame(otherSource, [transition], [first, otherSource], preRollTime), false);
+  assert.equal(shouldHoldOutgoingTransitionFrame(first, [transition], [first, otherSource], afterCutTime), false);
 });
 
 test("only allows transitions between immediate neighbors on the same track", () => {

@@ -426,6 +426,30 @@ export function shouldHoldIncomingTransitionFrame(
   });
 }
 
+/** Whether the outgoing same-source clip should hold its last frame after the cut. */
+export function shouldHoldOutgoingTransitionFrame(
+  clip: TimelineClip,
+  transitions: readonly TimelineTransition[],
+  clips: readonly TimelineClip[],
+  timelineTime: number,
+): boolean {
+  if (!Number.isFinite(timelineTime)) return false;
+  return transitions.some((transition) => {
+    if (
+      transition.type !== "cross-dissolve" ||
+      transition.fromClipId !== clip.id ||
+      timelineTime < transition.timelineStart ||
+      timelineTime >= transition.timelineStart + transition.durationSeconds
+    ) return false;
+    const incoming = clips.find((candidate) => candidate.id === transition.toClipId);
+    return Boolean(
+      incoming &&
+      timelineTime >= incoming.timelineStart &&
+      isSameSourceContiguousTransition(transition, clips)
+    );
+  });
+}
+
 /** Return the active transition role for one clip at a given timeline instant. */
 export function getTimelineTransitionPreviewState(
   transitions: readonly TimelineTransition[],
@@ -457,6 +481,9 @@ export function getTimelineTransitionSourceTime(
   const target = clip.sourceStart + timelineTime - clip.timelineStart;
   if (clips.length && shouldHoldIncomingTransitionFrame(clip, transitions, clips, timelineTime)) {
     return clip.sourceStart;
+  }
+  if (clips.length && shouldHoldOutgoingTransitionFrame(clip, transitions, clips, timelineTime)) {
+    return Math.max(clip.sourceStart, clip.sourceEnd - 0.001);
   }
   const participating = transitions.some((transition) =>
     transition.type === "cross-dissolve" &&

@@ -670,7 +670,19 @@ fn build_filter_graph(
             let available_after_source = media_duration
                 .map(|value| (value - clip.source_end).max(0.0))
                 .unwrap_or(0.0);
-            let outgoing_source_extension = outgoing_half.min(available_after_source);
+            let same_source_contiguous_outgoing = clip.transition_type.as_deref() == Some("cross-dissolve")
+                && clips.iter().any(|candidate| {
+                    candidate.id == clip.transition_to_clip_id.as_deref().unwrap_or_default()
+                        && candidate.media_id == clip.media_id
+                        && candidate.track_id == clip.track_id
+                        && (clip.source_end - candidate.source_start).abs() <= 0.025
+                        && (clip.timeline_start + duration - candidate.timeline_start).abs() <= 0.025
+                });
+            let outgoing_source_extension = if same_source_contiguous_outgoing {
+                0.0
+            } else {
+                outgoing_half.min(available_after_source)
+            };
             let outgoing_padding = (outgoing_half - outgoing_source_extension).max(0.0);
             let source_trim_start = (clip.source_start - incoming_source_extension).max(0.0);
             let source_trim_end = clip.source_end + outgoing_source_extension;
@@ -1219,6 +1231,7 @@ mod tests {
 
         assert!(graph.graph.contains("trim=start=5.000000:end=10.000000"));
         assert!(graph.graph.contains("tpad=start_mode=clone:start_duration=0.600000"));
+        assert!(graph.graph.contains("tpad=stop_mode=clone:stop_duration=0.600000"));
         assert!(graph.graph.contains("fade=t=in:st=4.400000:d=1.200000:alpha=1"));
         assert!(!graph.graph.contains("transition-mask"));
         assert!(!graph.graph.contains("fade=t=out"));

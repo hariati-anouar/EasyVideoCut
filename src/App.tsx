@@ -36,6 +36,7 @@ import {
   getTimelineTransitionPreviewState,
   getTimelineTransitionSourceTime,
   shouldHoldIncomingTransitionFrame,
+  shouldHoldOutgoingTransitionFrame,
   normalizeTimelineTransitions,
   DEFAULT_TRANSITION_DURATION_SECONDS,
   TRANSITION_PRELOAD_SECONDS,
@@ -2944,9 +2945,9 @@ export default function App() {
       if (!element) continue;
       const activeTransitions = transitionTimelinePreview ?? transitionsRef.current;
       const activeTransition = getTimelineTransitionPreviewState(activeTransitions, clip.id, time);
-      const holdIncomingFrame = shouldHoldIncomingTransitionFrame(clip, activeTransitions, clipsRef.current, time);
+      const holdTransitionFrame = shouldHoldIncomingTransitionFrame(clip, activeTransitions, clipsRef.current, time) || shouldHoldOutgoingTransitionFrame(clip, activeTransitions, clipsRef.current, time);
       const targetTime = getTimelineTransitionSourceTime(clip, activeTransitions, time, item.durationSeconds, clipsRef.current);
-      if (holdIncomingFrame) {
+      if (holdTransitionFrame) {
         heldTransitionClipIdsRef.current.add(clip.id);
         element.pause();
         if (Math.abs(element.currentTime - targetTime) > 0.04) {
@@ -3000,9 +3001,9 @@ export default function App() {
       if (!item || !track || !element || getTimelineClipKind(clip, item) !== "video") continue;
       const activeTransitions = transitionTimelinePreview ?? transitionsRef.current;
       const activeTransition = getTimelineTransitionPreviewState(activeTransitions, clip.id, playhead);
-      const holdIncomingFrame = shouldHoldIncomingTransitionFrame(clip, activeTransitions, clipsRef.current, playhead);
+      const holdTransitionFrame = shouldHoldIncomingTransitionFrame(clip, activeTransitions, clipsRef.current, playhead) || shouldHoldOutgoingTransitionFrame(clip, activeTransitions, clipsRef.current, playhead);
       const targetTime = getTimelineTransitionSourceTime(clip, activeTransitions, playhead, item.durationSeconds, clipsRef.current);
-      if (holdIncomingFrame) {
+      if (holdTransitionFrame) {
         heldTransitionClipIdsRef.current.add(clip.id);
         if (Math.abs(element.currentTime - targetTime) > 0.04) {
           try { element.currentTime = targetTime; } catch { /* wait for metadata */ }
@@ -3808,10 +3809,10 @@ export default function App() {
                   onError={() => markVisualClipReady(clip.id, false)}
                   onLoadedMetadata={(event) => {
                     const activeTransitions = transitionTimelinePreview ?? transitionsRef.current;
-                    const holdIncomingFrame = shouldHoldIncomingTransitionFrame(clip, activeTransitions, clipsRef.current, playhead);
+                    const holdTransitionFrame = shouldHoldIncomingTransitionFrame(clip, activeTransitions, clipsRef.current, playhead) || shouldHoldOutgoingTransitionFrame(clip, activeTransitions, clipsRef.current, playhead);
                     const target = getTimelineTransitionSourceTime(clip, activeTransitions, playhead, item.durationSeconds, clipsRef.current);
                     try { event.currentTarget.currentTime = target; } catch { /* metadata just loaded */ }
-                    if (holdIncomingFrame) {
+                    if (holdTransitionFrame) {
                       heldTransitionClipIdsRef.current.add(clip.id);
                       event.currentTarget.pause();
                     } else if (playing) {
