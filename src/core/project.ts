@@ -1,6 +1,5 @@
 import {
   isClipTransition,
-  normalizeClipTransitions,
   MAX_IMAGE_OVERLAY_OFFSET_PERCENT,
   MAX_IMAGE_OVERLAY_SCALE,
   MIN_IMAGE_OVERLAY_SCALE,
