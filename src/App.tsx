@@ -494,7 +494,7 @@ export default function App() {
   const visibleTransitionClips = clips.filter((clip) =>
     tracks.find((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.visible !== false
   );
-  const transitionBlackOpacity = getTimelineTransitionBlackOpacity(transitions, playhead);
+  const transitionBlackOpacity = getTimelineTransitionBlackOpacity(transitionTimelinePreview ?? transitions, playhead);
   const crop = selectedClip?.crop ?? DEFAULT_CROP_TRANSFORM;
   const orderedTracks = useMemo(() => orderTracksForTimelineLayers(tracks), [tracks]);
   const timelineTracks = useMemo(() => {
@@ -1052,6 +1052,8 @@ export default function App() {
     setSelectedClipIds([]);
     setSelectedCaptionId(null);
     setSelectedCaptionIds([]);
+    setSelectedTransitionId(null);
+    setTransitionTimelinePreview(null);
     setPlayhead(0);
     setPlaying(false);
   }
