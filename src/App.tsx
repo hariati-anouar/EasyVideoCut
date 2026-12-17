@@ -2698,20 +2698,29 @@ export default function App() {
   function getTransitionDropPair(trackId: string, clientX: number, trackElement: HTMLElement) {
     const localX = clientX - trackElement.getBoundingClientRect().left;
     const timelineTime = timelinePixelsToTime(localX, timelinePixelsPerSecond);
-    const tolerance = Math.max(0.15, Math.min(0.65, 18 / timelinePixelsPerSecond));
+    // Resolve the nearest valid cut on this track. Presets can be dropped over
+    // a clip body; the preview shows which adjacent-clip boundary will receive it.
+    const tolerance = getTimelineDuration(clipsRef.current) + 1;
     const pair = getAdjacentClipPairAtTime(clipsRef.current, trackId, timelineTime, tolerance);
     return pair && isVisualTransitionPair(pair, trackId) ? pair : null;
   }
 
   function handleTransitionDragOver(event: ReactDragEvent<HTMLDivElement>, trackId: string) {
-    if (!Array.from(event.dataTransfer.types).includes("application/x-easyvideocut-transition")) return;
+    const types = Array.from(event.dataTransfer.types);
+    const isTransitionDrag =
+      types.includes("application/x-easyvideocut-transition") || types.includes("text/plain");
+    if (!isTransitionDrag) return;
+
+    // Accept the drag over the whole track. Requiring the pointer to be within
+    // a few pixels of a cut makes Chromium show the forbidden-drop cursor.
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+
     const pair = getTransitionDropPair(trackId, event.clientX, event.currentTarget);
     if (!pair) {
       setTransitionDropTarget(null);
       return;
     }
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "copy";
     const next = {
       trackId,
       fromClipId: pair[0].id,
@@ -2734,7 +2743,12 @@ export default function App() {
   }
 
   function handleTransitionDrop(event: ReactDragEvent<HTMLDivElement>, trackId: string) {
-    const value = event.dataTransfer.getData("application/x-easyvideocut-transition");
+    const customValue = event.dataTransfer.getData("application/x-easyvideocut-transition");
+    const plainValue = event.dataTransfer.getData("text/plain");
+    const fallbackValue = plainValue.startsWith("easyvideocut-transition:")
+      ? plainValue.slice("easyvideocut-transition:".length)
+      : "";
+    const value = isClipTransitionType(customValue) ? customValue : fallbackValue;
     if (!isClipTransitionType(value)) return;
     event.preventDefault();
     event.stopPropagation();
