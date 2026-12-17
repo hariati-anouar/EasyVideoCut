@@ -3485,7 +3485,7 @@ export default function App() {
                       objectPosition: "center",
                       transform: getCropCssTransform(clipCrop),
                       opacity: transitionPreview?.role === "incoming" ? transitionPreview.progress : undefined,
-                      transition: transitionPreview?.role === "incoming" ? "opacity 30ms linear" : undefined,
+                      transition: transitionPreview?.role === "incoming" ? "opacity 220ms linear" : undefined,
                     }}
                   />;
                 }
@@ -3508,7 +3508,7 @@ export default function App() {
                     objectPosition: getCropObjectPosition(clipCrop),
                     transform: getCropCssTransform(clipCrop),
                     opacity: transitionPreview?.role === "incoming" ? transitionPreview.progress : undefined,
-                    transition: transitionPreview?.role === "incoming" ? "opacity 30ms linear" : undefined,
+                    transition: transitionPreview?.role === "incoming" ? "opacity 220ms linear" : undefined,
                   }}
                   onPointerDown={(event) => beginPreviewTransform(event, clip, "move")}
                   onPointerMove={(event) => movePreviewTransform(event, clip)}

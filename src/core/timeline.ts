@@ -188,7 +188,8 @@ export function getClipPreviewSourceTime(
   if (!transitionState) {
     return Math.max(clip.sourceStart, Math.min(clip.sourceEnd, target));
   }
-  const mediaEnd = Number.isFinite(mediaDurationSeconds)
+  const hasMediaDuration = Number.isFinite(mediaDurationSeconds) && (mediaDurationSeconds ?? 0) > 0;
+  const mediaEnd = hasMediaDuration
     ? Math.max(0, (mediaDurationSeconds ?? 0) - 0.001)
     : Math.max(clip.sourceEnd, target);
   return Math.max(0, Math.min(mediaEnd, target));
