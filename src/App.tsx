@@ -22,7 +22,6 @@ import {
   moveClip,
   moveClipsTogether,
   moveClipsTogetherPreservingTracks,
-  removeClip,
   splitClip,
   trimTimelineSelectionAtTime,
   resizeSelectedClipsByDelta,
