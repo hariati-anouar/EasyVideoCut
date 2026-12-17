@@ -3105,7 +3105,7 @@ export default function App() {
     };
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, [historyState, projectName, projectId, projectCreatedAt, projectPath, exportSettings, selectedClipId, selectedClipIds, selectedCaptionId, selectedCaptionIds, clips, captions, playhead]);
+  }, [historyState, projectName, projectId, projectCreatedAt, projectPath, exportSettings, selectedClipId, selectedClipIds, selectedCaptionId, selectedCaptionIds, selectedTransitionId, clips, captions, playhead]);
 
   async function importSrtFile() {
     if (!isTauri()) return;
