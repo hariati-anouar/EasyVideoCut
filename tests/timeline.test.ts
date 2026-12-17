@@ -132,7 +132,7 @@ test("creates, moves, and trims an independent transition timeline item", () => 
   );
   const trimmed = { ...transition, durationSeconds: 1.2 };
   assert.ok(normalizeTimelineTransitions([trimmed], [first, second]).length === 1);
-  assert.equal(normalizeTimelineTransitions([transition], [first, second, { ...third, timelineStart: 6.5 }]).length, 0);
+  assert.equal(normalizeTimelineTransitions([transition], [first, { ...second, timelineStart: 3.5 }, third]).length, 0);
 });
 
 test("standalone transition preview identifies both shots through its own time range", () => {
