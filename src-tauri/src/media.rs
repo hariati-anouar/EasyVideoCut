@@ -654,35 +654,14 @@ fn build_filter_graph(
             };
             let media_duration = source.duration_seconds
                 .filter(|value| value.is_finite() && *value >= 0.0);
-            let same_source_contiguous_incoming = source.kind == "video" && clips.iter().any(|candidate| {
-                candidate.transition_to_clip_id.as_deref() == Some(clip.id.as_str())
-                    && candidate.transition_type.as_deref() == Some("cross-dissolve")
-                    && candidate.media_id == clip.media_id
-                    && candidate.track_id == clip.track_id
-                    && (candidate.source_end - clip.source_start).abs() <= 0.025
-            });
-            let incoming_source_extension = if same_source_contiguous_incoming {
-                0.0
-            } else {
-                incoming_half.min(clip.source_start.max(0.0))
-            };
+            // Real footage from the source handle is always preferred, including for
+            // split clips of one source (their handle is the neighbouring footage).
+            let incoming_source_extension = incoming_half.min(clip.source_start.max(0.0));
             let incoming_padding = (incoming_half - incoming_source_extension).max(0.0);
             let available_after_source = media_duration
                 .map(|value| (value - clip.source_end).max(0.0))
                 .unwrap_or(0.0);
-            let same_source_contiguous_outgoing = clip.transition_type.as_deref() == Some("cross-dissolve")
-                && clips.iter().any(|candidate| {
-                    candidate.id == clip.transition_to_clip_id.as_deref().unwrap_or_default()
-                        && candidate.media_id == clip.media_id
-                        && candidate.track_id == clip.track_id
-                        && (clip.source_end - candidate.source_start).abs() <= 0.025
-                        && (clip.timeline_start + duration - candidate.timeline_start).abs() <= 0.025
-                });
-            let outgoing_source_extension = if same_source_contiguous_outgoing {
-                0.0
-            } else {
-                outgoing_half.min(available_after_source)
-            };
+            let outgoing_source_extension = outgoing_half.min(available_after_source);
             let outgoing_padding = (outgoing_half - outgoing_source_extension).max(0.0);
             let source_trim_start = (clip.source_start - incoming_source_extension).max(0.0);
             let source_trim_end = clip.source_end + outgoing_source_extension;
@@ -1201,7 +1180,7 @@ mod tests {
     }
 
     #[test]
-    fn same_source_split_dissolve_holds_the_incoming_first_frame_until_the_cut() {
+    fn same_source_split_dissolve_uses_real_source_handles_not_held_frames() {
         let mut first = segment();
         first.id = "first".to_string();
         first.source_start = 0.0;
@@ -1229,9 +1208,10 @@ mod tests {
             true,
         ).expect("same-source cross dissolve filter graph");
 
-        assert!(graph.graph.contains("trim=start=5.000000:end=10.000000"));
-        assert!(graph.graph.contains("tpad=start_mode=clone:start_duration=0.600000"));
-        assert!(graph.graph.contains("tpad=stop_mode=clone:stop_duration=0.600000"));
+        // Incoming starts 0.6s early and outgoing runs 0.6s late, both on real footage.
+        assert!(graph.graph.contains("trim=start=4.400000:end=10.000000"));
+        assert!(graph.graph.contains("trim=start=0.000000:end=5.600000"));
+        assert!(!graph.graph.contains("tpad"));
         assert!(graph.graph.contains("fade=t=in:st=4.400000:d=1.200000:alpha=1"));
         assert!(!graph.graph.contains("transition-mask"));
         assert!(!graph.graph.contains("fade=t=out"));

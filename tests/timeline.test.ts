@@ -41,9 +41,8 @@ import {
   getTimelineTransitionPreviewState,
   getTimelineTransitionSourceTime,
   getTimelinePreviewLayerZIndex,
-  isSameSourceContiguousTransition,
-  shouldHoldIncomingTransitionFrame,
-  shouldHoldOutgoingTransitionFrame,
+  isTransitionSourceExhausted,
+  isClipAudibleAtTime,
   TRANSITION_PRELOAD_SECONDS,
   normalizeTimelineTransitions,
   setClipTransition,
@@ -179,42 +178,71 @@ test("standalone transition preview identifies both shots through its own time r
   ) < 0.000001);
 });
 
-test("holds the incoming first frame when dissolving continuous split parts of one source", () => {
+test("same-source split dissolve plays real, synchronized frames on both layers (no held frames)", () => {
   const first = { ...sampleClip, sourceStart: 0, sourceEnd: 5, timelineStart: 0 };
   const second = { ...sampleClip, id: "clip-2", sourceStart: 5, sourceEnd: 10, timelineStart: 5 };
   const transition = createTimelineTransition([first, second], "cross-dissolve", 1.2, "transition-1");
-  const preRollTime = transition.timelineStart - TRANSITION_PRELOAD_SECONDS / 2;
+  const start = transition.timelineStart; // 4.4
+  let previousIncoming = -Infinity;
+  let previousOutgoing = -Infinity;
+  for (let t = start - 0.3; t < start + transition.durationSeconds; t += 1 / 30) {
+    const incoming = getTimelineTransitionSourceTime(second, [transition], t, 10);
+    const outgoing = getTimelineTransitionSourceTime(first, [transition], t, 10);
+    // Both layers show the true source instant of this timeline time.
+    assert.ok(Math.abs(incoming - (5 + t - 5)) < 1e-9, `incoming at ${t}`);
+    assert.ok(Math.abs(outgoing - t) < 1e-9, `outgoing at ${t}`);
+    // Strictly advancing: no frozen or repeated frames, no backwards jumps.
+    assert.ok(incoming > previousIncoming);
+    assert.ok(outgoing > previousOutgoing);
+    previousIncoming = incoming;
+    previousOutgoing = outgoing;
+    // Same footage on both layers at every instant, so a seamless cut stays seamless.
+    assert.ok(Math.abs(incoming - outgoing) < 1e-9);
+    assert.equal(isTransitionSourceExhausted(first, [transition], t, 10), false);
+    assert.equal(isTransitionSourceExhausted(second, [transition], t, 10), false);
+  }
+});
 
-  assert.equal(isSameSourceContiguousTransition(transition, [first, second]), true);
-  assert.equal(shouldHoldIncomingTransitionFrame(second, [transition], [first, second], preRollTime), true);
-  assert.equal(
-    getTimelineTransitionSourceTime(second, [transition], preRollTime, 10, [first, second]),
-    second.sourceStart,
-  );
-  assert.equal(
-    shouldHoldIncomingTransitionFrame(second, [transition], [first, second], second.timelineStart),
-    false,
-  );
-  assert.ok(Math.abs(
-    getTimelineTransitionSourceTime(second, [transition], second.timelineStart + 0.2, 10, [first, second])
-      - (second.sourceStart + 0.2),
-  ) < 0.000001);
+test("transition between different sources also advances both layers through real handles", () => {
+  const first = { ...sampleClip, mediaId: "media-a", sourceStart: 2, sourceEnd: 6, timelineStart: 0 };
+  const second = { ...sampleClip, id: "clip-2", mediaId: "media-b", sourceStart: 3, sourceEnd: 7, timelineStart: 4 };
+  const transition = createTimelineTransition([first, second], "cross-dissolve", 1, "transition-1");
+  // Outgoing keeps playing 0.5s past its trimmed end; incoming started 0.5s before its trimmed start.
+  assert.ok(Math.abs(getTimelineTransitionSourceTime(first, [transition], 4.4, 20) - 6.4) < 1e-9);
+  assert.ok(Math.abs(getTimelineTransitionSourceTime(second, [transition], 3.6, 20) - 2.6) < 1e-9);
+  assert.equal(isTransitionSourceExhausted(first, [transition], 4.4, 20), false);
+  assert.equal(isTransitionSourceExhausted(second, [transition], 3.6, 20), false);
+});
 
-  const afterCutTime = second.timelineStart + 0.2;
-  assert.equal(shouldHoldOutgoingTransitionFrame(first, [transition], [first, second], afterCutTime), true);
-  assert.ok(Math.abs(
-    getTimelineTransitionSourceTime(first, [transition], afterCutTime, 10, [first, second])
-      - (first.sourceEnd - 0.001),
-  ) < 0.000001);
-  assert.equal(
-    shouldHoldOutgoingTransitionFrame(first, [transition], [first, second], transition.timelineStart),
-    false,
-  );
+test("a layer without source handle is reported as exhausted so the player never restarts", () => {
+  // Outgoing clip already ends at the end of the media file: nothing to play past the cut.
+  const first = { ...sampleClip, mediaId: "media-a", sourceStart: 0, sourceEnd: 5, timelineStart: 0 };
+  const second = { ...sampleClip, id: "clip-2", mediaId: "media-b", sourceStart: 0, sourceEnd: 4, timelineStart: 5 };
+  const transition = createTimelineTransition([first, second], "cross-dissolve", 1, "transition-1");
+  assert.equal(isTransitionSourceExhausted(first, [transition], 4.6, 5), false);
+  assert.equal(isTransitionSourceExhausted(first, [transition], 5.2, 5), true);
+  assert.ok(getTimelineTransitionSourceTime(first, [transition], 5.2, 5) <= 5 - 0.001 + 1e-9);
+  // Incoming starts at media start: it rests on frame 0 until the timeline reaches the real range.
+  assert.equal(isTransitionSourceExhausted(second, [transition], 4.8, 10), true);
+  assert.equal(getTimelineTransitionSourceTime(second, [transition], 4.8, 10), 0);
+  assert.equal(isTransitionSourceExhausted(second, [transition], 5.1, 10), false);
+  // Outside any transition window nothing is exhausted.
+  assert.equal(isTransitionSourceExhausted(first, [transition], 2, 5), false);
+});
 
-  const otherSource = { ...second, mediaId: "media-2" };
-  assert.equal(isSameSourceContiguousTransition(transition, [first, otherSource]), false);
-  assert.equal(shouldHoldIncomingTransitionFrame(otherSource, [transition], [first, otherSource], preRollTime), false);
-  assert.equal(shouldHoldOutgoingTransitionFrame(first, [transition], [first, otherSource], afterCutTime), false);
+test("only the clip that is really on the timeline is audible during a transition", () => {
+  const first = { ...sampleClip, sourceStart: 0, sourceEnd: 5, timelineStart: 0 };
+  const second = { ...sampleClip, id: "clip-2", sourceStart: 5, sourceEnd: 10, timelineStart: 5 };
+  // Before the cut: outgoing sounds, the pre-rolled incoming layer is silent.
+  assert.equal(isClipAudibleAtTime(first, 4.7), true);
+  assert.equal(isClipAudibleAtTime(second, 4.7), false);
+  // After the cut: incoming sounds, the outgoing layer kept for the dissolve is silent.
+  assert.equal(isClipAudibleAtTime(first, 5.2), false);
+  assert.equal(isClipAudibleAtTime(second, 5.2), true);
+  // Exactly one voice at every instant across the whole dissolve.
+  for (let t = 4.4; t < 5.6; t += 0.01) {
+    assert.equal([first, second].filter((clip) => isClipAudibleAtTime(clip, t)).length, 1, `t=${t}`);
+  }
 });
 
 test("only allows transitions between immediate neighbors on the same track", () => {

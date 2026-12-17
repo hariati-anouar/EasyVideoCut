@@ -393,75 +393,6 @@ export function normalizeTimelineTransitions(
   return accepted;
 }
 
-/**
- * A continuous split from the same source has no visual discontinuity to hide:
- * both players otherwise show the exact same source frame at the same instant.
- * Hold the incoming first frame before the cut so the dissolve is visible.
- */
-export function isSameSourceContiguousTransition(
-  transition: TimelineTransition,
-  clips: readonly TimelineClip[],
-): boolean {
-  const from = clips.find((clip) => clip.id === transition.fromClipId);
-  const to = clips.find((clip) => clip.id === transition.toClipId);
-  return Boolean(
-    from &&
-    to &&
-    from.mediaId === to.mediaId &&
-    (from.trackId ?? DEFAULT_VIDEO_TRACK_ID) === (to.trackId ?? DEFAULT_VIDEO_TRACK_ID) &&
-    Math.abs(from.sourceEnd - to.sourceStart) <= TRANSITION_ADJACENCY_TOLERANCE_SECONDS &&
-    Math.abs(getClipEnd(from) - to.timelineStart) <= TRANSITION_ADJACENCY_TOLERANCE_SECONDS
-  );
-}
-
-/** Whether the incoming same-source clip should hold its first frame until the cut. */
-export function shouldHoldIncomingTransitionFrame(
-  clip: TimelineClip,
-  transitions: readonly TimelineTransition[],
-  clips: readonly TimelineClip[],
-  timelineTime: number,
-): boolean {
-  if (!Number.isFinite(timelineTime)) return false;
-  return transitions.some((transition) => {
-    if (
-      transition.type !== "cross-dissolve" ||
-      transition.toClipId !== clip.id ||
-      timelineTime < transition.timelineStart - TRANSITION_PRELOAD_SECONDS ||
-      timelineTime >= transition.timelineStart + transition.durationSeconds
-    ) return false;
-    const incoming = clips.find((candidate) => candidate.id === transition.toClipId);
-    return Boolean(
-      incoming &&
-      timelineTime < incoming.timelineStart &&
-      isSameSourceContiguousTransition(transition, clips)
-    );
-  });
-}
-
-/** Whether the outgoing same-source clip should hold its last frame after the cut. */
-export function shouldHoldOutgoingTransitionFrame(
-  clip: TimelineClip,
-  transitions: readonly TimelineTransition[],
-  clips: readonly TimelineClip[],
-  timelineTime: number,
-): boolean {
-  if (!Number.isFinite(timelineTime)) return false;
-  return transitions.some((transition) => {
-    if (
-      transition.type !== "cross-dissolve" ||
-      transition.fromClipId !== clip.id ||
-      timelineTime < transition.timelineStart ||
-      timelineTime >= transition.timelineStart + transition.durationSeconds
-    ) return false;
-    const incoming = clips.find((candidate) => candidate.id === transition.toClipId);
-    return Boolean(
-      incoming &&
-      timelineTime >= incoming.timelineStart &&
-      isSameSourceContiguousTransition(transition, clips)
-    );
-  });
-}
-
 /** Return the active transition role for one clip at a given timeline instant. */
 export function getTimelineTransitionPreviewState(
   transitions: readonly TimelineTransition[],
@@ -482,33 +413,75 @@ export function getTimelineTransitionPreviewState(
   return null;
 }
 
-/** Allow source handles to run through a transition, clamped to the media file. */
+const TRANSITION_MEDIA_END_MARGIN_SECONDS = 0.001;
+
+/**
+ * Source time a layer must show during a transition. Both layers keep playing
+ * their real frames: the source handle beyond a clip's trimmed range is used
+ * (for split clips of one source it is simply the neighbouring footage), only
+ * clamped to the media file. Nothing is ever pinned to a held frame.
+ */
 export function getTimelineTransitionSourceTime(
   clip: TimelineClip,
   transitions: readonly TimelineTransition[],
   timelineTime: number,
   mediaDurationSeconds?: number,
-  clips: readonly TimelineClip[] = [],
 ): number {
   const target = clip.sourceStart + timelineTime - clip.timelineStart;
-  if (clips.length && shouldHoldIncomingTransitionFrame(clip, transitions, clips, timelineTime)) {
-    return clip.sourceStart;
-  }
-  if (clips.length && shouldHoldOutgoingTransitionFrame(clip, transitions, clips, timelineTime)) {
-    return Math.max(clip.sourceStart, clip.sourceEnd - 0.001);
-  }
-  const participating = transitions.some((transition) =>
+  const participating = isClipInTransitionWindow(clip, transitions, timelineTime);
+  if (!participating) return Math.max(clip.sourceStart, Math.min(clip.sourceEnd, target));
+  const hasMediaDuration = Number.isFinite(mediaDurationSeconds) && (mediaDurationSeconds ?? 0) > 0;
+  const mediaEnd = hasMediaDuration
+    ? Math.max(0, (mediaDurationSeconds ?? 0) - TRANSITION_MEDIA_END_MARGIN_SECONDS)
+    : Math.max(clip.sourceEnd, target);
+  return Math.max(0, Math.min(mediaEnd, target));
+}
+
+function isClipInTransitionWindow(
+  clip: TimelineClip,
+  transitions: readonly TimelineTransition[],
+  timelineTime: number,
+): boolean {
+  return transitions.some((transition) =>
     transition.type === "cross-dissolve" &&
     (transition.fromClipId === clip.id || transition.toClipId === clip.id) &&
     timelineTime >= transition.timelineStart - TRANSITION_PRELOAD_SECONDS &&
     timelineTime < transition.timelineStart + transition.durationSeconds
   );
-  if (!participating) return Math.max(clip.sourceStart, Math.min(clip.sourceEnd, target));
+}
+
+/**
+ * True while a transitioning layer would need footage that does not exist
+ * (before the start or after the end of the media file, i.e. the clip has no
+ * source handle on that side). The player must then rest on the file's edge
+ * frame instead of being told to play: calling play() on an element that
+ * already reached the end restarts it from 0, which replays the video.
+ */
+export function isTransitionSourceExhausted(
+  clip: TimelineClip,
+  transitions: readonly TimelineTransition[],
+  timelineTime: number,
+  mediaDurationSeconds?: number,
+): boolean {
+  if (!Number.isFinite(timelineTime) || !isClipInTransitionWindow(clip, transitions, timelineTime)) return false;
+  const target = clip.sourceStart + timelineTime - clip.timelineStart;
+  if (target < 0) return true;
   const hasMediaDuration = Number.isFinite(mediaDurationSeconds) && (mediaDurationSeconds ?? 0) > 0;
-  const mediaEnd = hasMediaDuration
-    ? Math.max(0, (mediaDurationSeconds ?? 0) - 0.001)
-    : Math.max(clip.sourceEnd, target);
-  return Math.max(0, Math.min(mediaEnd, target));
+  return hasMediaDuration &&
+    target > (mediaDurationSeconds ?? 0) - TRANSITION_MEDIA_END_MARGIN_SECONDS;
+}
+
+/**
+ * Audio comes only from the clip that is really on the timeline at this
+ * instant. A layer that is only kept alive for the visual dissolve (before its
+ * cut or after its end) must stay silent, otherwise two players voice the same
+ * or overlapping dialogue at once. This matches the export, which never
+ * extends audio beyond a clip's own range.
+ */
+export function isClipAudibleAtTime(clip: TimelineClip, timelineTime: number): boolean {
+  return Number.isFinite(timelineTime) &&
+    timelineTime >= clip.timelineStart &&
+    timelineTime < getClipEnd(clip);
 }
 
 /** Opacity of a black dip transition at the current playhead position. */

@@ -36,8 +36,8 @@ import {
   getTimelineTransitionPreviewState,
   getTimelineTransitionSourceTime,
   getTimelinePreviewLayerZIndex,
-  shouldHoldIncomingTransitionFrame,
-  shouldHoldOutgoingTransitionFrame,
+  isTransitionSourceExhausted,
+  isClipAudibleAtTime,
   normalizeTimelineTransitions,
   DEFAULT_TRANSITION_DURATION_SECONDS,
   TRANSITION_PRELOAD_SECONDS,
@@ -2946,8 +2946,8 @@ export default function App() {
       if (!element) continue;
       const activeTransitions = transitionTimelinePreview ?? transitionsRef.current;
       const activeTransition = getTimelineTransitionPreviewState(activeTransitions, clip.id, time);
-      const holdTransitionFrame = shouldHoldIncomingTransitionFrame(clip, activeTransitions, clipsRef.current, time) || shouldHoldOutgoingTransitionFrame(clip, activeTransitions, clipsRef.current, time);
-      const targetTime = getTimelineTransitionSourceTime(clip, activeTransitions, time, item.durationSeconds, clipsRef.current);
+      const holdTransitionFrame = isTransitionSourceExhausted(clip, activeTransitions, time, item.durationSeconds);
+      const targetTime = getTimelineTransitionSourceTime(clip, activeTransitions, time, item.durationSeconds);
       if (holdTransitionFrame) {
         heldTransitionClipIdsRef.current.add(clip.id);
         element.pause();
@@ -3002,8 +3002,8 @@ export default function App() {
       if (!item || !track || !element || getTimelineClipKind(clip, item) !== "video") continue;
       const activeTransitions = transitionTimelinePreview ?? transitionsRef.current;
       const activeTransition = getTimelineTransitionPreviewState(activeTransitions, clip.id, playhead);
-      const holdTransitionFrame = shouldHoldIncomingTransitionFrame(clip, activeTransitions, clipsRef.current, playhead) || shouldHoldOutgoingTransitionFrame(clip, activeTransitions, clipsRef.current, playhead);
-      const targetTime = getTimelineTransitionSourceTime(clip, activeTransitions, playhead, item.durationSeconds, clipsRef.current);
+      const holdTransitionFrame = isTransitionSourceExhausted(clip, activeTransitions, playhead, item.durationSeconds);
+      const targetTime = getTimelineTransitionSourceTime(clip, activeTransitions, playhead, item.durationSeconds);
       if (holdTransitionFrame) {
         heldTransitionClipIdsRef.current.add(clip.id);
         if (Math.abs(element.currentTime - targetTime) > 0.04) {
@@ -3786,7 +3786,7 @@ export default function App() {
                     else videoRefs.current.delete(clip.id);
                   }}
                   src={item.url}
-                  muted={clip.audioEnabled === false || tracks.find((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.audioEnabled === false}
+                  muted={clip.audioEnabled === false || tracks.find((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.audioEnabled === false || !isClipAudibleAtTime(clip, playhead)}
                   playsInline
                   preload="auto"
                   style={{
@@ -3810,8 +3810,8 @@ export default function App() {
                   onError={() => markVisualClipReady(clip.id, false)}
                   onLoadedMetadata={(event) => {
                     const activeTransitions = transitionTimelinePreview ?? transitionsRef.current;
-                    const holdTransitionFrame = shouldHoldIncomingTransitionFrame(clip, activeTransitions, clipsRef.current, playhead) || shouldHoldOutgoingTransitionFrame(clip, activeTransitions, clipsRef.current, playhead);
-                    const target = getTimelineTransitionSourceTime(clip, activeTransitions, playhead, item.durationSeconds, clipsRef.current);
+                    const holdTransitionFrame = isTransitionSourceExhausted(clip, activeTransitions, playhead, item.durationSeconds);
+                    const target = getTimelineTransitionSourceTime(clip, activeTransitions, playhead, item.durationSeconds);
                     try { event.currentTarget.currentTime = target; } catch { /* metadata just loaded */ }
                     if (holdTransitionFrame) {
                       heldTransitionClipIdsRef.current.add(clip.id);
