@@ -2,7 +2,7 @@ name: Windows Setup
 
 on:
   push:
-    branches: [feature/multitrack-export]
+    branches: [feature/multitrack-export, claude/transition-fix]
   workflow_dispatch:
 
 permissions:
