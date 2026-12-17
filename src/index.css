@@ -619,3 +619,7 @@
 .timeline-transition-block{touch-action:none;user-select:none}
 .transition-block-icon{font-size:10px;font-weight:800;line-height:1;pointer-events:none}
 .timeline-transition-block small{pointer-events:none}
+
+
+/* Keep transition preset dragging inside the editor's pointer-based drag system. */
+.transition-preset{touch-action:none}

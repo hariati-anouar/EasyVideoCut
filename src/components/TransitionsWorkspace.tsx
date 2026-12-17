@@ -1,3 +1,4 @@
+import type { PointerEvent as ReactPointerEvent } from "react";
 import type { ClipTransitionType, TimelineClip, TimelineTransition } from "../core/timeline.ts";
 type TransitionMedia = { id: string; fileName: string };
 type Preset = { type: ClipTransitionType; name: string; description: string; symbol: string; defaultDuration: number };
@@ -5,16 +6,19 @@ type Props = {
   clips: TimelineClip[]; transitions: TimelineTransition[]; media: TransitionMedia[];
   selectedTransitionId: string | null; durationSeconds: number;
   onDurationChange: (value: number) => void; onSelect: (id: string) => void;
-  onUpdate: () => void; onRemove: (id: string) => void; onPresetDragEnd: () => void;
+  onUpdate: () => void; onRemove: (id: string) => void;
+  onPresetPointerDown: (event: ReactPointerEvent<HTMLButtonElement>, type: ClipTransitionType, durationSeconds: number) => void;
+  onPresetPointerMove: (event: ReactPointerEvent<HTMLButtonElement>) => void;
+  onPresetPointerUp: (event: ReactPointerEvent<HTMLButtonElement>) => void;
+  onPresetPointerCancel: (event: ReactPointerEvent<HTMLButtonElement>) => void;
 };
-const MIME = "application/x-easyvideocut-transition";
 const PRESETS: Preset[] = [
   {type:"cross-dissolve",name:"Dissolve",description:"Blend the outgoing shot into the next shot.",symbol:"◑",defaultDuration:0.6},
   {type:"dip-black",name:"Fade Through Black",description:"Fade out, pass through black, then fade in.",symbol:"◐",defaultDuration:0.6},
 ];
 const nameOf = (type: ClipTransitionType) => type === "cross-dissolve" ? "Dissolve" : "Fade Through Black";
 export default function TransitionsWorkspace({
-  clips,transitions,media,selectedTransitionId,durationSeconds,onDurationChange,onSelect,onUpdate,onRemove,onPresetDragEnd,
+  clips,transitions,media,selectedTransitionId,durationSeconds,onDurationChange,onSelect,onUpdate,onRemove,onPresetPointerDown,onPresetPointerMove,onPresetPointerUp,onPresetPointerCancel,
 }: Props) {
   const items = transitions.map((transition) => {
     const from=clips.find(c=>c.id===transition.fromClipId),to=clips.find(c=>c.id===transition.toClipId);
@@ -27,9 +31,11 @@ export default function TransitionsWorkspace({
       <span className="media-library-subtitle">Drag a preset onto a clip join</span></div><span className="media-count">{items.length}</span></div>
     <div className="transition-library-heading"><span className="inspector-label">BASIC</span><span className="transition-drag-hint">DRAG TO TIMELINE</span></div>
     <div className="transition-preset-list">{PRESETS.map(preset=><button key={preset.type} type="button"
-      className="transition-preset" draggable
-      onDragStart={event=>{onDurationChange(preset.defaultDuration);event.dataTransfer.setData(MIME,preset.type);event.dataTransfer.effectAllowed="copy";event.currentTarget.classList.add("dragging");}}
-      onDragEnd={event=>{event.currentTarget.classList.remove("dragging");onPresetDragEnd();}}
+      className="transition-preset" draggable={false}
+      onPointerDown={event=>onPresetPointerDown(event,preset.type,preset.defaultDuration)}
+      onPointerMove={onPresetPointerMove}
+      onPointerUp={onPresetPointerUp}
+      onPointerCancel={onPresetPointerCancel}
       onClick={()=>onDurationChange(preset.defaultDuration)} title={`Drag ${preset.name} to a cut`}>
       <span className="transition-preset-preview" aria-hidden="true">{preset.symbol}</span>
       <span className="transition-preset-copy"><strong>{preset.name}</strong><small>{preset.description}</small></span>
