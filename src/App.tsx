@@ -40,6 +40,7 @@ import {
   getImageOverlayPositionPercent,
   snapImageOverlayOffsetToCenter,
   type ImageOverlayTransform,
+  type ClipTransitionType,
   type TimelineClip,
   type TimelineTransition,
 } from "./core/timeline";

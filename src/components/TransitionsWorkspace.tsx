@@ -9,7 +9,6 @@ type Props = {
   onUpdate: () => void; onRemove: (id: string) => void;
   onPresetPointerDown: (event: ReactPointerEvent<HTMLButtonElement>, type: ClipTransitionType, durationSeconds: number) => void;
 };
-const MIME = "application/x-easyvideocut-transition";
 const PRESETS: Preset[] = [
   {type:"cross-dissolve",name:"Dissolve",description:"Blend the outgoing shot into the next shot.",symbol:"◑",defaultDuration:0.6},
   {type:"dip-black",name:"Fade Through Black",description:"Fade out, pass through black, then fade in.",symbol:"◐",defaultDuration:0.6},
