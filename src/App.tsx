@@ -36,7 +36,6 @@ import {
   getTimelineTransitionSourceTime,
   getTimelineTransitionBlackOpacity,
   normalizeTimelineTransitions,
-  isClipTransitionType,
   DEFAULT_TRANSITION_DURATION_SECONDS,
   getImageOverlayPositionPercent,
   snapImageOverlayOffsetToCenter,
