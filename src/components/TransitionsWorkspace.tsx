@@ -10,7 +10,7 @@ type Props = {
   onPresetPointerDown: (event: ReactPointerEvent<HTMLButtonElement>, type: ClipTransitionType, durationSeconds: number) => void;
 };
 const PRESETS: Preset[] = [
-  {type:"cross-dissolve",name:"Cross Dissolve",description:"Blend the next shot over the current shot; no black frame.",symbol:"⇄",defaultDuration:0.6},
+  {type:"cross-dissolve",name:"Cross Dissolve",description:"Blend the next shot over the current shot without fading to black.",symbol:"⇄",defaultDuration:1.2},
 ];
 const nameOf = (_type: ClipTransitionType) => "Cross Dissolve";
 export default function TransitionsWorkspace({
@@ -34,7 +34,7 @@ export default function TransitionsWorkspace({
       <span className="transition-preset-copy"><strong>{preset.name}</strong><small>{preset.description}</small></span>
       <span className="transition-drag-grip" aria-hidden="true">⠿</span>
     </button>)}</div>
-    <p className="transition-description">Drag onto a video track to apply the transition at the nearest cut between adjacent clips. Cross Dissolve blends the outgoing shot into the incoming shot over the selected duration. Use Preview to watch it, drag the timeline block to another cut, or drag either edge to change its duration. Clips stay in place.</p>
+    <p className="transition-description">Drag onto a video track to apply the transition at the nearest cut between adjacent clips. Cross Dissolve blends the outgoing shot into the incoming shot over the selected duration, without a black screen. For two continuous pieces from the same source, the incoming first frame is held briefly before the cut so the blend remains visible. Use Preview to watch it, drag the timeline block to another cut, or drag either edge to change its duration. Clips stay in place.</p>
     {selected&&<div className="inspector-section transition-controls">
       <div className="inspector-label">SELECTED TRANSITION</div><strong className="transition-selected-name">{nameOf(selected.type)}</strong>
       <span className="transition-selected-pair">{selected.fromName} → {selected.toName}</span>

@@ -35,6 +35,7 @@ import {
   createTimelineTransition,
   getTimelineTransitionPreviewState,
   getTimelineTransitionSourceTime,
+  shouldHoldIncomingTransitionFrame,
   normalizeTimelineTransitions,
   DEFAULT_TRANSITION_DURATION_SECONDS,
   TRANSITION_PRELOAD_SECONDS,
@@ -393,6 +394,7 @@ export default function App() {
   const tracksRef = useRef<ProjectTrack[]>(initialTracks);
   const videoRefs = useRef(new Map<string, HTMLVideoElement>());
   const audioRefs = useRef(new Map<string, HTMLAudioElement>());
+  const heldTransitionClipIdsRef = useRef(new Set<string>());
   const undoStackRef = useRef<TimelineHistorySnapshot[]>([]);
   const redoStackRef = useRef<TimelineHistorySnapshot[]>([]);
   const [media, setMedia] = useState<MediaItem[]>([]);
@@ -2940,13 +2942,20 @@ export default function App() {
       if (!item || !track || getTimelineClipKind(clip, item) !== "video") continue;
       const element = videoRefs.current.get(clip.id);
       if (!element) continue;
-      const activeTransition = getTimelineTransitionPreviewState(
-        transitionTimelinePreview ?? transitionsRef.current,
-        clip.id,
-        time,
-      );
-      const seekTolerance = activeTransition ? 0.12 : 0.75;
-      const targetTime = getTimelineTransitionSourceTime(clip, transitionTimelinePreview ?? transitionsRef.current, time, item.durationSeconds);
+      const activeTransitions = transitionTimelinePreview ?? transitionsRef.current;
+      const activeTransition = getTimelineTransitionPreviewState(activeTransitions, clip.id, time);
+      const holdIncomingFrame = shouldHoldIncomingTransitionFrame(clip, activeTransitions, clipsRef.current, time);
+      const targetTime = getTimelineTransitionSourceTime(clip, activeTransitions, time, item.durationSeconds, clipsRef.current);
+      if (holdIncomingFrame) {
+        heldTransitionClipIdsRef.current.add(clip.id);
+        element.pause();
+        if (Math.abs(element.currentTime - targetTime) > 0.04) {
+          try { element.currentTime = targetTime; } catch { /* wait for metadata */ }
+        }
+        continue;
+      }
+      const wasHeldForTransition = heldTransitionClipIdsRef.current.delete(clip.id);
+      const seekTolerance = wasHeldForTransition ? 0.05 : activeTransition ? 0.12 : 0.75;
       if (Math.abs(element.currentTime - targetTime) > seekTolerance) {
         try { element.currentTime = targetTime; } catch { /* wait for metadata */ }
       }
@@ -2989,19 +2998,26 @@ export default function App() {
       const track = tracksRef.current.find((candidate) => candidate.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
       const element = videoRefs.current.get(clip.id);
       if (!item || !track || !element || getTimelineClipKind(clip, item) !== "video") continue;
-      if (!playing) {
+      const activeTransitions = transitionTimelinePreview ?? transitionsRef.current;
+      const activeTransition = getTimelineTransitionPreviewState(activeTransitions, clip.id, playhead);
+      const holdIncomingFrame = shouldHoldIncomingTransitionFrame(clip, activeTransitions, clipsRef.current, playhead);
+      const targetTime = getTimelineTransitionSourceTime(clip, activeTransitions, playhead, item.durationSeconds, clipsRef.current);
+      if (holdIncomingFrame) {
+        heldTransitionClipIdsRef.current.add(clip.id);
+        if (Math.abs(element.currentTime - targetTime) > 0.04) {
+          try { element.currentTime = targetTime; } catch { /* wait for metadata */ }
+        }
         element.pause();
         continue;
       }
-      const activeTransition = getTimelineTransitionPreviewState(
-        transitionTimelinePreview ?? transitionsRef.current,
-        clip.id,
-        playhead,
-      );
-      const seekTolerance = activeTransition ? 0.12 : 0.75;
-      const targetTime = getTimelineTransitionSourceTime(clip, transitionTimelinePreview ?? transitionsRef.current, playhead, item.durationSeconds);
+      const wasHeldForTransition = heldTransitionClipIdsRef.current.delete(clip.id);
+      const seekTolerance = wasHeldForTransition ? 0.05 : activeTransition ? 0.12 : 0.75;
       if (Math.abs(element.currentTime - targetTime) > seekTolerance) {
         try { element.currentTime = targetTime; } catch { /* wait for metadata */ }
+      }
+      if (!playing) {
+        element.pause();
+        continue;
       }
       if (element.paused) {
         void element.play().catch(() => {
@@ -3756,7 +3772,6 @@ export default function App() {
                       opacity: transitionPreview?.role === "incoming"
                         ? (readyVisualClipIds.has(clip.id) ? transitionPreview.progress : 0)
                         : undefined,
-                      transition: transitionPreview?.role === "incoming" ? "opacity 220ms linear" : undefined,
                     }}
                   />;
                 }
@@ -3781,7 +3796,6 @@ export default function App() {
                     opacity: transitionPreview?.role === "incoming"
                       ? (readyVisualClipIds.has(clip.id) ? transitionPreview.progress : 0)
                       : undefined,
-                    transition: transitionPreview?.role === "incoming" ? "opacity 220ms linear" : undefined,
                   }}
                   onPointerDown={(event) => beginPreviewTransform(event, clip, "move")}
                   onPointerMove={(event) => movePreviewTransform(event, clip)}
@@ -3793,9 +3807,16 @@ export default function App() {
                   onLoadedData={() => markVisualClipReady(clip.id, true)}
                   onError={() => markVisualClipReady(clip.id, false)}
                   onLoadedMetadata={(event) => {
-                    const target = getTimelineTransitionSourceTime(clip, transitionTimelinePreview ?? transitionsRef.current, playhead, item.durationSeconds);
+                    const activeTransitions = transitionTimelinePreview ?? transitionsRef.current;
+                    const holdIncomingFrame = shouldHoldIncomingTransitionFrame(clip, activeTransitions, clipsRef.current, playhead);
+                    const target = getTimelineTransitionSourceTime(clip, activeTransitions, playhead, item.durationSeconds, clipsRef.current);
                     try { event.currentTarget.currentTime = target; } catch { /* metadata just loaded */ }
-                    if (playing) void event.currentTarget.play().catch(() => setPlaying(false));
+                    if (holdIncomingFrame) {
+                      heldTransitionClipIdsRef.current.add(clip.id);
+                      event.currentTarget.pause();
+                    } else if (playing) {
+                      void event.currentTarget.play().catch(() => setPlaying(false));
+                    }
                   }}
                   onTimeUpdate={(event) => handleClipTimeUpdate(clip, event.currentTarget.currentTime, isMaster)}
                   onEnded={() => {
@@ -4322,8 +4343,9 @@ export default function App() {
                 </button>;
                 })}
                 {(transitionTimelinePreview ?? transitions).filter((transition) => transition.trackId === track.id).map((transition) => {
-                  const width = Math.max(28, timelineTimeToPixels(transition.durationSeconds, timelinePixelsPerSecond));
-                  const left = timelineTimeToPixels(transition.timelineStart, timelinePixelsPerSecond);
+                  const actualWidth = timelineTimeToPixels(transition.durationSeconds, timelinePixelsPerSecond);
+                  const width = Math.max(68, actualWidth);
+                  const left = timelineTimeToPixels(transition.timelineStart, timelinePixelsPerSecond) - (width - actualWidth) / 2;
                   return <div key={transition.id} className="timeline-transition-item" style={{ left: `${left}px`, width: `${width}px` }}>
                     <button type="button"
                     className={selectedTransitionId === transition.id ? "timeline-transition-block selected" : "timeline-transition-block"}
@@ -4342,7 +4364,8 @@ export default function App() {
                       onPointerMove={moveTimelineTransitionPointer} onPointerUp={finishTimelineTransitionPointer}
                       onPointerCancel={finishTimelineTransitionPointer}/>
                     <span className="transition-block-icon">{transition.type === "cross-dissolve" ? "⇄" : "◐"}</span>
-                    {width >= 52 && <small>{transition.durationSeconds.toFixed(1)}s</small>}
+                    <small>DISSOLVE</small>
+                    {width >= 112 && <span className="transition-block-duration">{transition.durationSeconds.toFixed(1)}s</span>}
                     <span className="transition-resize-handle right" title="Drag to change end"
                       onPointerDown={(event) => beginTimelineTransitionResize(event, transition, "end")}
                       onPointerMove={moveTimelineTransitionPointer} onPointerUp={finishTimelineTransitionPointer}
@@ -4362,7 +4385,7 @@ export default function App() {
                   </div>;
                 })}
                 {transitionDropTarget?.trackId === track.id && (() => {
-                  const width = Math.max(26, timelineTimeToPixels(transitionDuration, timelinePixelsPerSecond));
+                  const width = Math.max(68, timelineTimeToPixels(transitionDuration, timelinePixelsPerSecond));
                   const left = timelineTimeToPixels(transitionDropTarget.cutTime, timelinePixelsPerSecond) - width / 2;
                   return <div
                     className="transition-drop-preview"

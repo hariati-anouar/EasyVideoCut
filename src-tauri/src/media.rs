@@ -654,7 +654,18 @@ fn build_filter_graph(
             };
             let media_duration = source.duration_seconds
                 .filter(|value| value.is_finite() && *value >= 0.0);
-            let incoming_source_extension = incoming_half.min(clip.source_start.max(0.0));
+            let same_source_contiguous_incoming = source.kind == "video" && clips.iter().any(|candidate| {
+                candidate.transition_to_clip_id.as_deref() == Some(clip.id.as_str())
+                    && candidate.transition_type.as_deref() == Some("cross-dissolve")
+                    && candidate.media_id == clip.media_id
+                    && candidate.track_id == clip.track_id
+                    && (candidate.source_end - clip.source_start).abs() <= 0.025
+            });
+            let incoming_source_extension = if same_source_contiguous_incoming {
+                0.0
+            } else {
+                incoming_half.min(clip.source_start.max(0.0))
+            };
             let incoming_padding = (incoming_half - incoming_source_extension).max(0.0);
             let available_after_source = media_duration
                 .map(|value| (value - clip.source_end).max(0.0))
@@ -951,8 +962,9 @@ mod tests {
     #[test]
     fn crop_filter_preserves_aspect_ratio_and_output_dimensions() {
         let filter = build_video_filter(&segment(), 1920, 1080);
-        assert!(filter.contains("force_original_aspect_ratio=increase"));
-        assert!(filter.contains("crop=1920:1080"));
+        assert!(filter.contains("crop=w='trunc(min(iw,ih*1.777778)"));
+        assert!(filter.contains("x=(iw-ow)*0.5000:y=(ih-oh)*0.5000"));
+        assert!(filter.contains("scale=1920:1080"));
         assert!(filter.ends_with("setsar=1"));
     }
 
@@ -962,8 +974,9 @@ mod tests {
         value.position_x = 0.0;
         value.position_y = 100.0;
         let filter = build_video_filter(&value, 1920, 1080);
-        assert!(filter.contains("pad=w='max(iw,3840)':h='max(ih,2160)'"));
-        assert!(filter.contains("crop=1920:1080:x=(in_w-out_w)*0.0000:y=(in_h-out_h)*1.0000"));
+        assert!(filter.contains("x=(iw-ow)*0.0000:y=(ih-oh)*1.0000"));
+        assert!(filter.contains("scale=1920:1080"));
+        assert!(filter.ends_with("setsar=1"));
     }
 
     #[test]
@@ -1170,7 +1183,45 @@ mod tests {
         assert!(graph.graph.contains("tpad=start_mode=clone:start_duration=0.300000"));
         assert!(graph.graph.contains("fade=t=in:st=4.700000:d=0.600000:alpha=1"));
         assert!(graph.graph.contains("overlay=0:0:format=auto"));
-        assert!(!graph.graph.contains("color=c=black:s=1920x1080"));
+        // The black canvas is the empty-timeline background, not a dip-to-black transition.
+        assert!(!graph.graph.contains("transition-mask"));
+        assert!(!graph.graph.contains("fade=t=out"));
+    }
+
+    #[test]
+    fn same_source_split_dissolve_holds_the_incoming_first_frame_until_the_cut() {
+        let mut first = segment();
+        first.id = "first".to_string();
+        first.source_start = 0.0;
+        first.source_end = 5.0;
+        first.transition_to_clip_id = Some("second".to_string());
+        first.transition_type = Some("cross-dissolve".to_string());
+        first.transition_duration_seconds = Some(1.2);
+
+        let mut second = segment();
+        second.id = "second".to_string();
+        second.source_start = 5.0;
+        second.source_end = 10.0;
+        second.timeline_start = 5.0;
+
+        let mut source = media("video");
+        source.duration_seconds = Some(10.0);
+        let graph = build_filter_graph(
+            &[source],
+            &[first, second],
+            1920,
+            1080,
+            30.0,
+            10.0,
+            &HashSet::new(),
+            true,
+        ).expect("same-source cross dissolve filter graph");
+
+        assert!(graph.graph.contains("trim=start=5.000000:end=10.000000"));
+        assert!(graph.graph.contains("tpad=start_mode=clone:start_duration=0.600000"));
+        assert!(graph.graph.contains("fade=t=in:st=4.400000:d=1.200000:alpha=1"));
+        assert!(!graph.graph.contains("transition-mask"));
+        assert!(!graph.graph.contains("fade=t=out"));
     }
 
     #[test]

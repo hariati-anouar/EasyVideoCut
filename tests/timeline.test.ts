@@ -40,6 +40,8 @@ import {
   getClipPreviewSourceTime,
   getTimelineTransitionPreviewState,
   getTimelineTransitionSourceTime,
+  isSameSourceContiguousTransition,
+  shouldHoldIncomingTransitionFrame,
   TRANSITION_PRELOAD_SECONDS,
   normalizeTimelineTransitions,
   setClipTransition,
@@ -161,6 +163,32 @@ test("standalone transition preview identifies both shots through its own time r
     getTimelineTransitionSourceTime(second, [transition], preRollTime, 8)
       - (second.sourceStart + preRollTime - second.timelineStart),
   ) < 0.000001);
+});
+
+test("holds the incoming first frame when dissolving continuous split parts of one source", () => {
+  const first = { ...sampleClip, sourceStart: 0, sourceEnd: 5, timelineStart: 0 };
+  const second = { ...sampleClip, id: "clip-2", sourceStart: 5, sourceEnd: 10, timelineStart: 5 };
+  const transition = createTimelineTransition([first, second], "cross-dissolve", 1.2, "transition-1");
+  const preRollTime = transition.timelineStart - TRANSITION_PRELOAD_SECONDS / 2;
+
+  assert.equal(isSameSourceContiguousTransition(transition, [first, second]), true);
+  assert.equal(shouldHoldIncomingTransitionFrame(second, [transition], [first, second], preRollTime), true);
+  assert.equal(
+    getTimelineTransitionSourceTime(second, [transition], preRollTime, 10, [first, second]),
+    second.sourceStart,
+  );
+  assert.equal(
+    shouldHoldIncomingTransitionFrame(second, [transition], [first, second], second.timelineStart),
+    false,
+  );
+  assert.equal(
+    getTimelineTransitionSourceTime(second, [transition], second.timelineStart + 0.2, 10, [first, second]),
+    second.sourceStart + 0.2,
+  );
+
+  const otherSource = { ...second, mediaId: "media-2" };
+  assert.equal(isSameSourceContiguousTransition(transition, [first, otherSource]), false);
+  assert.equal(shouldHoldIncomingTransitionFrame(otherSource, [transition], [first, otherSource], preRollTime), false);
 });
 
 test("only allows transitions between immediate neighbors on the same track", () => {
