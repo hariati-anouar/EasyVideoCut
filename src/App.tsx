@@ -2849,7 +2849,7 @@ export default function App() {
       if (!item || !track || getTimelineClipKind(clip, item) !== "video") continue;
       const element = videoRefs.current.get(clip.id);
       if (!element) continue;
-      const targetTime = getTimelineTransitionSourceTime(clip, clipsRef.current, time, item.durationSeconds);
+      const targetTime = getTimelineTransitionSourceTime(clip, transitionTimelinePreview ?? transitionsRef.current, time, item.durationSeconds);
       if (Math.abs(element.currentTime - targetTime) > 0.75) {
         try { element.currentTime = targetTime; } catch { /* wait for metadata */ }
       }
@@ -2896,7 +2896,7 @@ export default function App() {
         element.pause();
         continue;
       }
-      const targetTime = getTimelineTransitionSourceTime(clip, clipsRef.current, playhead, item.durationSeconds);
+      const targetTime = getTimelineTransitionSourceTime(clip, transitionTimelinePreview ?? transitionsRef.current, playhead, item.durationSeconds);
       if (Math.abs(element.currentTime - targetTime) > 0.75) {
         try { element.currentTime = targetTime; } catch { /* wait for metadata */ }
       }
@@ -3597,7 +3597,7 @@ export default function App() {
                   ? previewTransformDraft.crop
                   : clip.crop ?? DEFAULT_CROP_TRANSFORM;
                 const trackOrder = orderedTracks.findIndex((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
-                const transitionPreview = getTimelineTransitionPreviewState(transitions, clip.id, playhead);
+                const transitionPreview = getTimelineTransitionPreviewState(transitionTimelinePreview ?? transitions, clip.id, playhead);
                 if (clipKind === "image") {
                   const overlay = previewTransformDraft?.clipId === clip.id
                     ? previewTransformDraft.overlay
