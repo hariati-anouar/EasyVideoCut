@@ -60,10 +60,24 @@ export interface TimelineClip {
   overlay?: ImageOverlayTransform;
 }
 
-export type ClipTransitionType = "cross-dissolve" | "dip-black";
+export type ClipTransitionType =
+  | "cross-dissolve" | "dip-black"
+  | "wipe-left" | "wipe-right" | "wipe-up" | "wipe-down"
+  | "slide-left" | "slide-right" | "slide-up" | "slide-down"
+  | "circle-open" | "zoom-in";
+
+const XFADE_TRANSITION_TYPES: readonly ClipTransitionType[] = [
+  "wipe-left", "wipe-right", "wipe-up", "wipe-down",
+  "slide-left", "slide-right", "slide-up", "slide-down",
+  "circle-open", "zoom-in",
+];
+
+export function isXfadeTransitionType(value: unknown): value is Exclude<ClipTransitionType, "cross-dissolve" | "dip-black"> {
+  return typeof value === "string" && XFADE_TRANSITION_TYPES.includes(value as ClipTransitionType);
+}
 
 export function isClipTransitionType(value: unknown): value is ClipTransitionType {
-  return value === "cross-dissolve" || value === "dip-black";
+  return value === "cross-dissolve" || value === "dip-black" || isXfadeTransitionType(value);
 }
 
 export interface ClipTransition {
@@ -188,7 +202,7 @@ export function getAdjacentClipPairAtTime(
 }
 
 export interface ClipTransitionPreviewState {
-  type: "cross-dissolve";
+  type: Exclude<ClipTransitionType, "dip-black">;
   role: "outgoing" | "incoming";
   progress: number;
 }
@@ -401,7 +415,7 @@ export function getTimelineTransitionPreviewState(
 ): ClipTransitionPreviewState | null {
   if (!Number.isFinite(timelineTime)) return null;
   for (const transition of transitions) {
-    if (transition.type !== "cross-dissolve") continue;
+    if (transition.type === "dip-black") continue;
     const preloadStart = transition.timelineStart - TRANSITION_PRELOAD_SECONDS;
     const end = transition.timelineStart + transition.durationSeconds;
     if (timelineTime < preloadStart || timelineTime >= end) continue;
@@ -443,7 +457,7 @@ function isClipInTransitionWindow(
   timelineTime: number,
 ): boolean {
   return transitions.some((transition) =>
-    transition.type === "cross-dissolve" &&
+    transition.type !== "dip-black" &&
     (transition.fromClipId === clip.id || transition.toClipId === clip.id) &&
     timelineTime >= transition.timelineStart - TRANSITION_PRELOAD_SECONDS &&
     timelineTime < transition.timelineStart + transition.durationSeconds

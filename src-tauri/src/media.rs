@@ -467,7 +467,12 @@ fn validate_request(request: &ExportRequest) -> Result<(), String> {
                 if clip.id.is_empty() || !incoming_transition_targets.insert(target_id.to_string()) {
                     return Err("Every transition must have a unique source and destination clip.".to_string());
                 }
-                if !matches!(clip.transition_type.as_deref(), Some("dip-black" | "cross-dissolve")) {
+                if !matches!(clip.transition_type.as_deref(), Some(
+                    "dip-black" | "cross-dissolve" |
+                    "wipe-left" | "wipe-right" | "wipe-up" | "wipe-down" |
+                    "slide-left" | "slide-right" | "slide-up" | "slide-down" |
+                    "circle-open" | "zoom-in"
+                )) {
                     return Err("A transition has an unsupported type.".to_string());
                 }
                 let duration = clip.transition_duration_seconds
@@ -599,6 +604,72 @@ fn format_fps(fps: f64) -> String {
     format!("{fps:.3}")
 }
 
+fn ffmpeg_xfade_transition_name(value: &str) -> Option<&'static str> {
+    match value {
+        "wipe-left" => Some("wipeleft"),
+        "wipe-right" => Some("wiperight"),
+        "wipe-up" => Some("wipeup"),
+        "wipe-down" => Some("wipedown"),
+        "slide-left" => Some("slideleft"),
+        "slide-right" => Some("slideright"),
+        "slide-up" => Some("slideup"),
+        "slide-down" => Some("slidedown"),
+        "circle-open" => Some("circleopen"),
+        "zoom-in" => Some("zoomin"),
+        _ => None,
+    }
+}
+
+fn append_xfade_clip_overlay(
+    filters: &mut Vec<String>,
+    base_label: &str,
+    clip: &SegmentExport,
+    source: &MediaInput,
+    input_index: usize,
+    layer_index: usize,
+    width: u32,
+    height: u32,
+    trim_start: f64,
+    trim_end: f64,
+    start_padding: f64,
+    stop_padding: f64,
+    overlay_start: f64,
+    overlay_end: f64,
+) -> String {
+    let padding = match (start_padding > 0.000001, stop_padding > 0.000001) {
+        (true, true) => format!(
+            "tpad=start_mode=clone:start_duration={start_padding:.6}:stop_mode=clone:stop_duration={stop_padding:.6},"
+        ),
+        (true, false) => format!("tpad=start_mode=clone:start_duration={start_padding:.6},"),
+        (false, true) => format!("tpad=stop_mode=clone:stop_duration={stop_padding:.6},"),
+        (false, false) => String::new(),
+    };
+    let layer = format!("[xfade-layer{layer_index}]");
+    let output = format!("[xfade-composite{layer_index}]");
+    let transform = if source.kind == "image" {
+        build_image_overlay_filter(clip, width, height)
+    } else {
+        build_video_filter(clip, width, height)
+    };
+    filters.push(format!(
+        "[{input_index}:v:0]trim=start={trim_start:.6}:end={trim_end:.6},{padding}setpts=PTS-STARTPTS+{overlay_start:.6}/TB,{transform},format=rgba{layer}"
+    ));
+    if source.kind == "image" {
+        filters.push(format!(
+            "{base_label}{layer}overlay=x=(main_w-overlay_w)*{:.4}+main_w*{:.4}:y=(main_h-overlay_h)*{:.4}+main_h*{:.4}:format=auto:eof_action=pass:shortest=0:enable='between(t,{overlay_start:.6},{overlay_end:.6})'{output}",
+            clip.overlay_position_x / 100.0,
+            clip.overlay_offset_x / 100.0,
+            clip.overlay_position_y / 100.0,
+            clip.overlay_offset_y / 100.0
+        ));
+    } else {
+        filters.push(format!(
+            "{base_label}{layer}overlay=0:0:format=auto:eof_action=pass:shortest=0:enable='between(t,{overlay_start:.6},{overlay_end:.6})'{output}"
+        ));
+    }
+    output
+}
+
 fn build_filter_graph(
     media: &[MediaInput],
     clips: &[SegmentExport],
@@ -631,11 +702,70 @@ fn build_filter_graph(
         visual_clips.sort_by(|a, b| a.track_order.cmp(&b.track_order).then_with(|| a.timeline_start.total_cmp(&b.timeline_start)));
 
         let mut current = "[base]".to_string();
-        for (index, clip) in visual_clips.iter().enumerate() {
+        let mut index = 0usize;
+        while index < visual_clips.len() {
+            let clip = visual_clips[index];
             let source = media.iter().find(|source| source.id == clip.media_id)
                 .ok_or_else(|| "A timeline clip references missing media.".to_string())?;
             let input_index = *input_indices.get(source.id.as_str()).unwrap();
             let duration = clip.source_end - clip.source_start;
+
+            if let (Some(target_id), Some(xfade_name)) = (
+                clip.transition_to_clip_id.as_deref(),
+                clip.transition_type.as_deref().and_then(ffmpeg_xfade_transition_name),
+            ) {
+                let incoming = visual_clips.get(index + 1).copied()
+                    .filter(|candidate| candidate.id == target_id)
+                    .ok_or_else(|| "An FFmpeg transition must connect the next visual clip on its track.".to_string())?;
+                let incoming_source = media.iter().find(|item| item.id == incoming.media_id)
+                    .ok_or_else(|| "An FFmpeg transition references missing media.".to_string())?;
+                let incoming_input_index = *input_indices.get(incoming_source.id.as_str()).unwrap();
+                let transition_duration = clip.transition_duration_seconds.unwrap_or_default();
+                let half = transition_duration / 2.0;
+                let cut = incoming.timeline_start;
+                let transition_start = cut - half;
+                let transition_end = cut + half;
+
+                // A preceding transition may already have composited this clip.
+                let outgoing_is_already_composited = clips.iter().any(|candidate|
+                    candidate.transition_to_clip_id.as_deref() == Some(clip.id.as_str())
+                );
+                let base_a = format!("[xfade-base-a{index}]");
+                let base_b = format!("[xfade-base-b{index}]");
+                filters.push(format!("{current}split=2{base_a}{base_b}"));
+                let composite_a = if outgoing_is_already_composited {
+                    base_a
+                } else {
+                    let media_duration = source.duration_seconds
+                        .filter(|value| value.is_finite() && *value >= 0.0);
+                    let available_after = media_duration
+                        .map(|value| (value - clip.source_end).max(0.0))
+                        .unwrap_or(0.0);
+                    let extension = half.min(available_after);
+                    append_xfade_clip_overlay(
+                        &mut filters, &base_a, clip, source, input_index, index * 2,
+                        width, height, clip.source_start, clip.source_end + extension,
+                        0.0, half - extension, clip.timeline_start, transition_end,
+                    )
+                };
+                let incoming_extension = half.min(incoming.source_start.max(0.0));
+                let composite_b = append_xfade_clip_overlay(
+                    &mut filters, &base_b, incoming, incoming_source, incoming_input_index, index * 2 + 1,
+                    width, height,
+                    (incoming.source_start - incoming_extension).max(0.0),
+                    incoming.source_end,
+                    half - incoming_extension, 0.0,
+                    transition_start,
+                    incoming.timeline_start + (incoming.source_end - incoming.source_start),
+                );
+                let next = format!("[xfade-output{index}]");
+                filters.push(format!(
+                    "{composite_a}{composite_b}xfade=transition={xfade_name}:duration={transition_duration:.6}:offset={transition_start:.6}{next}"
+                ));
+                current = next;
+                index += 2;
+                continue;
+            }
 
             // A dissolve overlaps the two clip layers without moving either edit point.
             // Clone the edge frames only when the source has no extra handles available.
@@ -707,6 +837,7 @@ fn build_filter_graph(
                 ));
             }
             current = next;
+            index += 1;
         }
         if visual_clips.is_empty() {
             video_label = Some("[base]".to_string());
@@ -1427,5 +1558,77 @@ mod rotation_filter_tests {
         let filter = build_image_overlay_filter(&value, 1920, 1080);
         assert!(filter.starts_with("hflip,vflip,scale="));
         assert!(filter.contains("color=black@0"));
+    }
+}
+#[cfg(test)]
+mod xfade_transition_tests {
+    use super::*;
+
+    fn test_media() -> MediaInput {
+        MediaInput {
+            id: "source".to_string(),
+            path: "source.mp4".to_string(),
+            kind: "video".to_string(),
+            duration_seconds: Some(10.0),
+        }
+    }
+
+    fn test_segment(id: &str, source_start: f64, source_end: f64, timeline_start: f64) -> SegmentExport {
+        SegmentExport {
+            id: id.to_string(),
+            transition_to_clip_id: None,
+            transition_type: None,
+            transition_duration_seconds: None,
+            media_id: "source".to_string(),
+            track_id: "video-1".to_string(),
+            track_kind: "video".to_string(),
+            track_order: 0,
+            video_enabled: true,
+            audio_enabled: true,
+            source_start,
+            source_end,
+            timeline_start,
+            fit_mode: CropFitMode::Fill,
+            zoom: 1.0,
+            rotation_degrees: 0,
+            position_x: 50.0,
+            position_y: 50.0,
+            overlay_scale: 0.35,
+            overlay_position_x: 50.0,
+            overlay_position_y: 50.0,
+            overlay_offset_x: 0.0,
+            overlay_offset_y: 0.0,
+        }
+    }
+
+    #[test]
+    fn maps_the_added_presets_to_ffmpeg_xfade_modes() {
+        let cases = [
+            ("wipe-left", "wipeleft"), ("wipe-right", "wiperight"),
+            ("wipe-up", "wipeup"), ("wipe-down", "wipedown"),
+            ("slide-left", "slideleft"), ("slide-right", "slideright"),
+            ("slide-up", "slideup"), ("slide-down", "slidedown"),
+            ("circle-open", "circleopen"), ("zoom-in", "zoomin"),
+        ];
+        for (preset, ffmpeg_name) in cases {
+            assert_eq!(ffmpeg_xfade_transition_name(preset), Some(ffmpeg_name));
+        }
+        assert_eq!(ffmpeg_xfade_transition_name("not-a-transition"), None);
+    }
+
+    #[test]
+    fn builds_a_native_xfade_filtergraph_for_adjacent_clips() {
+        let mut first = test_segment("first", 0.0, 5.0, 0.0);
+        first.transition_to_clip_id = Some("second".to_string());
+        first.transition_type = Some("wipe-left".to_string());
+        first.transition_duration_seconds = Some(0.8);
+        let second = test_segment("second", 5.0, 10.0, 5.0);
+        let graph = build_filter_graph(
+            &[test_media()], &[first, second], 1920, 1080, 30.0, 10.0,
+            &HashSet::new(), true,
+        ).expect("native xfade filter graph");
+        assert!(graph.graph.contains("xfade=transition=wipeleft:duration=0.800000:offset=4.600000"));
+        assert!(graph.graph.contains("split=2"));
+        assert!(graph.graph.contains("xfade-layer"));
     }
 }

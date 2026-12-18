@@ -12,8 +12,24 @@ type Props = {
 const PRESETS: Preset[] = [
   {type:"dip-black",name:"Fade Through Black",description:"Fade the current shot to full black, then reveal the next shot.",symbol:"◐",defaultDuration:1.2},
   {type:"cross-dissolve",name:"Cross Dissolve",description:"Blend the outgoing shot smoothly into the incoming shot.",symbol:"◒",defaultDuration:0.8},
+  {type:"wipe-left",name:"Wipe Left",description:"Reveal the next shot from left to right.",symbol:"◧",defaultDuration:0.8},
+  {type:"wipe-right",name:"Wipe Right",description:"Reveal the next shot from right to left.",symbol:"◨",defaultDuration:0.8},
+  {type:"wipe-up",name:"Wipe Up",description:"Reveal the next shot from bottom to top.",symbol:"▤",defaultDuration:0.8},
+  {type:"wipe-down",name:"Wipe Down",description:"Reveal the next shot from top to bottom.",symbol:"▥",defaultDuration:0.8},
+  {type:"slide-left",name:"Slide Left",description:"Move both shots left as the next shot enters.",symbol:"⇠",defaultDuration:0.7},
+  {type:"slide-right",name:"Slide Right",description:"Move both shots right as the next shot enters.",symbol:"⇢",defaultDuration:0.7},
+  {type:"slide-up",name:"Slide Up",description:"Move both shots upward as the next shot enters.",symbol:"⇡",defaultDuration:0.7},
+  {type:"slide-down",name:"Slide Down",description:"Move both shots downward as the next shot enters.",symbol:"⇣",defaultDuration:0.7},
+  {type:"circle-open",name:"Circle Open",description:"Open the next shot outward from the centre.",symbol:"◎",defaultDuration:0.9},
+  {type:"zoom-in",name:"Zoom In",description:"Push into the next shot with a smooth zoom.",symbol:"⌕",defaultDuration:0.8},
 ];
-const nameOf = (type: ClipTransitionType) => type === "dip-black" ? "Fade Through Black" : "Cross Dissolve";
+const TRANSITION_NAMES: Record<ClipTransitionType, string> = {
+  "dip-black":"Fade Through Black", "cross-dissolve":"Cross Dissolve",
+  "wipe-left":"Wipe Left", "wipe-right":"Wipe Right", "wipe-up":"Wipe Up", "wipe-down":"Wipe Down",
+  "slide-left":"Slide Left", "slide-right":"Slide Right", "slide-up":"Slide Up", "slide-down":"Slide Down",
+  "circle-open":"Circle Open", "zoom-in":"Zoom In",
+};
+const nameOf = (type: ClipTransitionType) => TRANSITION_NAMES[type];
 export default function TransitionsWorkspace({
   clips,transitions,media,selectedTransitionId,durationSeconds,onDurationChange,onSelect,onPreview,onUpdate,onRemove,onPresetPointerDown,
 }: Props) {
@@ -35,7 +51,7 @@ export default function TransitionsWorkspace({
       <span className="transition-preset-copy"><strong>{preset.name}</strong><small>{preset.description}</small></span>
       <span className="transition-drag-grip" aria-hidden="true">⠿</span>
     </button>)}</div>
-    <p className="transition-description">Drag a preset onto a video track to apply it at the nearest cut between adjacent clips. Fade Through Black fades the current shot to black, then reveals the next shot. Cross Dissolve blends both shots together so the next one gradually replaces the current one. Use Preview to watch a transition, drag its timeline block to another cut, or drag either edge to change its duration. Clips stay in place.</p>
+    <p className="transition-description">Drag a preset onto a video track to apply it at the nearest cut between adjacent clips. Fade Through Black fades to black. Cross Dissolve blends both shots. Wipe and Slide reveal the next shot directionally, while Circle Open and Zoom In add more dynamic movement. Use Preview to watch a transition, drag its timeline block to another cut, or drag either edge to change its duration. Clips stay in place.</p>
     {selected&&<div className="inspector-section transition-controls">
       <div className="inspector-label">SELECTED TRANSITION</div><strong className="transition-selected-name">{nameOf(selected.type)}</strong>
       <span className="transition-selected-pair">{selected.fromName} → {selected.toName}</span>

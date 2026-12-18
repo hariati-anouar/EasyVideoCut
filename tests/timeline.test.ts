@@ -36,6 +36,7 @@ import {
   getAdjacentClipPair,
   getAdjacentClipPairAtTime,
   createTimelineTransition,
+  isClipTransitionType,
   getClipTransitionPreviewState,
   getClipPreviewSourceTime,
   getTimelineTransitionPreviewState,
@@ -143,6 +144,23 @@ test("creates, moves, and trims an independent transition timeline item", () => 
   assert.equal(normalizeTimelineTransitions([transition], [first, { ...second, timelineStart: 3.5 }, third]).length, 0);
   const blackTransition = { ...transition, type: "dip-black" as const };
   assert.equal(normalizeTimelineTransitions([blackTransition], [first, second])[0]?.type, "dip-black");
+});
+
+test("FFmpeg xfade presets are validated and preview both transition layers", () => {
+  const first = { ...sampleClip, sourceStart: 0, sourceEnd: 3, timelineStart: 0 };
+  const second = { ...sampleClip, id: "clip-2", sourceStart: 3, sourceEnd: 6, timelineStart: 3 };
+  for (const type of ["wipe-left", "wipe-right", "wipe-up", "wipe-down", "slide-left", "slide-right", "slide-up", "slide-down", "circle-open", "zoom-in"] as const) {
+    assert.equal(isClipTransitionType(type), true);
+    const transition = createTimelineTransition([first, second], type, 0.8, "transition-" + type);
+    const outgoing = getTimelineTransitionPreviewState([transition], first.id, transition.timelineStart + 0.2);
+    const incoming = getTimelineTransitionPreviewState([transition], second.id, transition.timelineStart + 0.2);
+    assert.equal(outgoing?.type, type);
+    assert.equal(outgoing?.role, "outgoing");
+    assert.equal(incoming?.type, type);
+    assert.equal(incoming?.role, "incoming");
+    assert.ok(Math.abs((incoming?.progress ?? 0) - 0.25) < 0.000001);
+  }
+  assert.equal(isClipTransitionType("missing-transition"), false);
 });
 
 test("Fade Through Black preloads incoming shot and holds both edit edges", () => {

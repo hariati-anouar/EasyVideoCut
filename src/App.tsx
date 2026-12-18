@@ -47,6 +47,7 @@ import {
   snapImageOverlayOffsetToCenter,
   type ImageOverlayTransform,
   type ClipTransitionType,
+  type ClipTransitionPreviewState,
   type TimelineClip,
   type TimelineTransition,
 } from "./core/timeline";
@@ -219,6 +220,45 @@ function colorWithOpacity(color: string, opacity: number): string {
   const green = (value >> 8) & 255;
   const blue = value & 255;
   return `rgba(${red}, ${green}, ${blue}, ${Math.max(0, Math.min(1, opacity))})`;
+}
+
+function getTransitionPreviewLayerStyle(
+  state: ClipTransitionPreviewState | null,
+  baseTransform: string,
+  isReady: boolean,
+): { opacity?: number; transform?: string; clipPath?: string } {
+  if (!state) return {};
+  const progress = Math.max(0, Math.min(1, state.progress));
+  const remaining = (1 - progress) * 100;
+  const style: { opacity?: number; transform?: string; clipPath?: string } = {};
+  if (state.type === "cross-dissolve") {
+    if (state.role === "incoming") style.opacity = isReady ? progress : 0;
+    return style;
+  }
+  if (state.type === "wipe-left" && state.role === "incoming") {
+    style.clipPath = "inset(0 0 0 " + remaining + "%)";
+  } else if (state.type === "wipe-right" && state.role === "incoming") {
+    style.clipPath = "inset(0 " + remaining + "% 0 0)";
+  } else if (state.type === "wipe-up" && state.role === "incoming") {
+    style.clipPath = "inset(0 0 " + remaining + "% 0)";
+  } else if (state.type === "wipe-down" && state.role === "incoming") {
+    style.clipPath = "inset(" + remaining + "% 0 0 0)";
+  } else if (state.type === "slide-left") {
+    style.transform = baseTransform + " translateX(" + (state.role === "incoming" ? remaining : -progress * 100) + "%)";
+  } else if (state.type === "slide-right") {
+    style.transform = baseTransform + " translateX(" + (state.role === "incoming" ? -remaining : progress * 100) + "%)";
+  } else if (state.type === "slide-up") {
+    style.transform = baseTransform + " translateY(" + (state.role === "incoming" ? remaining : -progress * 100) + "%)";
+  } else if (state.type === "slide-down") {
+    style.transform = baseTransform + " translateY(" + (state.role === "incoming" ? -remaining : progress * 100) + "%)";
+  } else if (state.type === "circle-open" && state.role === "incoming") {
+    style.clipPath = "circle(" + (progress * 75) + "% at 50% 50%)";
+  } else if (state.type === "zoom-in") {
+    const scale = state.role === "incoming" ? 1.25 - progress * 0.25 : 1 + progress * 0.08;
+    style.transform = baseTransform + " scale(" + scale.toFixed(4) + ")";
+    if (state.role === "incoming") style.opacity = isReady ? Math.min(1, progress * 2) : 0;
+  }
+  return style;
 }
 
 function mediaKindFromFile(file: File): MediaKind | null {
@@ -3754,6 +3794,11 @@ export default function App() {
                 const activeTransitions = transitionTimelinePreview ?? transitions;
                 const transitionPreview = getTimelineTransitionPreviewState(activeTransitions, clip.id, playhead);
                 const dipBlackHold = getTimelineDipBlackHoldState(clip, activeTransitions, playhead);
+                const transitionLayerStyle = getTransitionPreviewLayerStyle(
+                  transitionPreview,
+                  getCropCssTransform(clipCrop),
+                  readyVisualClipIds.has(clip.id),
+                );
                 if (clipKind === "image") {
                   const overlay = previewTransformDraft?.clipId === clip.id
                     ? previewTransformDraft.overlay
@@ -3781,10 +3826,9 @@ export default function App() {
                       height: `${overlay.scale * 100}%`,
                       objectFit: "contain",
                       objectPosition: "center",
-                      transform: getCropCssTransform(clipCrop),
-                      opacity: dipBlackHold === "incoming" ? 0 : transitionPreview?.role === "incoming"
-                        ? (readyVisualClipIds.has(clip.id) ? transitionPreview.progress : 0)
-                        : undefined,
+                      transform: transitionLayerStyle.transform ?? getCropCssTransform(clipCrop),
+                      clipPath: transitionLayerStyle.clipPath,
+                      opacity: dipBlackHold === "incoming" ? 0 : transitionLayerStyle.opacity,
                     }}
                   />;
                 }
@@ -3805,10 +3849,9 @@ export default function App() {
                      display: isTrackVisible(clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) ? undefined : "none",
                     objectFit: clipCrop.fitMode === "fit" ? "contain" : "cover",
                     objectPosition: getCropObjectPosition(clipCrop),
-                    transform: getCropCssTransform(clipCrop),
-                    opacity: dipBlackHold === "incoming" ? 0 : transitionPreview?.role === "incoming"
-                      ? (readyVisualClipIds.has(clip.id) ? transitionPreview.progress : 0)
-                      : undefined,
+                    transform: transitionLayerStyle.transform ?? getCropCssTransform(clipCrop),
+                    clipPath: transitionLayerStyle.clipPath,
+                    opacity: dipBlackHold === "incoming" ? 0 : transitionLayerStyle.opacity,
                   }}
                   onPointerDown={(event) => beginPreviewTransform(event, clip, "move")}
                   onPointerMove={(event) => movePreviewTransform(event, clip)}
