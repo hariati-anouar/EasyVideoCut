@@ -701,9 +701,9 @@ fn build_caption_drawtext_filter(
     text_path: &Path,
 ) -> String {
     let alignment = match style.alignment.as_str() {
-        "left" => "ML",
-        "right" => "MR",
-        _ => "MC",
+        "left" => "left",
+        "right" => "right",
+        _ => "center",
     };
     format!(
         "drawtext=fontfile='{}':textfile='{}':expansion=none:fontcolor={}:fontsize={:.2}:x=(w-text_w)/2:y=h*{:.5}-text_h/2:borderw={:.0}:bordercolor={}:box=1:boxcolor={}@{:.3}:boxborderw=5|12|5|12:text_align={alignment}:fix_bounds=1:enable='between(t,{:.6},{:.6})'",
@@ -1591,9 +1591,45 @@ mod tests {
         assert!(filter.contains("drawtext=fontfile='C\\:/Windows/Fonts/arialbd.ttf'"));
         assert!(filter.contains("textfile='C\\:/Temp/caption.txt'"));
         assert!(filter.contains("fontsize=96.00"));
-        assert!(filter.contains("text_align=MC"));
+        assert!(filter.contains("text_align=center"));
+        assert!(!filter.contains("text_align=MC"));
         assert!(filter.contains("boxcolor=#000000@0.420"));
         assert!(filter.contains("between(t,1.250000,2.750000)"));
+    }
+
+    #[test]
+    fn drawtext_uses_supported_alignment_values() {
+        let caption = CaptionExport {
+            start: 0.0,
+            end: 1.0,
+            text: "Alignment".to_string(),
+            style_id: "style".to_string(),
+        };
+        let font = Path::new("font.ttf");
+        let text = Path::new("caption.txt");
+        for (alignment, expected) in [
+            ("left", "text_align=left"),
+            ("center", "text_align=center"),
+            ("right", "text_align=right"),
+        ] {
+            let style = CaptionStyleExport {
+                id: "style".to_string(),
+                font_family: "Arial".to_string(),
+                font_size: 48.0,
+                color: "#ffffff".to_string(),
+                background_color: "#000000".to_string(),
+                background_opacity: 0.0,
+                outline_color: "#000000".to_string(),
+                outline_width: 0.0,
+                bold: false,
+                italic: false,
+                alignment: alignment.to_string(),
+                position_y: 88.0,
+            };
+            let filter = build_caption_drawtext_filter(&caption, &style, font, text);
+            assert!(filter.contains(expected), "unsupported output for {alignment}");
+            assert!(!filter.contains("text_align=M"));
+        }
     }
 
     #[test]
@@ -1914,6 +1950,8 @@ mod tests {
         let mut request = ExportRequest {
             media: vec![source],
             clips: vec![segment()],
+            captions: Vec::new(),
+            caption_styles: Vec::new(),
             output_path: directory.join("output.exe").to_string_lossy().to_string(),
             width: 1920,
             height: 1080,
