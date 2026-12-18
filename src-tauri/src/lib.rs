@@ -1,7 +1,7 @@
-use tauri::Emitter;
-
 //! Shared Tauri entry point for desktop and mobile targets.
 //! Keep platform-specific setup behind small adapters.
+
+use tauri::Emitter;
 
 mod media;
 
