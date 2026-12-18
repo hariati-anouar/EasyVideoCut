@@ -4314,8 +4314,6 @@ export default function App() {
             </div>
           </div>
 
-          </div>
-
           <div className={`transport${previewFullscreen && !fullscreenControlsVisible ? " transport-hidden" : ""}`}>
             <div className="transport-time time-readout">
               {formatTime(playhead)} <span>/</span> {formatTime(duration)}
