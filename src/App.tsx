@@ -226,6 +226,7 @@ function getTransitionPreviewLayerStyle(
   state: ClipTransitionPreviewState | null,
   baseTransform: string,
   isReady: boolean,
+  aspectRatio: number,
 ): { opacity?: number; transform?: string; clipPath?: string } {
   if (!state) return {};
   const progress = Math.max(0, Math.min(1, state.progress));
@@ -235,7 +236,14 @@ function getTransitionPreviewLayerStyle(
     if (state.role === "incoming") style.opacity = isReady ? progress : 0;
     return style;
   }
-  if (state.type === "wipe-left" && state.role === "incoming") {
+  if (state.type === "light-leak" && state.role === "incoming") {
+    // Let the next shot follow the diagonal light sweep. The flare overlay softens its edge.
+    const centre = -0.35 + 1.7 * progress;
+    const aspect = Number.isFinite(aspectRatio) && aspectRatio > 0 ? aspectRatio : 16 / 9;
+    const top = Math.max(0, Math.min(1, (centre * (aspect + 0.45) - 0.45) / aspect));
+    const bottom = Math.max(0, Math.min(1, centre * (aspect + 0.45) / aspect));
+    style.clipPath = "polygon(0 0, " + (top * 100) + "% 0, " + (bottom * 100) + "% 100%, 0 100%)";
+  } else if (state.type === "wipe-left" && state.role === "incoming") {
     style.clipPath = "inset(0 0 0 " + remaining + "%)";
   } else if (state.type === "wipe-right" && state.role === "incoming") {
     style.clipPath = "inset(0 " + remaining + "% 0 0)";
@@ -456,6 +464,7 @@ export default function App() {
   const [styleEditingScope, setStyleEditingScope] = useState<"all" | "selected">("all");
   const [workspaceTab, setWorkspaceTab] = useState<"media" | "captions" | "transitions">("media");
   const [transitionDuration, setTransitionDuration] = useState(DEFAULT_TRANSITION_DURATION_SECONDS);
+  const [transitionWarmth, setTransitionWarmth] = useState(70);
   const [selectedTransitionId, setSelectedTransitionId] = useState<string | null>(null);
   const [transitionTimelinePreview, setTransitionTimelinePreview] = useState<TimelineTransition[] | null>(null);
   const [transitionDropTarget, setTransitionDropTarget] = useState<{
@@ -570,6 +579,33 @@ export default function App() {
   );
   const activeCaptionCues = getActiveCaptionCues(captions, playhead, visibleCaptionTrackIds);
   const transitionBlackOpacity = getTimelineTransitionBlackOpacity(transitionTimelinePreview ?? transitions, playhead);
+  const activeLightLeakTransition = (transitionTimelinePreview ?? transitions).find((item) =>
+    item.type === "light-leak" && playhead >= item.timelineStart &&
+    playhead < item.timelineStart + item.durationSeconds
+  ) ?? null;
+  const lightLeakProgress = activeLightLeakTransition
+    ? Math.max(0, Math.min(1, (playhead - activeLightLeakTransition.timelineStart) / activeLightLeakTransition.durationSeconds))
+    : 0;
+  const lightLeakWarmth = (activeLightLeakTransition?.warmth ?? 70) / 100;
+  const lightLeakCentre = -35 + 170 * lightLeakProgress;
+  const lightLeakOpacity = Math.sin(Math.PI * lightLeakProgress) * 0.95;
+  const lightLeakHotGreen = Math.round(255 * (0.92 * (1 - lightLeakWarmth) + 0.45 * lightLeakWarmth));
+  const lightLeakHotBlue = Math.round(255 * (0.8 * (1 - lightLeakWarmth) + 0.12 * lightLeakWarmth));
+  const lightLeakFringeRed = Math.round(255 * (1 - 0.05 * lightLeakWarmth));
+  const lightLeakFringeGreen = Math.round(255 * (0.85 * (1 - lightLeakWarmth) + 0.18 * lightLeakWarmth));
+  const lightLeakFringeBlue = Math.round(255 * (0.75 * (1 - lightLeakWarmth) + 0.08 * lightLeakWarmth));
+  const lightLeakBackground = "linear-gradient(112deg, " +
+    "transparent " + (lightLeakCentre - 30) + "%, " +
+    "rgba(" + lightLeakFringeRed + "," + lightLeakFringeGreen + "," + lightLeakFringeBlue + ",0.12) " + (lightLeakCentre - 18) + "%, " +
+    "rgba(255," + lightLeakHotGreen + "," + lightLeakHotBlue + ",0.58) " + (lightLeakCentre - 7) + "%, " +
+    "rgba(255,255,248,0.98) " + lightLeakCentre + "%, " +
+    "rgba(255," + lightLeakHotGreen + "," + lightLeakHotBlue + ",0.68) " + (lightLeakCentre + 7) + "%, " +
+    "rgba(" + lightLeakFringeRed + "," + lightLeakFringeGreen + "," + lightLeakFringeBlue + ",0.24) " + (lightLeakCentre + 20) + "%, " +
+    "transparent " + (lightLeakCentre + 35) + "%), " +
+    "linear-gradient(112deg, transparent " + (lightLeakCentre - 5) + "%, rgba(255,250,232,0.46) " + lightLeakCentre + "%, transparent " + (lightLeakCentre + 8) + "%)";
+  const [previewRatioWidth, previewRatioHeight] = ratio.split(":").map(Number);
+  const previewAspectRatio = previewRatioWidth > 0 && previewRatioHeight > 0
+    ? previewRatioWidth / previewRatioHeight : 16 / 9;
   const activeVisualClips = activeClips.filter((clip) => {
     const item = media.find((candidate) => candidate.id === clip.mediaId);
     const track = tracks.find((candidate) => candidate.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
@@ -2616,6 +2652,7 @@ export default function App() {
     setSelectedCaptionId(null);
     setSelectedCaptionIds([]);
     setTransitionDuration(transition.durationSeconds);
+    setTransitionWarmth(transition.warmth ?? 70);
     setWorkspaceTab("transitions");
   }
 
@@ -2626,7 +2663,7 @@ export default function App() {
     // Start early enough for both video layers to load before the dissolve begins.
     setPlayhead(Math.max(0, transition.timelineStart - TRANSITION_PRELOAD_SECONDS));
     setPlaying(true);
-    setMessage(transition.type === "dip-black" ? "Previewing Fade Through Black…" : "Previewing Cross Dissolve…");
+    setMessage(transition.type === "dip-black" ? "Previewing Fade Through Black…" : transition.type === "light-leak" ? "Previewing Light Leak…" : "Previewing transition…");
   }
 
   function beginTimelineTransitionDrag(event: ReactPointerEvent<HTMLElement>, transition: TimelineTransition) {
@@ -2741,11 +2778,13 @@ export default function App() {
     if (!selected) return;
     try {
       const updated = normalizeTimelineTransitions(transitionsRef.current.map((item) =>
-        item.id === selected.id ? { ...item, durationSeconds: transitionDuration } : item,
+        item.id === selected.id
+          ? { ...item, durationSeconds: transitionDuration, ...(selected.type === "light-leak" ? { warmth: transitionWarmth } : {}) }
+          : item,
       ), clipsRef.current);
       if (!updated.some((item) => item.id === selected.id)) throw new RangeError("This transition no longer fits between its two clips.");
       commitTransitions(updated);
-      setMessage(`${selected.type === "cross-dissolve" ? "Dissolve" : "Fade Through Black"} duration updated.`);
+      setMessage(selected.type === "light-leak" ? "Light Leak settings updated." : "Transition duration updated.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not update this transition.");
     }
@@ -2867,7 +2906,7 @@ export default function App() {
         commitTransitions([...transitionsRef.current, nextTransition]);
         setSelectedTransitionId(nextTransition.id);
         setWorkspaceTab("transitions");
-        setMessage(drag.type === "dip-black" ? "Fade Through Black added between clips." : "Cross Dissolve added between clips.");
+        setMessage(drag.type === "light-leak" ? "Light Leak added between clips." : drag.type === "dip-black" ? "Fade Through Black added between clips." : "Transition added between clips.");
       } catch (error) {
         setMessage(error instanceof Error ? error.message : "Could not add this transition.");
       }
@@ -3494,6 +3533,7 @@ export default function App() {
               transitionToClipId: transitionsRef.current.find((item) => item.fromClipId === clip.id)?.toClipId ?? null,
               transitionType: transitionsRef.current.find((item) => item.fromClipId === clip.id)?.type ?? null,
               transitionDurationSeconds: transitionsRef.current.find((item) => item.fromClipId === clip.id)?.durationSeconds ?? null,
+              transitionWarmth: transitionsRef.current.find((item) => item.fromClipId === clip.id)?.warmth ?? null,
             };
           }),
           outputPath,
@@ -3748,7 +3788,9 @@ export default function App() {
             media={media.map((item) => ({ id: item.id, fileName: item.fileName }))}
             selectedTransitionId={selectedTransitionId}
             durationSeconds={transitionDuration}
+            warmth={transitionWarmth}
             onDurationChange={setTransitionDuration}
+            onWarmthChange={setTransitionWarmth}
             onSelect={selectTimelineTransition}
             onPreview={previewTimelineTransition}
             onUpdate={updateSelectedTimelineTransition}
@@ -3798,6 +3840,7 @@ export default function App() {
                   transitionPreview,
                   getCropCssTransform(clipCrop),
                   readyVisualClipIds.has(clip.id),
+                  previewAspectRatio,
                 );
                 if (clipKind === "image") {
                   const overlay = previewTransformDraft?.clipId === clip.id
@@ -3892,6 +3935,21 @@ export default function App() {
                 <span>Import video, images, or audio to see them here</span>
                 <button onClick={() => void chooseMedia()}>Import media</button>
               </div>}
+              {activeLightLeakTransition && lightLeakOpacity > 0 && <div
+                className="preview-light-leak-overlay"
+                aria-hidden="true"
+                style={{
+                  position: "absolute",
+                  inset: 0,
+                  zIndex: getTimelinePreviewLayerZIndex(orderedTracks.length, 0, true) + 1,
+                  pointerEvents: "none",
+                  opacity: lightLeakOpacity,
+                  background: lightLeakBackground,
+                  mixBlendMode: "screen",
+                  filter: "blur(7px)",
+                  willChange: "opacity, background",
+                }}
+              />}
               {transitionBlackOpacity > 0 && <div
                 aria-hidden="true"
                 style={{ position: "absolute", inset: 0, zIndex: getTimelinePreviewLayerZIndex(orderedTracks.length, 0, true) + 1, background: "#000", opacity: transitionBlackOpacity, pointerEvents: "none", willChange: "opacity" }}
