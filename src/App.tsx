@@ -483,6 +483,8 @@ export default function App() {
   const timelineScrollRef = useRef<HTMLDivElement>(null);
   const timelineZoomAnchorRef = useRef<{ timeSeconds: number; viewportX: number } | null>(null);
   const previewFrameRef = useRef<HTMLDivElement>(null);
+  const previewPlayerRef = useRef<HTMLDivElement>(null);
+  const fullscreenControlsTimerRef = useRef<number | null>(null);
   const timelineResizeRef = useRef<{ startY: number; startHeight: number } | null>(null);
   const workspaceRef = useRef<HTMLDivElement>(null);
   const panelResizeRef = useRef<{ panel: "media" | "inspector"; startX: number; startWidth: number } | null>(null);
@@ -574,6 +576,8 @@ export default function App() {
   });
   const [playhead, setPlayhead] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [previewFullscreen, setPreviewFullscreen] = useState(false);
+  const [fullscreenControlsVisible, setFullscreenControlsVisible] = useState(true);
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [message, setMessage] = useState("Import video, images, or audio to start editing.");
   const [mediaTools, setMediaTools] = useState({ ready: false, message: "Checking FFmpeg and FFprobe…" });
@@ -596,6 +600,33 @@ export default function App() {
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null);
+
+  useEffect(() => {
+    function syncPreviewFullscreen() {
+      const active = document.fullscreenElement === previewPlayerRef.current;
+      setPreviewFullscreen(active);
+      setFullscreenControlsVisible(true);
+      if (fullscreenControlsTimerRef.current !== null) {
+        window.clearTimeout(fullscreenControlsTimerRef.current);
+        fullscreenControlsTimerRef.current = null;
+      }
+      if (active) {
+        fullscreenControlsTimerRef.current = window.setTimeout(
+          () => setFullscreenControlsVisible(false),
+          2200,
+        );
+      }
+    }
+
+    document.addEventListener("fullscreenchange", syncPreviewFullscreen);
+    return () => {
+      document.removeEventListener("fullscreenchange", syncPreviewFullscreen);
+      if (fullscreenControlsTimerRef.current !== null) {
+        window.clearTimeout(fullscreenControlsTimerRef.current);
+        fullscreenControlsTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const duration = Math.max(
     getTimelineDuration(clips),
@@ -3731,6 +3762,36 @@ export default function App() {
     });
   }
 
+  function revealFullscreenControls() {
+    setFullscreenControlsVisible(true);
+    if (fullscreenControlsTimerRef.current !== null) {
+      window.clearTimeout(fullscreenControlsTimerRef.current);
+    }
+    fullscreenControlsTimerRef.current = window.setTimeout(
+      () => setFullscreenControlsVisible(false),
+      2200,
+    );
+  }
+
+  function handlePreviewPointerMove() {
+    if (previewFullscreen) revealFullscreenControls();
+  }
+
+  async function togglePreviewFullscreen() {
+    const player = previewPlayerRef.current;
+    if (!player) return;
+    try {
+      if (document.fullscreenElement === player) {
+        await document.exitFullscreen();
+      } else {
+        await player.requestFullscreen();
+        revealFullscreenControls();
+      }
+    } catch (error) {
+      setMessage("Could not toggle fullscreen preview: " + String(error));
+    }
+  }
+
   return (
     <main className="app-shell">
       {transitionPresetDragVisual && (
@@ -3981,8 +4042,13 @@ export default function App() {
             </div>
           </div>
 
-          <div className="preview-stage">
-            <div ref={previewFrameRef} className={`video-frame ratio-${ratio.replace(":", "-")}`}>
+          <div
+            ref={previewPlayerRef}
+            className="preview-player"
+            onPointerMove={handlePreviewPointerMove}
+          >
+            <div className="preview-stage">
+              <div ref={previewFrameRef} className={`video-frame ratio-${ratio.replace(":", "-")}`}>
               {previewVisualClips.length ? previewVisualClips.map((clip) => {
                 const item = media.find((source) => source.id === clip.mediaId);
                 if (!item) return null;
@@ -4248,14 +4314,43 @@ export default function App() {
             </div>
           </div>
 
-          <div className="transport">
-            <div className="transport-left">
+          </div>
+
+          <div className={`transport${previewFullscreen && !fullscreenControlsVisible ? " transport-hidden" : ""}`}>
+            <div className="transport-time time-readout">
+              {formatTime(playhead)} <span>/</span> {formatTime(duration)}
+            </div>
+            <div className="transport-center">
               <button className="icon-button" onClick={() => updatePlayhead(0)} title="Go to start" aria-label="Go to start">|◀</button>
-              <button className="play-button" onClick={togglePlayback} disabled={!clips.length} title={playing ? "Pause" : "Play"}>{playing ? "Ⅱ" : "▶"}</button>
+              <button className="play-button" onClick={togglePlayback} disabled={!clips.length} title={playing ? "Pause" : "Play"} aria-label={playing ? "Pause preview" : "Play preview"}>{playing ? "Ⅱ" : "▶"}</button>
               <button className="icon-button" onClick={() => updatePlayhead(duration)} title="Go to end" aria-label="Go to end">▶|</button>
             </div>
-            <div className="time-readout">{formatTime(playhead)} <span>/</span> {formatTime(duration)}</div>
-            <div className="transport-right"><span>Canvas</span><strong>{ratio}</strong></div>
+            <div className="transport-right">
+              <span>Canvas</span><strong>{ratio}</strong>
+              <button
+                type="button"
+                className="fullscreen-button"
+                onClick={() => void togglePreviewFullscreen()}
+                title={previewFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+                aria-label={previewFullscreen ? "Exit fullscreen preview" : "Enter fullscreen preview"}
+              >
+                {previewFullscreen
+                  ? <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v5H3M21 8h-5V3M16 21v-5h5M3 16h5v5" /></svg>
+                  : <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6" /></svg>}
+              </button>
+            </div>
+            <input
+              className="transport-seek"
+              type="range"
+              min="0"
+              max={Math.max(duration, 0.01)}
+              step="0.01"
+              value={Math.min(playhead, Math.max(duration, 0.01))}
+              onChange={(event) => updatePlayhead(Number(event.target.value))}
+              aria-label="Preview position"
+              title="Seek preview"
+            />
+          </div>
           </div>
 
         </section>
