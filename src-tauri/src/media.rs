@@ -1,8 +1,10 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::Instant;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -90,6 +92,16 @@ pub enum CropFitMode {
 pub struct ExportResult {
     pub output_path: String,
     pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportProgress {
+    pub phase: String,
+    pub percent: f64,
+    pub elapsed_seconds: f64,
+    pub remaining_seconds: Option<f64>,
+    pub speed: Option<String>,
 }
 
 struct FilterGraph {
@@ -251,7 +263,13 @@ pub fn ffmpeg_version() -> Result<String, String> {
     executable_version("ffmpeg")
 }
 
-pub fn export_timeline(request: ExportRequest) -> Result<ExportResult, String> {
+pub fn export_timeline<F>(
+    request: ExportRequest,
+    mut on_progress: F,
+) -> Result<ExportResult, String>
+where
+    F: FnMut(ExportProgress),
+{
     validate_request(&request)?;
 
     let output = normalized_output_path(&request.output_path)?;
@@ -319,7 +337,10 @@ pub fn export_timeline(request: ExportRequest) -> Result<ExportResult, String> {
 
     let mut command = Command::new("ffmpeg");
     configure_hidden_console(&mut command);
-    command.args(["-hide_banner", "-loglevel", "error", "-nostats", "-nostdin", "-y"]);
+    command.args([
+        "-hide_banner", "-loglevel", "error", "-nostats", "-nostdin", "-y",
+        "-progress", "pipe:1", "-stats_period", "0.25",
+    ]);
 
     let input_offset = 0;
     let input_indices: HashMap<String, usize> = media
@@ -368,14 +389,74 @@ pub fn export_timeline(request: ExportRequest) -> Result<ExportResult, String> {
 
     command.arg("-t").arg(format!("{total_duration:.6}")).arg(&output);
 
-    let result = command.output().map_err(|error| {
-        format!(
-            "Could not start FFmpeg. Install FFmpeg and FFprobe and make both available on PATH. Details: {error}"
-        )
-    })?;
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| {
+            format!(
+                "Could not start FFmpeg. Install FFmpeg and FFprobe and make both available on PATH. Details: {error}"
+            )
+        })?;
+    let stdout = child.stdout.take()
+        .ok_or_else(|| "Could not read FFmpeg export progress.".to_string())?;
+    let stderr = child.stderr.take()
+        .ok_or_else(|| "Could not capture FFmpeg error output.".to_string())?;
+    let stderr_reader = std::thread::spawn(move || {
+        let mut stderr_text = String::new();
+        let mut reader = stderr;
+        let _ = reader.read_to_string(&mut stderr_text);
+        stderr_text
+    });
 
-    if !result.status.success() {
-        let stderr = String::from_utf8_lossy(&result.stderr);
+    let started = Instant::now();
+    on_progress(ExportProgress {
+        phase: "encoding".to_string(),
+        percent: 0.0,
+        elapsed_seconds: 0.0,
+        remaining_seconds: None,
+        speed: None,
+    });
+
+    let mut progress_fields = HashMap::new();
+    for line in BufReader::new(stdout).lines().flatten() {
+        if let Some((key, value)) = line.split_once('=') {
+            if key == "progress" {
+                let current_seconds = progress_fields
+                    .get("out_time_us")
+                    .or_else(|| progress_fields.get("out_time_ms"))
+                    .and_then(|value: &String| value.parse::<f64>().ok())
+                    .map(|microseconds| microseconds / 1_000_000.0)
+                    .or_else(|| progress_fields.get("out_time").and_then(|value| parse_ffmpeg_time(value)));
+
+                if let Some(current_seconds) = current_seconds {
+                    let percent = (current_seconds / total_duration * 100.0).clamp(0.0, 99.0);
+                    let elapsed_seconds = started.elapsed().as_secs_f64();
+                    let remaining_seconds = (percent > 0.1)
+                        .then(|| elapsed_seconds * (100.0 - percent) / percent);
+                    let speed = progress_fields.get("speed")
+                        .filter(|value| value.as_str() != "N/A")
+                        .cloned();
+                    on_progress(ExportProgress {
+                        phase: "encoding".to_string(),
+                        percent,
+                        elapsed_seconds,
+                        remaining_seconds,
+                        speed,
+                    });
+                }
+                progress_fields.clear();
+            } else {
+                progress_fields.insert(key.to_string(), value.to_string());
+            }
+        }
+    }
+
+    let status = child.wait()
+        .map_err(|error| format!("Could not wait for FFmpeg to finish: {error}"))?;
+    let stderr = stderr_reader.join().unwrap_or_default();
+
+    if !status.success() {
         let detail = stderr.lines().rev().take(30).collect::<Vec<_>>();
         let _ = fs::remove_file(&output);
         return Err(format!(
@@ -400,6 +481,17 @@ pub fn export_timeline(request: ExportRequest) -> Result<ExportResult, String> {
             "Video exported successfully.".to_string()
         },
     })
+}
+
+fn parse_ffmpeg_time(value: &str) -> Option<f64> {
+    let mut parts = value.split(':');
+    let hours = parts.next()?.parse::<f64>().ok()?;
+    let minutes = parts.next()?.parse::<f64>().ok()?;
+    let seconds = parts.next()?.parse::<f64>().ok()?;
+    if parts.next().is_some() || !hours.is_finite() || !minutes.is_finite() || !seconds.is_finite() {
+        return None;
+    }
+    Some(hours * 3600.0 + minutes * 60.0 + seconds)
 }
 
 fn validate_request(request: &ExportRequest) -> Result<(), String> {
