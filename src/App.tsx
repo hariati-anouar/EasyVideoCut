@@ -227,22 +227,39 @@ function getTransitionPreviewLayerStyle(
   baseTransform: string,
   isReady: boolean,
   aspectRatio: number,
-): { opacity?: number; transform?: string; clipPath?: string } {
+): {
+  opacity?: number;
+  transform?: string;
+  clipPath?: string;
+  maskImage?: string;
+  WebkitMaskImage?: string;
+} {
   if (!state) return {};
   const progress = Math.max(0, Math.min(1, state.progress));
   const remaining = (1 - progress) * 100;
-  const style: { opacity?: number; transform?: string; clipPath?: string } = {};
+  const style: {
+    opacity?: number;
+    transform?: string;
+    clipPath?: string;
+    maskImage?: string;
+    WebkitMaskImage?: string;
+  } = {};
   if (state.type === "cross-dissolve") {
     if (state.role === "incoming") style.opacity = isReady ? progress : 0;
     return style;
   }
   if (state.type === "light-leak" && state.role === "incoming") {
-    // Let the next shot follow the diagonal light sweep. The flare overlay softens its edge.
+    // The Concat shader reveals the incoming shot with 1 - smoothstep(-0.12, 0.12, d).
+    // The CSS mask follows that same diagonal and 0.24-wide feathered edge.
     const centre = -0.35 + 1.7 * progress;
     const aspect = Number.isFinite(aspectRatio) && aspectRatio > 0 ? aspectRatio : 16 / 9;
-    const top = Math.max(0, Math.min(1, (centre * (aspect + 0.45) - 0.45) / aspect));
-    const bottom = Math.max(0, Math.min(1, centre * (aspect + 0.45) / aspect));
-    style.clipPath = "polygon(0 0, " + (top * 100) + "% 0, " + (bottom * 100) + "% 100%, 0 100%)";
+    const angle = 90 + Math.atan2(-0.45, aspect) * 180 / Math.PI;
+    const maskStart = Math.max(0, Math.min(100, (centre - 0.12) * 100));
+    const maskEnd = Math.max(0, Math.min(100, (centre + 0.12) * 100));
+    const mask = "linear-gradient(" + angle.toFixed(3) + "deg, #000 0%, #000 " +
+      maskStart.toFixed(3) + "%, transparent " + maskEnd.toFixed(3) + "%, transparent 100%)";
+    style.maskImage = mask;
+    style.WebkitMaskImage = mask;
   } else if (state.type === "wipe-left" && state.role === "incoming") {
     style.clipPath = "inset(0 0 0 " + remaining + "%)";
   } else if (state.type === "wipe-right" && state.role === "incoming") {
@@ -586,15 +603,19 @@ export default function App() {
   const lightLeakProgress = activeLightLeakTransition
     ? Math.max(0, Math.min(1, (playhead - activeLightLeakTransition.timelineStart) / activeLightLeakTransition.durationSeconds))
     : 0;
+  const [previewRatioWidth, previewRatioHeight] = ratio.split(":").map(Number);
+  const previewAspectRatio = previewRatioWidth > 0 && previewRatioHeight > 0
+    ? previewRatioWidth / previewRatioHeight : 16 / 9;
   const lightLeakWarmth = (activeLightLeakTransition?.warmth ?? 70) / 100;
   const lightLeakCentre = -35 + 170 * lightLeakProgress;
-  const lightLeakOpacity = Math.sin(Math.PI * lightLeakProgress) * 0.95;
+  const lightLeakOpacity = Math.sin(Math.PI * lightLeakProgress);
+  const lightLeakAngle = 90 + Math.atan2(-0.45, previewAspectRatio) * 180 / Math.PI;
   const lightLeakHotGreen = Math.round(255 * (0.92 * (1 - lightLeakWarmth) + 0.45 * lightLeakWarmth));
   const lightLeakHotBlue = Math.round(255 * (0.8 * (1 - lightLeakWarmth) + 0.12 * lightLeakWarmth));
   const lightLeakFringeRed = Math.round(255 * (1 - 0.05 * lightLeakWarmth));
   const lightLeakFringeGreen = Math.round(255 * (0.85 * (1 - lightLeakWarmth) + 0.18 * lightLeakWarmth));
   const lightLeakFringeBlue = Math.round(255 * (0.75 * (1 - lightLeakWarmth) + 0.08 * lightLeakWarmth));
-  const lightLeakBackground = "linear-gradient(112deg, " +
+  const lightLeakBackground = "linear-gradient(" + lightLeakAngle + "deg, " +
     "transparent " + (lightLeakCentre - 30) + "%, " +
     "rgba(" + lightLeakFringeRed + "," + lightLeakFringeGreen + "," + lightLeakFringeBlue + ",0.12) " + (lightLeakCentre - 18) + "%, " +
     "rgba(255," + lightLeakHotGreen + "," + lightLeakHotBlue + ",0.58) " + (lightLeakCentre - 7) + "%, " +
@@ -602,10 +623,7 @@ export default function App() {
     "rgba(255," + lightLeakHotGreen + "," + lightLeakHotBlue + ",0.68) " + (lightLeakCentre + 7) + "%, " +
     "rgba(" + lightLeakFringeRed + "," + lightLeakFringeGreen + "," + lightLeakFringeBlue + ",0.24) " + (lightLeakCentre + 20) + "%, " +
     "transparent " + (lightLeakCentre + 35) + "%), " +
-    "linear-gradient(112deg, transparent " + (lightLeakCentre - 5) + "%, rgba(255,250,232,0.46) " + lightLeakCentre + "%, transparent " + (lightLeakCentre + 8) + "%)";
-  const [previewRatioWidth, previewRatioHeight] = ratio.split(":").map(Number);
-  const previewAspectRatio = previewRatioWidth > 0 && previewRatioHeight > 0
-    ? previewRatioWidth / previewRatioHeight : 16 / 9;
+    "linear-gradient(" + lightLeakAngle + "deg, transparent " + (lightLeakCentre - 5) + "%, rgba(255,250,232,0.46) " + lightLeakCentre + "%, transparent " + (lightLeakCentre + 8) + "%)";
   const activeVisualClips = activeClips.filter((clip) => {
     const item = media.find((candidate) => candidate.id === clip.mediaId);
     const track = tracks.find((candidate) => candidate.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
@@ -3871,6 +3889,8 @@ export default function App() {
                       objectPosition: "center",
                       transform: transitionLayerStyle.transform ?? getCropCssTransform(clipCrop),
                       clipPath: transitionLayerStyle.clipPath,
+                      maskImage: transitionLayerStyle.maskImage,
+                      WebkitMaskImage: transitionLayerStyle.WebkitMaskImage,
                       opacity: dipBlackHold === "incoming" ? 0 : transitionLayerStyle.opacity,
                     }}
                   />;
@@ -3894,6 +3914,8 @@ export default function App() {
                     objectPosition: getCropObjectPosition(clipCrop),
                     transform: transitionLayerStyle.transform ?? getCropCssTransform(clipCrop),
                     clipPath: transitionLayerStyle.clipPath,
+                      maskImage: transitionLayerStyle.maskImage,
+                      WebkitMaskImage: transitionLayerStyle.WebkitMaskImage,
                     opacity: dipBlackHold === "incoming" ? 0 : transitionLayerStyle.opacity,
                   }}
                   onPointerDown={(event) => beginPreviewTransform(event, clip, "move")}
@@ -3946,7 +3968,6 @@ export default function App() {
                   opacity: lightLeakOpacity,
                   background: lightLeakBackground,
                   mixBlendMode: "screen",
-                  filter: "blur(7px)",
                   willChange: "opacity, background",
                 }}
               />}
