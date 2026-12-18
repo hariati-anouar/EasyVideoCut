@@ -212,8 +212,21 @@ pub struct MediaToolsStatus {
     pub ffprobe_version: String,
 }
 
+fn configure_hidden_console(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = command;
+}
+
 fn executable_version(name: &str) -> Result<String, String> {
-    let output = Command::new(name)
+    let mut command = Command::new(name);
+    configure_hidden_console(&mut command);
+    let output = command
         .arg("-version")
         .output()
         .map_err(|error| format!("{name} was not found. Install FFmpeg and FFprobe and ensure both are available on PATH. Details: {error}"))?;
@@ -305,7 +318,11 @@ pub fn export_timeline(request: ExportRequest) -> Result<ExportResult, String> {
     }
 
     let mut command = Command::new("ffmpeg");
-    command.args(["-hide_banner", "-nostdin", "-y"]);
+    configure_hidden_console(&mut command);
+    command.args([
+        "-hide_banner", "-loglevel", "error", "-nostats", "-nostdin", "-y",
+        "-filter_complex_threads", "2",
+    ]);
 
     let input_offset = 0;
     let input_indices: HashMap<String, usize> = media
@@ -352,6 +369,7 @@ pub fn export_timeline(request: ExportRequest) -> Result<ExportResult, String> {
         add_audio_codec(&mut command, &request.audio_format)?;
     }
 
+    command.args(["-threads", "2"]);
     command.arg("-t").arg(format!("{total_duration:.6}")).arg(&output);
 
     let result = command.output().map_err(|error| {
@@ -562,7 +580,9 @@ fn normalized_output_path(path: &str) -> Result<PathBuf, String> {
 }
 
 fn input_has_audio(input: &Path) -> Result<bool, String> {
-    let output = Command::new("ffprobe")
+    let mut command = Command::new("ffprobe");
+    configure_hidden_console(&mut command);
+    let output = command
         .args([
             "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index",
             "-of", "csv=p=0",
@@ -577,7 +597,9 @@ fn input_has_audio(input: &Path) -> Result<bool, String> {
 }
 
 fn probe_video_fps(input: &Path) -> Result<f64, String> {
-    let output = Command::new("ffprobe")
+    let mut command = Command::new("ffprobe");
+    configure_hidden_console(&mut command);
+    let output = command
         .args([
             "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=avg_frame_rate,r_frame_rate",
             "-of", "default=noprint_wrappers=1:nokey=1",
@@ -612,12 +634,11 @@ fn format_fps(fps: f64) -> String {
     format!("{fps:.3}")
 }
 
-// FFmpeg equivalent of the verbatim Concat WGSL package in
-// third_party/concat-light-leak-transition/effect.wgsl.
-//
-// Concat runs this formula in its linear-light compositor. The FFmpeg
-// pipeline starts with gamma-encoded SDR gbrp, so decode both inputs with
-// the same 2.4 curve, evaluate the shader math, then encode the result once.
+// FFmpeg equivalent of the Concat WGSL transition. Intermediate values are
+// cached with AVExpr's st()/ld() registers: recalculating the same distance and
+// Gaussian terms several times per pixel made exports needlessly expensive.
+// The 0.40 feather is intentionally wider than the source shader's 0.24 edge
+// for a softer reveal, while the flare colour and motion follow the source.
 fn build_light_leak_xfade_expression(warmth: f64) -> String {
     let warmth = warmth.clamp(0.0, 100.0) / 100.0;
     let mix = |a: f64, b: f64| a + (b - a) * warmth;
@@ -631,26 +652,20 @@ fn build_light_leak_xfade_expression(warmth: f64) -> String {
         mix(0.85, 0.18), mix(0.75, 0.08), mix(1.0, 0.95),
     );
     let core = "if(eq(PLANE,0),0.97,if(eq(PLANE,1),0.92,1.0))";
-    // Match the compositor's pixel-centre UVs and top-left image origin.
     let distance = "((((X+0.5)/W)*(W/H)+(1-(Y+0.5)/H)*0.45)/(W/H+0.45)-(-0.35+1.7*P))";
-    // Original WGSL: swap = 1 - smoothstep(-0.12, 0.12, d).
-    // Thus outgoing A is weighted by smoothstep, incoming B by its inverse.
-    let edge = format!("clip((({distance})+0.12)/0.24,0,1)");
-    let smooth = format!("(({edge})*({edge})*(3-2*({edge})))");
-    let from_linear = "pow(clip(A/255,0,1),2.4)";
-    let to_linear = "pow(clip(B/255,0,1),2.4)";
-    let base = format!("(({from_linear})*({smooth})+({to_linear})*(1-({smooth})))");
-    let glow = format!("exp(-({distance})*({distance})/0.02)");
-    let hot_core = format!("exp(-({distance})*({distance})/0.003)");
-    let trailing_fringe = format!("exp(-(({distance}+0.16)*({distance}+0.16))/0.012)");
-    let bell = "sin(PI*clip(P,0,1))";
-    let flare = format!(
-        "((({amber})*({glow})*0.9+({core})*({hot_core})*1.2+({fringe})*({trailing_fringe})*0.35)*({bell}))"
-    );
-    // The Concat SDR resolve clamps the linear result before applying 1/2.4.
-    format!("255*pow(clip(({base})+({flare}),0,1),1/2.4)")
-}
 
+    format!(
+        "st(0,{distance})\
+         +0*st(1,clip((ld(0)+0.20)/0.40,0,1))\
+         +0*st(2,ld(1)*ld(1)*(3-2*ld(1)))\
+         +0*st(3,pow(clip(A/255,0,1),2.4)*ld(2)+pow(clip(B/255,0,1),2.4)*(1-ld(2)))\
+         +0*st(4,exp(-ld(0)*ld(0)/0.02))\
+         +0*st(5,exp(-ld(0)*ld(0)/0.003))\
+         +0*st(6,exp(-(ld(0)+0.16)*(ld(0)+0.16)/0.012))\
+         +0*st(7,sin(PI*clip(P,0,1)))\
+         +255*pow(clip(ld(3)+({amber}*ld(4)*0.9+{core}*ld(5)*1.2+{fringe}*ld(6)*0.35)*ld(7),0,1),1/2.4)"
+    )
+}
 fn ffmpeg_xfade_transition_name(value: &str) -> Option<&'static str> {
     match value {
         "wipe-left" => Some("wipeleft"),
@@ -1691,13 +1706,15 @@ mod xfade_transition_tests {
         let pale = build_light_leak_xfade_expression(0.0);
         let warm = build_light_leak_xfade_expression(100.0);
         assert!(default.contains("sin(PI*clip(P,0,1))"));
-        assert!(default.starts_with("255*pow(clip("));
+        assert!(default.contains("st(0,"));
+        assert!(default.contains("ld(7)"));
+        assert!(default.contains("clip((ld(0)+0.20)/0.40,0,1)"));
         assert!(default.contains("pow(clip(A/255,0,1),2.4)"));
         assert!(default.contains("pow(clip(B/255,0,1),2.4)"));
-        assert!(default.contains("exp("));
         assert!(default.contains("PLANE"));
         assert!(default.contains("X+0.5"));
         assert!(default.contains("Y+0.5"));
+        assert!(default.len() < 800, "cache intermediates instead of repeating long expressions");
         assert!(pale.contains("0.920000"));
         assert!(warm.contains("0.450000"));
         assert_ne!(pale, warm);

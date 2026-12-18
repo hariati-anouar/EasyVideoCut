@@ -47,6 +47,8 @@ import {
   isTransitionSourceExhausted,
   isClipAudibleAtTime,
   TRANSITION_PRELOAD_SECONDS,
+  PREVIEW_CLIP_PRELOAD_SECONDS,
+  isClipWithinPreviewPreloadWindow,
   normalizeTimelineTransitions,
   setClipTransition,
   removeClipTransition,
@@ -352,6 +354,16 @@ test("splits a clip into two matching source ranges", () => {
   assert.equal(result[1].sourceEnd, 12);
   assert.equal(result[1].timelineStart, 4);
   assert.equal(result[0].trackId, "video-1");
+});
+
+test("preloads an upcoming clip shortly before its timeline start", () => {
+  const upcoming = { ...sampleClip, timelineStart: 8 };
+  assert.equal(PREVIEW_CLIP_PRELOAD_SECONDS, 1.5);
+  assert.equal(isClipWithinPreviewPreloadWindow(upcoming, 6.5), true);
+  assert.equal(isClipWithinPreviewPreloadWindow(upcoming, 7.25), true);
+  assert.equal(isClipWithinPreviewPreloadWindow(upcoming, 6.49), false);
+  assert.equal(isClipWithinPreviewPreloadWindow(upcoming, 8), false);
+  assert.equal(isClipWithinPreviewPreloadWindow(upcoming, 9), false);
 });
 
 test("reuses the same preview player for both sides of a split", () => {

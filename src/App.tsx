@@ -7,6 +7,8 @@ import {
   getClipDuration,
   getClipEnd,
   getClipPreviewPlayerKey,
+  PREVIEW_CLIP_PRELOAD_SECONDS,
+  isClipWithinPreviewPreloadWindow,
   getTimelineDuration,
   getTimelineCanvasDuration,
   timelinePixelsToTime,
@@ -254,8 +256,8 @@ function getTransitionPreviewLayerStyle(
     const centre = -0.35 + 1.7 * progress;
     const aspect = Number.isFinite(aspectRatio) && aspectRatio > 0 ? aspectRatio : 16 / 9;
     const angle = 90 + Math.atan2(-0.45, aspect) * 180 / Math.PI;
-    const maskStart = Math.max(0, Math.min(100, (centre - 0.12) * 100));
-    const maskEnd = Math.max(0, Math.min(100, (centre + 0.12) * 100));
+    const maskStart = Math.max(0, Math.min(100, (centre - 0.20) * 100));
+    const maskEnd = Math.max(0, Math.min(100, (centre + 0.20) * 100));
     const mask = "linear-gradient(" + angle.toFixed(3) + "deg, #000 0%, #000 " +
       maskStart.toFixed(3) + "%, transparent " + maskEnd.toFixed(3) + "%, transparent 100%)";
     style.maskImage = mask;
@@ -631,8 +633,30 @@ export default function App() {
     return (clipKind === "video" || clipKind === "image") && track?.visible !== false;
   });
   const previewVisualClips = useMemo(() => {
+    const activeTransitions = transitionTimelinePreview ?? transitions;
     const previewIds = new Set(activeVisualClips.map((clip) => clip.id));
-    for (const transition of transitionTimelinePreview ?? transitions) {
+    const activeVideoPlayerKeys = new Set(activeVisualClips
+      .filter((clip) => getTimelineClipKind(clip, media.find((item) => item.id === clip.mediaId)) === "video")
+      .map((clip) => getClipPreviewPlayerKey(clip, clips, activeTransitions)));
+
+    // Prepare the next visual clip on each visible track before its edit point.
+    // Continuous splits reuse the active player's key and need no second decoder.
+    const upcomingByTrack = new Map<string, TimelineClip>();
+    for (const clip of clips) {
+      if (!isClipWithinPreviewPreloadWindow(clip, playhead, PREVIEW_CLIP_PRELOAD_SECONDS)) continue;
+      const source = media.find((item) => item.id === clip.mediaId);
+      const track = tracks.find((item) => item.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
+      const kind = getTimelineClipKind(clip, source);
+      if (!source || (kind !== "video" && kind !== "image") || track?.visible === false) continue;
+      if (kind === "video" && activeVideoPlayerKeys.has(getClipPreviewPlayerKey(clip, clips, activeTransitions))) continue;
+      const trackId = clip.trackId ?? DEFAULT_VIDEO_TRACK_ID;
+      const current = upcomingByTrack.get(trackId);
+      if (!current || clip.timelineStart < current.timelineStart) upcomingByTrack.set(trackId, clip);
+    }
+    for (const clip of upcomingByTrack.values()) previewIds.add(clip.id);
+
+    // Transition pairs need two live video elements before their cut starts.
+    for (const transition of activeTransitions) {
       const preloadStart = transition.timelineStart - TRANSITION_PRELOAD_SECONDS;
       const end = transition.timelineStart + transition.durationSeconds;
       if (playhead < preloadStart || playhead >= end) continue;
@@ -3046,6 +3070,13 @@ export default function App() {
       if (!element) continue;
       const activeTransitions = transitionTimelinePreview ?? transitionsRef.current;
       const activeTransition = getTimelineTransitionPreviewState(activeTransitions, clip.id, time);
+      if (time < clip.timelineStart - 0.001 && activeTransition === null) {
+        element.pause();
+        if (element.readyState >= 1 && Math.abs(element.currentTime - clip.sourceStart) > 0.04) {
+          try { element.currentTime = clip.sourceStart; } catch { /* wait for metadata */ }
+        }
+        continue;
+      }
       const dipBlackHold = getTimelineDipBlackHoldState(clip, activeTransitions, time);
       const holdTransitionFrame = dipBlackHold !== null || isTransitionSourceExhausted(clip, activeTransitions, time, item.durationSeconds);
       const targetTime = dipBlackHold === "outgoing"
@@ -3105,6 +3136,13 @@ export default function App() {
       if (!item || !track || !element || getTimelineClipKind(clip, item) !== "video") continue;
       const activeTransitions = transitionTimelinePreview ?? transitionsRef.current;
       const activeTransition = getTimelineTransitionPreviewState(activeTransitions, clip.id, playhead);
+      if (playhead < clip.timelineStart - 0.001 && activeTransition === null) {
+        element.pause();
+        if (element.readyState >= 1 && Math.abs(element.currentTime - clip.sourceStart) > 0.04) {
+          try { element.currentTime = clip.sourceStart; } catch { /* wait for metadata */ }
+        }
+        continue;
+      }
       const dipBlackHold = getTimelineDipBlackHoldState(clip, activeTransitions, playhead);
       const holdTransitionFrame = dipBlackHold !== null || isTransitionSourceExhausted(clip, activeTransitions, playhead, item.durationSeconds);
       const targetTime = dipBlackHold === "outgoing"
@@ -3853,6 +3891,7 @@ export default function App() {
                 const trackOrder = orderedTracks.findIndex((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
                 const activeTransitions = transitionTimelinePreview ?? transitions;
                 const transitionPreview = getTimelineTransitionPreviewState(activeTransitions, clip.id, playhead);
+                const isUpcomingPreviewClip = playhead < clip.timelineStart - 0.001 && transitionPreview === null;
                 const dipBlackHold = getTimelineDipBlackHoldState(clip, activeTransitions, playhead);
                 const transitionLayerStyle = getTransitionPreviewLayerStyle(
                   transitionPreview,
@@ -3891,7 +3930,8 @@ export default function App() {
                       clipPath: transitionLayerStyle.clipPath,
                       maskImage: transitionLayerStyle.maskImage,
                       WebkitMaskImage: transitionLayerStyle.WebkitMaskImage,
-                      opacity: dipBlackHold === "incoming" ? 0 : transitionLayerStyle.opacity,
+                      opacity: isUpcomingPreviewClip || dipBlackHold === "incoming" ? 0 : transitionLayerStyle.opacity,
+                      pointerEvents: isUpcomingPreviewClip ? "none" : undefined,
                     }}
                   />;
                 }
@@ -3916,7 +3956,8 @@ export default function App() {
                     clipPath: transitionLayerStyle.clipPath,
                       maskImage: transitionLayerStyle.maskImage,
                       WebkitMaskImage: transitionLayerStyle.WebkitMaskImage,
-                    opacity: dipBlackHold === "incoming" ? 0 : transitionLayerStyle.opacity,
+                    opacity: isUpcomingPreviewClip || dipBlackHold === "incoming" ? 0 : transitionLayerStyle.opacity,
+                    pointerEvents: isUpcomingPreviewClip ? "none" : undefined,
                   }}
                   onPointerDown={(event) => beginPreviewTransform(event, clip, "move")}
                   onPointerMove={(event) => movePreviewTransform(event, clip)}
@@ -3929,12 +3970,20 @@ export default function App() {
                   onError={() => markVisualClipReady(clip.id, false)}
                   onLoadedMetadata={(event) => {
                     const activeTransitions = transitionTimelinePreview ?? transitionsRef.current;
+                    const activeTransition = getTimelineTransitionPreviewState(activeTransitions, clip.id, playhead);
+                    const isUpcoming = playhead < clip.timelineStart - 0.001 && activeTransition === null;
                     const dipBlackHold = getTimelineDipBlackHoldState(clip, activeTransitions, playhead);
                     const holdTransitionFrame = dipBlackHold !== null || isTransitionSourceExhausted(clip, activeTransitions, playhead, item.durationSeconds);
-                    const target = dipBlackHold === "outgoing"
-                      ? Math.max(clip.sourceStart, clip.sourceEnd - 0.001)
-                      : getTimelineTransitionSourceTime(clip, activeTransitions, playhead, item.durationSeconds);
-                    try { event.currentTarget.currentTime = target; } catch { /* metadata just loaded */ }
+                    const target = isUpcoming
+                      ? clip.sourceStart
+                      : dipBlackHold === "outgoing"
+                        ? Math.max(clip.sourceStart, clip.sourceEnd - 0.001)
+                        : getTimelineTransitionSourceTime(clip, activeTransitions, playhead, item.durationSeconds);
+                    try { event.currentTarget.currentTime = target; } catch { /* wait for metadata */ }
+                    if (isUpcoming) {
+                      event.currentTarget.pause();
+                      return;
+                    }
                     if (holdTransitionFrame) {
                       heldTransitionClipIdsRef.current.add(clip.id);
                       event.currentTarget.pause();
@@ -3968,6 +4017,7 @@ export default function App() {
                   opacity: lightLeakOpacity,
                   background: lightLeakBackground,
                   mixBlendMode: "screen",
+                  filter: "blur(8px)",
                   willChange: "opacity, background",
                 }}
               />}

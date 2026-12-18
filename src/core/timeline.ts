@@ -110,6 +110,22 @@ export const MIN_TRANSITION_DURATION_SECONDS = 0.1;
 export const MAX_TRANSITION_DURATION_SECONDS = 4;
 export const DEFAULT_TRANSITION_DURATION_SECONDS = 0.6;
 export const TRANSITION_PRELOAD_SECONDS = 0.75;
+/** Mount the next visual clip early enough for its first decoded frame to be ready. */
+export const PREVIEW_CLIP_PRELOAD_SECONDS = 1.5;
+
+export function isClipWithinPreviewPreloadWindow(
+  clip: TimelineClip,
+  timelineTime: number,
+  preloadSeconds = PREVIEW_CLIP_PRELOAD_SECONDS,
+): boolean {
+  if (
+    !Number.isFinite(timelineTime) ||
+    !Number.isFinite(preloadSeconds) ||
+    preloadSeconds <= 0
+  ) return false;
+  const untilStart = clip.timelineStart - timelineTime;
+  return untilStart > 0 && untilStart <= preloadSeconds;
+}
 const TRANSITION_ADJACENCY_TOLERANCE_SECONDS = 0.025;
 
 /** Integer stacking order for preview layers; incoming transition frames sit above their partner. */
