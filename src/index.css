@@ -646,3 +646,26 @@
 .timeline-transition-block .transition-block-icon{font-size:12px}
 .timeline-transition-block .transition-block-duration{font-size:8px;color:#d8d0ff;pointer-events:none}
 
+
+
+.export-progress-panel{margin:16px 0 0;padding:14px 14px 12px;background:linear-gradient(145deg,#242535,#20232d);border:1px solid #3b3d50;border-radius:10px;box-shadow:inset 0 1px 0 #ffffff08,0 8px 22px #0002}
+.export-progress-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:11px}
+.export-progress-status{display:flex;align-items:center;gap:8px;color:#d9d8e7;font-size:11px;font-weight:600;letter-spacing:.1px}
+.export-progress-status-icon{display:grid;place-items:center;width:17px;height:17px;border:1.5px solid #877bf0;border-radius:50%;color:#b8adff;font-size:10px;line-height:1}
+.export-progress-panel.preparing .export-progress-status-icon,.export-progress-panel.encoding .export-progress-status-icon{border-top-color:transparent;animation:export-progress-spin .9s linear infinite}
+.export-progress-heading>strong{color:#e7e4ff;font:600 15px/1 "Space Grotesk",sans-serif;font-variant-numeric:tabular-nums}
+.export-progress-track{height:7px;width:100%;overflow:hidden;border-radius:99px;background:#11131b;border:1px solid #353849;box-shadow:inset 0 1px 2px #0008}
+.export-progress-fill{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#7869ec 0%,#9785ff 58%,#72cbd0 100%);box-shadow:0 0 10px #8e7aff55;transition:width .22s ease-out}
+.export-progress-details{display:flex;align-items:center;gap:20px;flex-wrap:wrap;margin-top:11px}
+.export-progress-details span{display:flex;align-items:center;gap:6px;color:#858b9b;font-size:10px}
+.export-progress-details small{font-size:9px;color:#737b8b}
+.export-progress-details strong{color:#d2d4df;font-size:10px;font-weight:600;font-variant-numeric:tabular-nums}
+.export-progress-panel.complete{background:linear-gradient(145deg,#202c2b,#20252c);border-color:#3b655d}
+.export-progress-panel.complete .export-progress-status-icon{border-color:#64bd9d;background:#24443d;color:#a3e5c5}
+.export-progress-panel.complete .export-progress-heading>strong{color:#9de0bd}
+.export-progress-panel.complete .export-progress-fill{background:linear-gradient(90deg,#4eae91,#89d5b3);box-shadow:0 0 10px #66cba055}
+.export-progress-panel.failed{border-color:#754747;background:linear-gradient(145deg,#342426,#242129)}
+.export-progress-panel.failed .export-progress-status-icon{border-color:#d47b7b;color:#ffaaaa}
+.export-button:disabled,.project-action:disabled,.modal-close:disabled{opacity:.55;cursor:not-allowed}
+.export-button-spinner{display:inline-block;width:11px;height:11px;margin-right:8px;vertical-align:-1px;border:1.5px solid #ffffff88;border-top-color:transparent;border-radius:50%;animation:export-progress-spin .8s linear infinite}
+@keyframes export-progress-spin{to{transform:rotate(360deg)}}
