@@ -612,8 +612,12 @@ fn format_fps(fps: f64) -> String {
     format!("{fps:.3}")
 }
 
-// Independently authored FFmpeg expression for a warm diagonal film-flare reveal.
-// It references Concat's Light Leak transition visually; no Concat shader source is copied.
+// FFmpeg equivalent of the verbatim Concat WGSL package in
+// third_party/concat-light-leak-transition/effect.wgsl.
+//
+// Concat runs this formula in its linear-light compositor. The FFmpeg
+// pipeline starts with gamma-encoded SDR gbrp, so decode both inputs with
+// the same 2.4 curve, evaluate the shader math, then encode the result once.
 fn build_light_leak_xfade_expression(warmth: f64) -> String {
     let warmth = warmth.clamp(0.0, 100.0) / 100.0;
     let mix = |a: f64, b: f64| a + (b - a) * warmth;
@@ -627,15 +631,24 @@ fn build_light_leak_xfade_expression(warmth: f64) -> String {
         mix(0.85, 0.18), mix(0.75, 0.08), mix(1.0, 0.95),
     );
     let core = "if(eq(PLANE,0),0.97,if(eq(PLANE,1),0.92,1.0))";
-    let distance = "((X/W*(W/H)+(1-Y/H)*0.45)/(W/H+0.45)-(-0.35+1.7*P))";
+    // Match the compositor's pixel-centre UVs and top-left image origin.
+    let distance = "((((X+0.5)/W)*(W/H)+(1-(Y+0.5)/H)*0.45)/(W/H+0.45)-(-0.35+1.7*P))";
+    // Original WGSL: swap = 1 - smoothstep(-0.12, 0.12, d).
+    // Thus outgoing A is weighted by smoothstep, incoming B by its inverse.
     let edge = format!("clip((({distance})+0.12)/0.24,0,1)");
-    let reveal = format!("(({edge})*({edge})*(3-2*({edge})))");
+    let smooth = format!("(({edge})*({edge})*(3-2*({edge})))");
+    let from_linear = "pow(clip(A/255,0,1),2.4)";
+    let to_linear = "pow(clip(B/255,0,1),2.4)";
+    let base = format!("(({from_linear})*({smooth})+({to_linear})*(1-({smooth})))");
     let glow = format!("exp(-({distance})*({distance})/0.02)");
     let hot_core = format!("exp(-({distance})*({distance})/0.003)");
     let trailing_fringe = format!("exp(-(({distance}+0.16)*({distance}+0.16))/0.012)");
-    format!(
-        "clip(A*({reveal})+B*(1-({reveal}))+255*sin(PI*P)*(({amber})*({glow})*0.9+({core})*({hot_core})*1.2+({fringe})*({trailing_fringe})*0.35),0,255)"
-    )
+    let bell = "sin(PI*clip(P,0,1))";
+    let flare = format!(
+        "((({amber})*({glow})*0.9+({core})*({hot_core})*1.2+({fringe})*({trailing_fringe})*0.35)*({bell}))"
+    );
+    // The Concat SDR resolve clamps the linear result before applying 1/2.4.
+    format!("255*pow(clip(({base})+({flare}),0,1),1/2.4)")
 }
 
 fn ffmpeg_xfade_transition_name(value: &str) -> Option<&'static str> {
@@ -1677,10 +1690,14 @@ mod xfade_transition_tests {
         let default = build_light_leak_xfade_expression(70.0);
         let pale = build_light_leak_xfade_expression(0.0);
         let warm = build_light_leak_xfade_expression(100.0);
-        assert!(default.contains("sin(PI*P)"));
-        assert!(default.starts_with("clip("));
+        assert!(default.contains("sin(PI*clip(P,0,1))"));
+        assert!(default.starts_with("255*pow(clip("));
+        assert!(default.contains("pow(clip(A/255,0,1),2.4)"));
+        assert!(default.contains("pow(clip(B/255,0,1),2.4)"));
         assert!(default.contains("exp("));
         assert!(default.contains("PLANE"));
+        assert!(default.contains("X+0.5"));
+        assert!(default.contains("Y+0.5"));
         assert!(pale.contains("0.920000"));
         assert!(warm.contains("0.450000"));
         assert_ne!(pale, warm);
