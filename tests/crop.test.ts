@@ -6,6 +6,7 @@ import {
   getCropObjectPosition,
   isCropTransformDefault,
   normalizeCropTransform,
+  snapCropPositionToCenter,
 } from "../src/core/crop.ts";
 
 test("uses a centered fit transform by default", () => {
@@ -15,17 +16,18 @@ test("uses a centered fit transform by default", () => {
   assert.equal(isCropTransformDefault(DEFAULT_CROP_TRANSFORM), true);
 });
 
-test("clamps zoom and crop position to safe ranges", () => {
+test("clamps zoom to 1000% and crop position to safe ranges", () => {
   assert.deepEqual(normalizeCropTransform({
     fitMode: "fill",
-    zoom: 9,
+    zoom: 20,
     positionX: -20,
     positionY: 140,
   }), {
     fitMode: "fill",
-    zoom: 3,
+    zoom: 10,
     positionX: 0,
     positionY: 100,
+    rotation: 0,
   });
 });
 
@@ -36,4 +38,42 @@ test("replaces non-finite crop values with defaults", () => {
     positionX: Number.POSITIVE_INFINITY,
     positionY: Number.NEGATIVE_INFINITY,
   }), DEFAULT_CROP_TRANSFORM);
+});
+
+
+test("supports reduced frame size and moves it within the canvas", () => {
+  const reduced = normalizeCropTransform({
+    fitMode: "fit",
+    zoom: 0.5,
+    positionX: 0,
+    positionY: 100,
+  });
+  assert.equal(reduced.zoom, 0.5);
+  assert.equal(getCropCssTransform(reduced), "translate(50.00%, -50.00%) scale(0.5)");
+});
+
+test("supports four right-angle rotations", () => {
+  assert.equal(
+    getCropCssTransform({ fitMode: "fit", zoom: 1, positionX: 50, positionY: 50, rotation: 270 }),
+    "rotate(270deg) scale(1)",
+  );
+});
+
+test("moves a full-size frame with horizontal and vertical positions", () => {
+  assert.equal(
+    getCropCssTransform({ fitMode: "fill", zoom: 1, positionX: 0, positionY: 100 }),
+    "translate(50.00%, -50.00%) scale(1)",
+  );
+  assert.equal(getCropObjectPosition({ fitMode: "fill", zoom: 1, positionX: 0, positionY: 100 }), "50% 50%");
+});
+
+test("keeps video frame zoom values up to 1000 percent", () => {
+  assert.equal(normalizeCropTransform({ zoom: 9.5 }).zoom, 9.5);
+  assert.equal(normalizeCropTransform({ zoom: 12 }).zoom, 10);
+});
+
+test("snaps video frame centers to the canvas center within the pixel threshold", () => {
+  assert.equal(snapCropPositionToCenter(50.5, 2, 1080, 8), 50);
+  assert.equal(snapCropPositionToCenter(55, 2, 1000, 8), null);
+  assert.equal(snapCropPositionToCenter(50.1, 10, 1000, 8), null);
 });

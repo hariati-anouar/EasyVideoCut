@@ -1,13 +1,17 @@
 //! Shared Tauri entry point for desktop and mobile targets.
 //! Keep platform-specific setup behind small adapters.
 
+use tauri::Emitter;
+
 mod media;
+
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+mod transcription;
 
 #[tauri::command]
 fn get_runtime_platform() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
 }
-
 
 #[tauri::command]
 async fn get_media_tools_status() -> Result<media::MediaToolsStatus, String> {
@@ -24,14 +28,18 @@ async fn get_ffmpeg_version() -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn export_crop_resize(
-    request: media::CropResizeRequest,
+async fn export_timeline(
+    app: tauri::AppHandle,
+    request: media::ExportRequest,
 ) -> Result<media::ExportResult, String> {
-    tauri::async_runtime::spawn_blocking(move || media::export_crop_resize(request))
-        .await
-        .map_err(|error| format!("Video export task failed: {error}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        media::export_timeline(request, |progress| {
+            let _ = app.emit("export-progress", progress);
+        })
+    })
+    .await
+    .map_err(|error| format!("Media export task failed: {error}"))?
 }
-
 
 #[tauri::command]
 async fn save_project_file(path: String, contents: String) -> Result<(), String> {
@@ -47,20 +55,73 @@ async fn load_project_file(path: String) -> Result<String, String> {
         .map_err(|error| format!("Project load task failed: {error}"))?
 }
 
+#[tauri::command]
+async fn save_subtitle_file(path: String, contents: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || media::save_subtitle_file(&path, &contents))
+        .await
+        .map_err(|error| format!("Subtitle save task failed: {error}"))?
+}
+
+#[tauri::command]
+async fn load_subtitle_file(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || media::load_subtitle_file(&path))
+        .await
+        .map_err(|error| format!("Subtitle load task failed: {error}"))?
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub fn run_transcription_worker_if_requested() {
+    if std::env::args_os().nth(1).is_some_and(|argument| {
+        argument == std::ffi::OsStr::new(transcription::TRANSCRIPTION_WORKER_ARGUMENT)
+    }) {
+        std::process::exit(transcription::run_worker_cli());
+    }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+pub fn run_transcription_worker_if_requested() {}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_persisted_scope::init())
+        .plugin(tauri_plugin_persisted_scope::init());
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    let builder = builder
+        .manage(transcription::TranscriptionState::default())
         .invoke_handler(tauri::generate_handler![
             get_runtime_platform,
             get_ffmpeg_version,
             get_media_tools_status,
-            export_crop_resize,
+            export_timeline,
             save_project_file,
-            load_project_file
-        ])
+            load_project_file,
+            save_subtitle_file,
+            load_subtitle_file,
+            transcription::get_transcription_models,
+            transcription::set_active_transcription_model,
+            transcription::delete_transcription_model,
+            transcription::download_transcription_model,
+            transcription::cancel_transcription_model_download,
+            transcription::transcribe_audio,
+            transcription::cancel_transcription
+        ]);
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        get_runtime_platform,
+        get_ffmpeg_version,
+        get_media_tools_status,
+        export_timeline,
+        save_project_file,
+        load_project_file,
+        save_subtitle_file,
+        load_subtitle_file
+    ]);
+
+    builder
         .run(tauri::generate_context!())
         .expect("error while running EasyVideoCut");
 }

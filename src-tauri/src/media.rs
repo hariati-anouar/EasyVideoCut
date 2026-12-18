@@ -1,27 +1,113 @@
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CropResizeRequest {
-    pub input_path: String,
+pub struct ExportRequest {
+    pub media: Vec<MediaInput>,
+    pub clips: Vec<SegmentExport>,
+    #[serde(default)]
+    pub captions: Vec<CaptionExport>,
+    #[serde(default)]
+    pub caption_styles: Vec<CaptionStyleExport>,
     pub output_path: String,
     pub width: u32,
     pub height: u32,
-    pub segments: Vec<SegmentExport>,
+    pub fps: Option<f64>,
+    pub format: String,
+    pub mode: String,
+    pub audio_format: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaInput {
+    pub id: String,
+    pub path: String,
+    pub kind: String,
+    #[serde(default)]
+    pub duration_seconds: Option<f64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SegmentExport {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub transition_to_clip_id: Option<String>,
+    #[serde(default)]
+    pub transition_type: Option<String>,
+    #[serde(default)]
+    pub transition_duration_seconds: Option<f64>,
+    #[serde(default)]
+    pub transition_warmth: Option<f64>,
+    pub media_id: String,
+    pub track_id: String,
+    #[serde(default = "default_video_track_kind")]
+    pub track_kind: String,
+    pub track_order: u32,
+    #[serde(default = "default_video_enabled")]
+    pub video_enabled: bool,
+    #[serde(default = "default_audio_enabled")]
+    pub audio_enabled: bool,
     pub source_start: f64,
     pub source_end: f64,
+    pub timeline_start: f64,
     pub fit_mode: CropFitMode,
     pub zoom: f64,
+    pub rotation_degrees: u16,
     pub position_x: f64,
     pub position_y: f64,
+    pub overlay_scale: f64,
+    pub overlay_position_x: f64,
+    pub overlay_position_y: f64,
+    #[serde(default)]
+    pub overlay_offset_x: f64,
+    #[serde(default)]
+    pub overlay_offset_y: f64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptionExport {
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+    pub style_id: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptionStyleExport {
+    pub id: String,
+    pub font_family: String,
+    pub font_size: f64,
+    pub color: String,
+    pub background_color: String,
+    pub background_opacity: f64,
+    pub outline_color: String,
+    pub outline_width: f64,
+    pub bold: bool,
+    pub italic: bool,
+    pub alignment: String,
+    pub position_y: f64,
+}
+
+fn default_video_track_kind() -> String {
+    "video".to_string()
+}
+
+fn default_video_enabled() -> bool {
+    true
+}
+fn default_audio_enabled() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -38,13 +124,27 @@ pub struct ExportResult {
     pub message: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportProgress {
+    pub phase: String,
+    pub percent: f64,
+    pub elapsed_seconds: f64,
+    pub remaining_seconds: Option<f64>,
+    pub speed: Option<String>,
+}
+
 struct FilterGraph {
     graph: String,
-    video_label: String,
+    video_label: Option<String>,
     audio_label: Option<String>,
 }
 
 const MAX_PROJECT_FILE_BYTES: usize = 5 * 1024 * 1024;
+const MAX_MEDIA_ITEMS: usize = 100;
+const MAX_TIMELINE_CLIPS: usize = 500;
+const MAX_CAPTION_CUES: usize = 10_000;
+const MAX_CAPTION_STYLES: usize = 256;
 
 pub fn save_project_file(path: &str, contents: &str) -> Result<(), String> {
     if contents.len() > MAX_PROJECT_FILE_BYTES {
@@ -60,7 +160,6 @@ pub fn load_project_file(path: &str) -> Result<String, String> {
         .canonicalize()
         .map_err(|error| format!("Could not open the project file: {error}"))?;
     validate_project_extension(&input)?;
-
     let metadata = fs::metadata(&input)
         .map_err(|error| format!("Could not inspect the project file: {error}"))?;
     if !metadata.is_file() {
@@ -69,15 +168,64 @@ pub fn load_project_file(path: &str) -> Result<String, String> {
     if metadata.len() > MAX_PROJECT_FILE_BYTES as u64 {
         return Err("The project file is too large (maximum 5 MB).".to_string());
     }
-
     fs::read_to_string(&input)
         .map_err(|error| format!("Could not read the project file as UTF-8: {error}"))
+}
+
+const MAX_SUBTITLE_FILE_BYTES: usize = 5 * 1024 * 1024;
+
+pub fn save_subtitle_file(path: &str, contents: &str) -> Result<(), String> {
+    if contents.len() > MAX_SUBTITLE_FILE_BYTES {
+        return Err("The subtitle file is too large (maximum 5 MB).".to_string());
+    }
+    let output = normalize_subtitle_file_path(path)?;
+    fs::write(&output, contents)
+        .map_err(|error| format!("Could not save the subtitle file: {error}"))
+}
+
+pub fn load_subtitle_file(path: &str) -> Result<String, String> {
+    let input = PathBuf::from(path)
+        .canonicalize()
+        .map_err(|error| format!("Could not open the subtitle file: {error}"))?;
+    validate_subtitle_extension(&input)?;
+    let metadata = fs::metadata(&input)
+        .map_err(|error| format!("Could not inspect the subtitle file: {error}"))?;
+    if !metadata.is_file() {
+        return Err("The selected subtitle path is not a file.".to_string());
+    }
+    if metadata.len() > MAX_SUBTITLE_FILE_BYTES as u64 {
+        return Err("The subtitle file is too large (maximum 5 MB).".to_string());
+    }
+    fs::read_to_string(&input)
+        .map_err(|error| format!("Could not read the subtitle file as UTF-8: {error}"))
+}
+
+fn normalize_subtitle_file_path(path: &str) -> Result<PathBuf, String> {
+    let requested = Path::new(path);
+    validate_subtitle_extension(requested)?;
+    let file_name = requested
+        .file_name()
+        .ok_or_else(|| "Choose a valid subtitle file name.".to_string())?;
+    let parent = requested
+        .parent()
+        .filter(|value| !value.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+        .canonicalize()
+        .map_err(|error| format!("Could not access the subtitle folder: {error}"))?;
+    Ok(parent.join(file_name))
+}
+
+fn validate_subtitle_extension(path: &Path) -> Result<(), String> {
+    let extension = path.extension().and_then(|value| value.to_str()).unwrap_or_default();
+    if !extension.eq_ignore_ascii_case("srt") {
+        return Err("Subtitle files must use the .srt extension.".to_string());
+    }
+    Ok(())
 }
 
 fn normalize_project_file_path(path: &str) -> Result<PathBuf, String> {
     let requested = Path::new(path);
     validate_project_extension(requested)?;
-
     let file_name = requested
         .file_name()
         .ok_or_else(|| "Choose a valid project file name.".to_string())?;
@@ -87,7 +235,6 @@ fn normalize_project_file_path(path: &str) -> Result<PathBuf, String> {
         .unwrap_or(Path::new("."))
         .canonicalize()
         .map_err(|error| format!("Could not access the project folder: {error}"))?;
-
     Ok(parent.join(file_name))
 }
 
@@ -102,7 +249,6 @@ fn validate_project_extension(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaToolsStatus {
@@ -110,16 +256,27 @@ pub struct MediaToolsStatus {
     pub ffprobe_version: String,
 }
 
+fn configure_hidden_console(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = command;
+}
+
 fn executable_version(name: &str) -> Result<String, String> {
-    let output = Command::new(name)
+    let mut command = Command::new(name);
+    configure_hidden_console(&mut command);
+    let output = command
         .arg("-version")
         .output()
         .map_err(|error| format!("{name} was not found. Install FFmpeg and FFprobe and ensure both are available on PATH. Details: {error}"))?;
-
     if !output.status.success() {
         return Err(format!("{name} was found but could not report its version."));
     }
-
     Ok(String::from_utf8_lossy(&output.stdout)
         .lines()
         .next()
@@ -135,151 +292,684 @@ pub fn media_tools_status() -> Result<MediaToolsStatus, String> {
 }
 
 pub fn ffmpeg_version() -> Result<String, String> {
-    let output = Command::new("ffmpeg")
-        .arg("-version")
-        .output()
-        .map_err(|error| {
-            format!(
-                "FFmpeg was not found. Install FFmpeg or bundle its executable with EasyVideoCut. Details: {error}"
-            )
-        })?;
-
-    if !output.status.success() {
-        return Err("FFmpeg was found but could not report its version.".to_string());
-    }
-
-    Ok(String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .next()
-        .unwrap_or("FFmpeg version information is unavailable.")
-        .to_string())
+    executable_version("ffmpeg")
 }
 
-pub fn export_crop_resize(request: CropResizeRequest) -> Result<ExportResult, String> {
+pub fn export_timeline<F>(
+    request: ExportRequest,
+    mut on_progress: F,
+) -> Result<ExportResult, String>
+where
+    F: FnMut(ExportProgress),
+{
     validate_request(&request)?;
 
-    let input = PathBuf::from(&request.input_path)
-        .canonicalize()
-        .map_err(|error| format!("Could not access the input video: {error}"))?;
-
     let output = normalized_output_path(&request.output_path)?;
-    if input == output {
-        return Err("The output file must be different from the source video.".to_string());
-    }
     if output.exists() {
         return Err("The output file already exists. Choose a new file name.".to_string());
     }
 
-    let has_audio = input_has_audio(&input)?;
-    let filter = build_filter_graph(&request.segments, request.width, request.height, has_audio);
-
-    let mut command = Command::new("ffmpeg");
-    command
-        .args(["-hide_banner", "-nostdin", "-n", "-i"])
-        .arg(&input)
-        .arg("-filter_complex")
-        .arg(&filter.graph)
-        .arg("-map")
-        .arg(&filter.video_label);
-
-    if let Some(audio_label) = &filter.audio_label {
-        command.arg("-map").arg(audio_label);
-    } else {
-        command.arg("-an");
+    let mut media = Vec::with_capacity(request.media.len());
+    for source in &request.media {
+        let canonical = PathBuf::from(&source.path)
+            .canonicalize()
+            .map_err(|error| format!("Could not access {}: {error}", source.path))?;
+        if !canonical.is_file() {
+            return Err(format!("The selected media is not a file: {}", source.path));
+        }
+        media.push(MediaInput {
+            id: source.id.clone(),
+            path: canonical.to_string_lossy().to_string(),
+            kind: source.kind.clone(),
+            duration_seconds: source.duration_seconds,
+        });
     }
 
-    let result = command
-        .args([
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "23",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-movflags",
-            "+faststart",
-        ])
-        .arg(&output)
-        .output()
+    let total_duration = request
+        .clips
+        .iter()
+        .map(|clip| clip.timeline_start + clip.source_end - clip.source_start)
+        .chain(request.captions.iter().map(|caption| caption.end))
+        .fold(0.0_f64, f64::max);
+    if !total_duration.is_finite() || total_duration <= 0.0 {
+        return Err("The timeline has no exportable duration.".to_string());
+    }
+
+    let mut audio_media_ids = HashSet::new();
+    for source in &media {
+        if source.kind != "image" && input_has_audio(Path::new(&source.path))? {
+            audio_media_ids.insert(source.id.clone());
+        }
+    }
+
+    let detected_fps = media
+        .iter()
+        .find(|source| source.kind == "video")
+        .map(|source| probe_video_fps(Path::new(&source.path)))
+        .transpose()?
+        .unwrap_or(30.0);
+    let fps = request.fps.unwrap_or(detected_fps);
+    if !fps.is_finite() || !(1.0..=240.0).contains(&fps) {
+        return Err("Export FPS must be between 1 and 240.".to_string());
+    }
+
+    let mut graph = build_filter_graph(
+        &media,
+        &request.clips,
+        request.width,
+        request.height,
+        fps,
+        total_duration,
+        &audio_media_ids,
+        request.mode == "video",
+    )?;
+    let _caption_assets = if request.mode == "video" && !request.captions.is_empty() {
+        let assets = TemporaryCaptionAssets::new()?;
+        append_caption_filters(
+            &mut graph,
+            &request.captions,
+            &request.caption_styles,
+            &assets,
+        )?;
+        Some(assets)
+    } else {
+        None
+    };
+
+    if request.mode == "audio" && graph.audio_label.is_none() {
+        return Err("There is no audio in the selected timeline to export.".to_string());
+    }
+
+    let mut command = Command::new("ffmpeg");
+    configure_hidden_console(&mut command);
+    command.args([
+        "-hide_banner", "-loglevel", "error", "-nostats", "-nostdin", "-y",
+        "-progress", "pipe:1", "-stats_period", "0.25",
+    ]);
+
+    let input_offset = 0;
+    let input_indices: HashMap<String, usize> = media
+        .iter()
+        .enumerate()
+        .map(|(index, source)| (source.id.clone(), index + input_offset))
+        .collect();
+
+    for source in &media {
+        if source.kind == "image" {
+            command
+                .args(["-loop", "1", "-framerate"])
+                .arg(format_fps(fps))
+                .arg("-t")
+                .arg(format!("{total_duration:.6}"))
+                .arg("-i")
+                .arg(&source.path);
+        } else {
+            command.arg("-i").arg(&source.path);
+        }
+    }
+
+    command.arg("-filter_complex").arg(&graph.graph);
+
+    if request.mode == "video" {
+        let video_label = graph
+            .video_label
+            .as_ref()
+            .ok_or_else(|| "No video layer is available to export.".to_string())?;
+        command.args(["-map", video_label]);
+        if let Some(audio_label) = &graph.audio_label {
+            command.args(["-map", audio_label]);
+        } else {
+            command.arg("-an");
+        }
+        add_video_codec(&mut command, &request.format)?;
+        add_video_audio_codec(&mut command, &request.format);
+        if request.fps.is_some() {
+            command.args(["-fps_mode", "cfr"]);
+        }
+    } else {
+        let audio_label = graph.audio_label.as_ref().unwrap();
+        command.args(["-map", audio_label, "-vn"]);
+        add_audio_codec(&mut command, &request.audio_format)?;
+    }
+
+    command.arg("-t").arg(format!("{total_duration:.6}")).arg(&output);
+
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|error| {
             format!(
-                "Could not start FFmpeg. Install FFmpeg or bundle its executable with EasyVideoCut. Details: {error}"
+                "Could not start FFmpeg. Install FFmpeg and FFprobe and make both available on PATH. Details: {error}"
             )
         })?;
+    let stdout = child.stdout.take()
+        .ok_or_else(|| "Could not read FFmpeg export progress.".to_string())?;
+    let stderr = child.stderr.take()
+        .ok_or_else(|| "Could not capture FFmpeg error output.".to_string())?;
+    let stderr_reader = std::thread::spawn(move || {
+        let mut stderr_text = String::new();
+        let mut reader = stderr;
+        let _ = reader.read_to_string(&mut stderr_text);
+        stderr_text
+    });
 
-    if !result.status.success() {
-        let stderr = String::from_utf8_lossy(&result.stderr);
-        let detail = stderr.lines().rev().take(25).collect::<Vec<_>>();
+    let started = Instant::now();
+    on_progress(ExportProgress {
+        phase: "encoding".to_string(),
+        percent: 0.0,
+        elapsed_seconds: 0.0,
+        remaining_seconds: None,
+        speed: None,
+    });
+
+    let mut progress_fields = HashMap::new();
+    for line in BufReader::new(stdout).lines().flatten() {
+        if let Some((key, value)) = line.split_once('=') {
+            if key == "progress" {
+                let current_seconds = progress_fields
+                    .get("out_time_us")
+                    .or_else(|| progress_fields.get("out_time_ms"))
+                    .and_then(|value: &String| value.parse::<f64>().ok())
+                    .map(|microseconds| microseconds / 1_000_000.0)
+                    .or_else(|| progress_fields.get("out_time").and_then(|value| parse_ffmpeg_time(value)));
+
+                if let Some(current_seconds) = current_seconds {
+                    let percent = (current_seconds / total_duration * 100.0).clamp(0.0, 99.0);
+                    let elapsed_seconds = started.elapsed().as_secs_f64();
+                    let remaining_seconds = (percent > 0.1)
+                        .then(|| elapsed_seconds * (100.0 - percent) / percent);
+                    let speed = progress_fields.get("speed")
+                        .filter(|value| value.as_str() != "N/A")
+                        .cloned();
+                    on_progress(ExportProgress {
+                        phase: "encoding".to_string(),
+                        percent,
+                        elapsed_seconds,
+                        remaining_seconds,
+                        speed,
+                    });
+                }
+                progress_fields.clear();
+            } else {
+                progress_fields.insert(key.to_string(), value.to_string());
+            }
+        }
+    }
+
+    let status = child.wait()
+        .map_err(|error| format!("Could not wait for FFmpeg to finish: {error}"))?;
+    let stderr = stderr_reader.join().unwrap_or_default();
+
+    if !status.success() {
+        let detail = stderr.lines().rev().take(30).collect::<Vec<_>>();
+        let _ = fs::remove_file(&output);
         return Err(format!(
             "FFmpeg export failed:\n{}",
             detail.into_iter().rev().collect::<Vec<_>>().join("\n")
         ));
     }
 
+    let output_metadata = fs::metadata(&output).map_err(|error| {
+        format!("FFmpeg finished but the output file could not be verified: {error}")
+    })?;
+    if !output_metadata.is_file() || output_metadata.len() == 0 {
+        let _ = fs::remove_file(&output);
+        return Err("FFmpeg finished but produced an empty output file.".to_string());
+    }
+
     Ok(ExportResult {
         output_path: output.to_string_lossy().to_string(),
-        message: "Video exported successfully.".to_string(),
+        message: if request.mode == "audio" {
+            "Audio exported successfully.".to_string()
+        } else {
+            "Video exported successfully.".to_string()
+        },
     })
 }
 
-fn validate_request(request: &CropResizeRequest) -> Result<(), String> {
+fn parse_ffmpeg_time(value: &str) -> Option<f64> {
+    let mut parts = value.split(':');
+    let hours = parts.next()?.parse::<f64>().ok()?;
+    let minutes = parts.next()?.parse::<f64>().ok()?;
+    let seconds = parts.next()?.parse::<f64>().ok()?;
+    if parts.next().is_some() || !hours.is_finite() || !minutes.is_finite() || !seconds.is_finite() {
+        return None;
+    }
+    Some(hours * 3600.0 + minutes * 60.0 + seconds)
+}
+
+struct TemporaryCaptionAssets {
+    directory: PathBuf,
+}
+
+impl TemporaryCaptionAssets {
+    fn new() -> Result<Self, String> {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "easyvideocut-captions-{}-{nonce}",
+            std::process::id()
+        ));
+        fs::create_dir(&directory)
+            .map_err(|error| format!("Could not prepare temporary subtitle files: {error}"))?;
+        Ok(Self { directory })
+    }
+
+    fn write_text(&self, index: usize, text: &str) -> Result<PathBuf, String> {
+        let path = self.directory.join(format!("caption-{index:05}.txt"));
+        fs::write(&path, text)
+            .map_err(|error| format!("Could not prepare subtitle text for export: {error}"))?;
+        Ok(path)
+    }
+}
+
+impl Drop for TemporaryCaptionAssets {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.directory);
+    }
+}
+
+fn valid_caption_color(value: &str) -> bool {
+    value.len() == 7
+        && value.starts_with('#')
+        && value[1..].chars().all(|character| character.is_ascii_hexdigit())
+}
+
+fn escape_filter_path(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', "/")
+        .replace(':', "\\:")
+        .replace('\'', "\\'")
+        .replace(',', "\\,")
+}
+
+fn find_caption_font(style: &CaptionStyleExport) -> Result<PathBuf, String> {
+    let family = style.font_family
+        .chars()
+        .filter(|character| character.is_ascii_alphanumeric())
+        .collect::<String>();
+    let is_bold_italic = style.bold && style.italic;
+    let suffixes: Vec<String> = if is_bold_italic {
+        vec!["bi".to_string(), "BoldItalic".to_string(), "BoldOblique".to_string()]
+    } else if style.bold {
+        vec!["bd".to_string(), "Bold".to_string()]
+    } else if style.italic {
+        vec!["i".to_string(), "Italic".to_string(), "Oblique".to_string()]
+    } else {
+        vec![String::new()]
+    };
+
+    #[cfg(windows)]
+    {
+        let windows_root = std::env::var_os("WINDIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        let font_dir = windows_root.join("Fonts");
+        let mut names = Vec::new();
+        for suffix in &suffixes {
+            names.push(format!("{}{}.ttf", family, suffix));
+        }
+        if !names.iter().any(|name| name.eq_ignore_ascii_case("arial.ttf")) {
+            names.push("arial.ttf".to_string());
+        }
+        for name in names {
+            let candidate = font_dir.join(name);
+            if candidate.is_file() {
+                return Ok(candidate);
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let mut names = Vec::new();
+        for suffix in &suffixes {
+            let style_name = match suffix.as_str() {
+                "bi" | "BoldItalic" | "BoldOblique" => " Bold Italic",
+                "bd" | "Bold" => " Bold",
+                "i" | "Italic" | "Oblique" => " Italic",
+                _ => "",
+            };
+            names.push(format!("{}{}.ttf", style.font_family.trim(), style_name));
+        }
+        names.push("Arial.ttf".to_string());
+        for directory in [
+            PathBuf::from("/System/Library/Fonts/Supplemental"),
+            PathBuf::from("/System/Library/Fonts"),
+            PathBuf::from("/Library/Fonts"),
+        ] {
+            for name in &names {
+                let candidate = directory.join(name);
+                if candidate.is_file() {
+                    return Ok(candidate);
+                }
+            }
+        }
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let font_directories = [
+            PathBuf::from("/usr/share/fonts/truetype/msttcorefonts"),
+            PathBuf::from("/usr/share/fonts/truetype/liberation2"),
+            PathBuf::from("/usr/share/fonts/truetype/liberation"),
+            PathBuf::from("/usr/share/fonts/truetype/dejavu"),
+            PathBuf::from("/usr/share/fonts/truetype/noto"),
+            PathBuf::from("/usr/share/fonts/TTF"),
+            PathBuf::from("/usr/local/share/fonts"),
+        ];
+        let mut stems = vec![family, "LiberationSans".to_string(), "DejaVuSans".to_string()];
+        stems.dedup();
+        let mut names = Vec::new();
+        for stem in stems {
+            for suffix in &suffixes {
+                let mapped_suffix = match suffix.as_str() {
+                    "bi" | "BoldItalic" => "-BoldItalic",
+                    "BoldOblique" => "-BoldOblique",
+                    "bd" | "Bold" => "-Bold",
+                    "i" | "Italic" => "-Italic",
+                    "Oblique" => "-Oblique",
+                    _ => "",
+                };
+                names.push(format!("{stem}{mapped_suffix}.ttf"));
+            }
+        }
+        names.extend(["LiberationSans-Regular.ttf".to_string(), "DejaVuSans.ttf".to_string()]);
+        for directory in font_directories {
+            for name in &names {
+                let candidate = directory.join(name);
+                if candidate.is_file() {
+                    return Ok(candidate);
+                }
+            }
+        }
+    }
+
+    Err(format!(
+        "Could not find a font file for subtitle export ({}). Install Arial or DejaVu Sans and try again.",
+        style.font_family
+    ))
+}
+
+fn build_caption_drawtext_filter(
+    caption: &CaptionExport,
+    style: &CaptionStyleExport,
+    font_path: &Path,
+    text_path: &Path,
+) -> String {
+    let alignment = match style.alignment.as_str() {
+        "left" => "left",
+        "right" => "right",
+        _ => "center",
+    };
+    format!(
+        "drawtext=fontfile='{}':textfile='{}':expansion=none:fontcolor={}:fontsize={:.2}:x=(w-text_w)/2:y=h*{:.5}-text_h/2:borderw={:.0}:bordercolor={}:box=1:boxcolor={}@{:.3}:boxborderw=5|12|5|12:text_align={alignment}:fix_bounds=1:enable='between(t,{:.6},{:.6})'",
+        escape_filter_path(font_path),
+        escape_filter_path(text_path),
+        style.color,
+        style.font_size,
+        style.position_y / 100.0,
+        style.outline_width,
+        style.outline_color,
+        style.background_color,
+        style.background_opacity,
+        caption.start,
+        caption.end,
+    )
+}
+
+fn append_caption_filters(
+    graph: &mut FilterGraph,
+    captions: &[CaptionExport],
+    styles: &[CaptionStyleExport],
+    assets: &TemporaryCaptionAssets,
+) -> Result<(), String> {
+    let mut current = match graph.video_label.clone() {
+        Some(label) => label,
+        None => return Ok(()),
+    };
+    let mut font_paths: HashMap<&str, PathBuf> = HashMap::new();
+    let mut output_index = 0usize;
+
+    for caption in captions.iter().filter(|cue| !cue.text.trim().is_empty() && cue.end > cue.start) {
+        let style = styles.iter()
+            .find(|style| style.id == caption.style_id)
+            .ok_or_else(|| format!("Subtitle style '{}' is missing.", caption.style_id))?;
+        let font_path = if let Some(path) = font_paths.get(style.id.as_str()) {
+            path.clone()
+        } else {
+            let path = find_caption_font(style)?;
+            font_paths.insert(style.id.as_str(), path.clone());
+            path
+        };
+        let text_path = assets.write_text(output_index, &caption.text)?;
+        let next = format!("[burned-caption-{output_index}]");
+        let drawtext = build_caption_drawtext_filter(caption, style, &font_path, &text_path);
+        graph.graph.push(';');
+        graph.graph.push_str(&current);
+        graph.graph.push_str(&drawtext);
+        graph.graph.push_str(&next);
+        current = next;
+        output_index += 1;
+    }
+    graph.video_label = Some(current);
+    Ok(())
+}
+
+fn validate_request(request: &ExportRequest) -> Result<(), String> {
     if request.width < 2 || request.height < 2 || request.width > 8192 || request.height > 8192 {
         return Err("Export dimensions must be between 2 and 8192 pixels.".to_string());
     }
     if request.width % 2 != 0 || request.height % 2 != 0 {
-        return Err("Export width and height must be even numbers for MP4 compatibility.".to_string());
+        return Err("Export width and height must be even numbers.".to_string());
     }
-    if request.segments.is_empty() || request.segments.len() > 200 {
-        return Err("The export must contain between 1 and 200 timeline segments.".to_string());
+    if request.media.is_empty() || request.media.len() > MAX_MEDIA_ITEMS {
+        return Err(format!("The export must reference between 1 and {MAX_MEDIA_ITEMS} media files."));
     }
-    for segment in &request.segments {
-        if !segment.source_start.is_finite()
-            || !segment.source_end.is_finite()
-            || segment.source_start < 0.0
-            || segment.source_end <= segment.source_start
+    if request.clips.is_empty() || request.clips.len() > MAX_TIMELINE_CLIPS {
+        return Err(format!("The export must contain between 1 and {MAX_TIMELINE_CLIPS} timeline clips."));
+    }
+    if request.mode != "video" && request.mode != "audio" {
+        return Err("Choose either video or audio-only export.".to_string());
+    }
+    if request.mode == "video" && !["mp4", "webm", "mkv", "mov"].contains(&request.format.as_str()) {
+        return Err("Unsupported video format.".to_string());
+    }
+    if request.mode == "audio" && !["mp3", "wav", "aac"].contains(&request.audio_format.as_str()) {
+        return Err("Unsupported audio format.".to_string());
+    }
+
+    let media_ids: HashSet<&str> = request.media.iter().map(|item| item.id.as_str()).collect();
+    if media_ids.len() != request.media.len() {
+        return Err("The export contains duplicate media identifiers.".to_string());
+    }
+    for source in &request.media {
+        if !["video", "image", "audio"].contains(&source.kind.as_str()) {
+            return Err("A media item has an unsupported type.".to_string());
+        }
+        if !Path::new(&source.path).is_file() {
+            return Err(format!("The selected media file does not exist: {}", source.path));
+        }
+    }
+
+    let mut has_visual = false;
+    for clip in &request.clips {
+        if !media_ids.contains(clip.media_id.as_str()) {
+            return Err("A timeline clip references missing media.".to_string());
+        }
+        if !["video", "overlay", "audio", "caption"].contains(&clip.track_kind.as_str()) {
+            return Err("A timeline clip has an unsupported track type.".to_string());
+        }
+        if !clip.source_start.is_finite()
+            || !clip.source_end.is_finite()
+            || !clip.timeline_start.is_finite()
+            || clip.source_start < 0.0
+            || clip.source_end <= clip.source_start
+            || clip.timeline_start < 0.0
         {
-            return Err("Every timeline segment must have a valid source time range.".to_string());
+            return Err("Every timeline clip must have valid source and timeline time ranges.".to_string());
         }
-        if !segment.zoom.is_finite() || !(1.0..=3.0).contains(&segment.zoom) {
-            return Err("Crop zoom must be between 1.0 and 3.0.".to_string());
+        if !clip.zoom.is_finite() || !(0.25..=10.0).contains(&clip.zoom) {
+            return Err("Frame resize must be between 25% and 1000%.".to_string());
         }
-        if !segment.position_x.is_finite()
-            || !segment.position_y.is_finite()
-            || !(0.0..=100.0).contains(&segment.position_x)
-            || !(0.0..=100.0).contains(&segment.position_y)
+        if ![0, 90, 180, 270].contains(&clip.rotation_degrees) {
+            return Err("Rotation must be 0, 90, 180, or 270 degrees.".to_string());
+        }
+        if !clip.position_x.is_finite()
+            || !clip.position_y.is_finite()
+            || !(0.0..=100.0).contains(&clip.position_x)
+            || !(0.0..=100.0).contains(&clip.position_y)
         {
             return Err("Crop positions must be between 0 and 100.".to_string());
         }
+        if !clip.overlay_scale.is_finite()
+            || !(0.1..=10.0).contains(&clip.overlay_scale)
+            || !clip.overlay_position_x.is_finite()
+            || !clip.overlay_position_y.is_finite()
+            || !(0.0..=100.0).contains(&clip.overlay_position_x)
+            || !(0.0..=100.0).contains(&clip.overlay_position_y)
+            || !clip.overlay_offset_x.is_finite()
+            || !clip.overlay_offset_y.is_finite()
+            || clip.overlay_offset_x.abs() > 10000.0
+            || clip.overlay_offset_y.abs() > 10000.0
+        {
+            return Err("Image overlay size, position, or free offset is outside the supported range.".to_string());
+        }
+        if clip.video_enabled && request.media.iter().any(|source| source.id == clip.media_id && source.kind != "audio") {
+            has_visual = true;
+        }
+    }
+    if request.mode == "audio" && !request.captions.is_empty() {
+        return Err("Audio-only exports cannot include video captions.".to_string());
+    }
+    if request.captions.len() > MAX_CAPTION_CUES {
+        return Err(format!("The export contains more than {MAX_CAPTION_CUES} subtitle cues."));
+    }
+    if request.caption_styles.len() > MAX_CAPTION_STYLES {
+        return Err(format!("The export contains more than {MAX_CAPTION_STYLES} caption styles."));
+    }
+    let mut caption_style_ids = HashSet::new();
+    for style in &request.caption_styles {
+        if style.id.trim().is_empty()
+            || !caption_style_ids.insert(style.id.as_str())
+            || style.font_family.trim().is_empty()
+            || style.font_family.len() > 128
+            || !style.font_size.is_finite()
+            || !(1.0..=8192.0).contains(&style.font_size)
+            || !valid_caption_color(&style.color)
+            || !valid_caption_color(&style.background_color)
+            || !style.background_opacity.is_finite()
+            || !(0.0..=1.0).contains(&style.background_opacity)
+            || !valid_caption_color(&style.outline_color)
+            || !style.outline_width.is_finite()
+            || !(0.0..=512.0).contains(&style.outline_width)
+            || !matches!(style.alignment.as_str(), "left" | "center" | "right")
+            || !style.position_y.is_finite()
+            || !(0.0..=100.0).contains(&style.position_y)
+        {
+            return Err("A subtitle style contains invalid font, colour, size, or positioning values.".to_string());
+        }
+    }
+    for caption in &request.captions {
+        if !caption.start.is_finite()
+            || !caption.end.is_finite()
+            || caption.start < 0.0
+            || caption.end <= caption.start
+            || caption.text.trim().is_empty()
+            || caption.text.len() > 16 * 1024
+            || !caption_style_ids.contains(caption.style_id.as_str())
+        {
+            return Err("A subtitle cue contains invalid timing, text, or a missing style.".to_string());
+        }
     }
 
-    if !Path::new(&request.input_path).is_file() {
-        return Err("The selected input video does not exist or is not a file.".to_string());
+    let mut incoming_transition_targets = HashSet::new();
+    for clip in &request.clips {
+        match clip.transition_to_clip_id.as_deref() {
+            Some(target_id) => {
+                if clip.id.is_empty() || !incoming_transition_targets.insert(target_id.to_string()) {
+                    return Err("Every transition must have a unique source and destination clip.".to_string());
+                }
+                if !matches!(clip.transition_type.as_deref(), Some(
+                    "dip-black" | "cross-dissolve" |
+                    "wipe-left" | "wipe-right" | "wipe-up" | "wipe-down" |
+                    "slide-left" | "slide-right" | "slide-up" | "slide-down" |
+                    "circle-open" | "zoom-in" | "light-leak"
+                )) {
+                    return Err("A transition has an unsupported type.".to_string());
+                }
+                let duration = clip.transition_duration_seconds
+                    .ok_or_else(|| "A transition is missing its duration.".to_string())?;
+                if !duration.is_finite() || !(0.1..=4.0).contains(&duration) {
+                    return Err("Transition duration must be between 0.1 and 4 seconds.".to_string());
+                }
+                if clip.transition_type.as_deref() == Some("light-leak") {
+                    let warmth = clip.transition_warmth.unwrap_or(70.0);
+                    if !warmth.is_finite() || !(0.0..=100.0).contains(&warmth) {
+                        return Err("Light Leak warmth must be between 0 and 100.".to_string());
+                    }
+                }
+                let target = request.clips.iter().find(|candidate| candidate.id == target_id)
+                    .ok_or_else(|| "A transition references a missing next clip.".to_string())?;
+                if target.id.is_empty()
+                    || target.track_id != clip.track_id
+                    || target.track_kind != clip.track_kind
+                    || !["video", "overlay"].contains(&clip.track_kind.as_str())
+                    || (clip.source_end - clip.source_start) < duration / 2.0
+                    || (target.source_end - target.source_start) < duration / 2.0
+                    || (clip.timeline_start + clip.source_end - clip.source_start - target.timeline_start).abs() > 0.025
+                {
+                    return Err("A transition must connect adjacent visual clips on the same track.".to_string());
+                }
+                let next_on_track = request.clips.iter()
+                    .filter(|candidate| candidate.track_id == clip.track_id && candidate.id != clip.id)
+                    .filter(|candidate| candidate.timeline_start >= clip.timeline_start)
+                    .min_by(|a, b| a.timeline_start.total_cmp(&b.timeline_start));
+                if next_on_track.map(|candidate| candidate.id.as_str()) != Some(target_id) {
+                    return Err("A transition must connect neighboring clips on the same track.".to_string());
+                }
+            }
+            None if clip.transition_type.is_some() || clip.transition_duration_seconds.is_some() || clip.transition_warmth.is_some() => {
+                return Err("A transition is missing its destination clip.".to_string());
+            }
+            None => {}
+        }
+    }
+    for clip in &request.clips {
+        let incoming_duration = request.clips.iter()
+            .find(|candidate| candidate.transition_to_clip_id.as_deref() == Some(clip.id.as_str()))
+            .and_then(|candidate| candidate.transition_duration_seconds)
+            .unwrap_or_default();
+        let outgoing_duration = clip.transition_duration_seconds.unwrap_or_default();
+        if (incoming_duration + outgoing_duration) / 2.0 > clip.source_end - clip.source_start + 0.000001 {
+            return Err("Incoming and outgoing transitions overlap inside a clip.".to_string());
+        }
+    }
+
+    if request.mode == "video" && !has_visual {
+        return Err("Add at least one video or image clip before exporting a video.".to_string());
     }
 
     let output = Path::new(&request.output_path);
-    let extension = output
-        .extension()
-        .and_then(|value| value.to_str())
-        .unwrap_or_default();
-
-    if !extension.eq_ignore_ascii_case("mp4") {
-        return Err("The output file must use the .mp4 extension.".to_string());
+    let extension = output.extension().and_then(|value| value.to_str()).unwrap_or_default();
+    let expected = if request.mode == "audio" {
+        request.audio_format.as_str()
+    } else {
+        request.format.as_str()
+    };
+    if !extension.eq_ignore_ascii_case(expected) {
+        return Err(format!("The output file must use the .{expected} extension."));
     }
     if output.file_name().is_none() {
         return Err("Choose a valid output file path.".to_string());
     }
-
     let parent = output.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or(Path::new("."));
     if !parent.is_dir() {
         return Err("The output folder does not exist.".to_string());
     }
-
     Ok(())
 }
 
@@ -292,124 +982,501 @@ fn normalized_output_path(path: &str) -> Result<PathBuf, String> {
     let parent = parent
         .canonicalize()
         .map_err(|error| format!("Could not access the output folder: {error}"))?;
-
     Ok(parent.join(file_name))
 }
 
 fn input_has_audio(input: &Path) -> Result<bool, String> {
-    let output = Command::new("ffprobe")
+    let mut command = Command::new("ffprobe");
+    configure_hidden_console(&mut command);
+    let output = command
         .args([
-            "-v",
-            "error",
-            "-select_streams",
-            "a:0",
-            "-show_entries",
-            "stream=index",
-            "-of",
-            "csv=p=0",
+            "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index",
+            "-of", "csv=p=0",
         ])
         .arg(input)
         .output()
-        .map_err(|error| {
-            format!(
-                "FFprobe was not found. Install the full FFmpeg package (including ffprobe). Details: {error}"
-            )
-        })?;
-
+        .map_err(|error| format!("FFprobe was not found. Install FFmpeg with ffprobe. Details: {error}"))?;
     if !output.status.success() {
-        return Err("FFprobe could not inspect the selected video.".to_string());
+        return Err("FFprobe could not inspect a selected media file.".to_string());
     }
-
     Ok(!String::from_utf8_lossy(&output.stdout).trim().is_empty())
 }
 
-fn build_filter_graph(
-    segments: &[SegmentExport],
+fn probe_video_fps(input: &Path) -> Result<f64, String> {
+    let mut command = Command::new("ffprobe");
+    configure_hidden_console(&mut command);
+    let output = command
+        .args([
+            "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=avg_frame_rate,r_frame_rate",
+            "-of", "default=noprint_wrappers=1:nokey=1",
+        ])
+        .arg(input)
+        .output()
+        .map_err(|error| format!("FFprobe could not read the source frame rate: {error}"))?;
+    if !output.status.success() {
+        return Err("FFprobe could not read the source frame rate.".to_string());
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    for line in text.lines() {
+        if let Some(rate) = parse_frame_rate(line.trim()) {
+            if (1.0..=240.0).contains(&rate) {
+                return Ok(rate);
+            }
+        }
+    }
+    Ok(30.0)
+}
+
+fn parse_frame_rate(value: &str) -> Option<f64> {
+    let (numerator, denominator) = value.split_once('/')?;
+    let numerator: f64 = numerator.parse().ok()?;
+    let denominator: f64 = denominator.parse().ok()?;
+    if denominator == 0.0 { return None; }
+    let rate = numerator / denominator;
+    rate.is_finite().then_some(rate)
+}
+
+fn format_fps(fps: f64) -> String {
+    format!("{fps:.3}")
+}
+
+// FFmpeg equivalent of the Concat WGSL transition. Intermediate values are
+// cached with AVExpr's st()/ld() registers: recalculating the same distance and
+// Gaussian terms several times per pixel made exports needlessly expensive.
+// The 0.40 feather is intentionally wider than the source shader's 0.24 edge
+// for a softer reveal, while the flare colour and motion follow the source.
+fn build_light_leak_overlay_filter(
     width: u32,
     height: u32,
-    has_audio: bool,
-) -> FilterGraph {
-    let mut filters = Vec::new();
+    fps: f64,
+    duration: f64,
+    warmth: f64,
+) -> String {
+    // Build a small transparent flare texture once per frame, then move it
+    // across the image with FFmpeg's fast overlay filter. This avoids running
+    // exp()/pow() for every output pixel in a custom xfade expression.
+    let overlay_width = (width / 2).max(64).min(width);
+    let band_width = ((overlay_width as f64 * 0.30).round() as u32)
+        .max(2)
+        .min(overlay_width);
+    let core_width = ((overlay_width as f64 * 0.055).round() as u32)
+        .max(2)
+        .min(overlay_width);
+    let band_x = (overlay_width - band_width) / 2;
+    let core_x = (overlay_width - core_width) / 2;
+    let blur_sigma = (f64::from(height) * 0.05).clamp(4.0, 54.0);
 
-    for (index, segment) in segments.iter().enumerate() {
-        let crop_filter = build_video_filter(segment, width, height);
+    let warmth = warmth.clamp(0.0, 100.0) / 100.0;
+    let green = (255.0 * (0.92 - 0.47 * warmth)).round() as u8;
+    let blue = (255.0 * (0.80 - 0.68 * warmth)).round() as u8;
+    let amber = format!("#ff{green:02x}{blue:02x}");
+    let amber_opacity = 0.22 + 0.18 * warmth;
+    let core_opacity = 0.10 + 0.14 * warmth;
+
+    format!(
+        "color=c=black@0.0:s={overlay_width}x{height}:r={}:d={duration:.6},format=rgba,\
+         drawbox=x={band_x}:y=0:w={band_width}:h={height}:color={amber}@{amber_opacity:.3}:t=fill:replace=1,\
+         drawbox=x={core_x}:y=0:w={core_width}:h={height}:color=white@{core_opacity:.3}:t=fill:replace=1,\
+         gblur=sigma={blur_sigma:.2}:steps=2,format=rgba",
+        format_fps(fps)
+    )
+}
+
+fn ffmpeg_xfade_transition_name(value: &str) -> Option<&'static str> {
+    match value {
+        "wipe-left" => Some("wipeleft"),
+        "wipe-right" => Some("wiperight"),
+        "wipe-up" => Some("wipeup"),
+        "wipe-down" => Some("wipedown"),
+        "slide-left" => Some("slideleft"),
+        "slide-right" => Some("slideright"),
+        "slide-up" => Some("slideup"),
+        "slide-down" => Some("slidedown"),
+        "circle-open" => Some("circleopen"),
+        "zoom-in" => Some("zoomin"),
+        "light-leak" => Some("smoothleft"),
+        _ => None,
+    }
+}
+
+fn append_xfade_clip_overlay(
+    filters: &mut Vec<String>,
+    base_label: &str,
+    clip: &SegmentExport,
+    source: &MediaInput,
+    input_index: usize,
+    layer_index: usize,
+    width: u32,
+    height: u32,
+    trim_start: f64,
+    trim_end: f64,
+    start_padding: f64,
+    stop_padding: f64,
+    overlay_start: f64,
+    overlay_end: f64,
+) -> String {
+    let padding = match (start_padding > 0.000001, stop_padding > 0.000001) {
+        (true, true) => format!(
+            "tpad=start_mode=clone:start_duration={start_padding:.6}:stop_mode=clone:stop_duration={stop_padding:.6},"
+        ),
+        (true, false) => format!("tpad=start_mode=clone:start_duration={start_padding:.6},"),
+        (false, true) => format!("tpad=stop_mode=clone:stop_duration={stop_padding:.6},"),
+        (false, false) => String::new(),
+    };
+    let layer = format!("[xfade-layer{layer_index}]");
+    let output = format!("[xfade-composite{layer_index}]");
+    let transform = if source.kind == "image" {
+        build_image_overlay_filter(clip, width, height)
+    } else {
+        build_video_filter(clip, width, height)
+    };
+    filters.push(format!(
+        "[{input_index}:v:0]trim=start={trim_start:.6}:end={trim_end:.6},{padding}setpts=PTS-STARTPTS+{overlay_start:.6}/TB,{transform},format=rgba{layer}"
+    ));
+    if source.kind == "image" {
         filters.push(format!(
-            "[0:v:0]trim=start={:.6}:end={:.6},setpts=PTS-STARTPTS,{}[v{index}]",
-            segment.source_start, segment.source_end, crop_filter
+            "{base_label}{layer}overlay=x=(main_w-overlay_w)*{:.4}+main_w*{:.4}:y=(main_h-overlay_h)*{:.4}+main_h*{:.4}:format=auto:eof_action=pass:shortest=0:enable='between(t,{overlay_start:.6},{overlay_end:.6})'{output}",
+            clip.overlay_position_x / 100.0,
+            clip.overlay_offset_x / 100.0,
+            clip.overlay_position_y / 100.0,
+            clip.overlay_offset_y / 100.0
         ));
-
-        if has_audio {
-            filters.push(format!(
-                "[0:a:0]atrim=start={:.6}:end={:.6},asetpts=PTS-STARTPTS[a{index}]",
-                segment.source_start, segment.source_end
-            ));
-        }
-    }
-
-    if segments.len() == 1 {
-        return FilterGraph {
-            graph: filters.join(";"),
-            video_label: "[v0]".to_string(),
-            audio_label: has_audio.then(|| "[a0]".to_string()),
-        };
-    }
-
-    let mut concat_inputs = String::new();
-    for index in 0..segments.len() {
-        concat_inputs.push_str(&format!("[v{index}]"));
-        if has_audio {
-            concat_inputs.push_str(&format!("[a{index}]"));
-        }
-    }
-
-    if has_audio {
-        filters.push(format!(
-            "{concat_inputs}concat=n={}:v=1:a=1[vout][aout]",
-            segments.len()
-        ));
-        FilterGraph {
-            graph: filters.join(";"),
-            video_label: "[vout]".to_string(),
-            audio_label: Some("[aout]".to_string()),
-        }
     } else {
         filters.push(format!(
-            "{concat_inputs}concat=n={}:v=1:a=0[vout]",
-            segments.len()
+            "{base_label}{layer}overlay=0:0:format=auto:eof_action=pass:shortest=0:enable='between(t,{overlay_start:.6},{overlay_end:.6})'{output}"
         ));
-        FilterGraph {
-            graph: filters.join(";"),
-            video_label: "[vout]".to_string(),
-            audio_label: None,
+    }
+    output
+}
+
+fn build_filter_graph(
+    media: &[MediaInput],
+    clips: &[SegmentExport],
+    width: u32,
+    height: u32,
+    fps: f64,
+    total_duration: f64,
+    audio_media_ids: &HashSet<String>,
+    include_video: bool,
+) -> Result<FilterGraph, String> {
+    let mut filters = Vec::new();
+    let input_indices: HashMap<&str, usize> = media
+        .iter()
+        .enumerate()
+        .map(|(index, source)| (source.id.as_str(), index))
+        .collect();
+    let mut video_label = None;
+    let mut audio_label = None;
+
+    if include_video {
+        filters.push(format!(
+            "color=c=black:s={}x{}:r={}:d={}[base]",
+            width, height, format_fps(fps), total_duration
+        ));
+        let mut visual_clips: Vec<&SegmentExport> = clips.iter().filter(|clip| {
+            clip.video_enabled &&
+                clip.track_kind != "audio" &&
+                media.iter().any(|source| source.id == clip.media_id && source.kind != "audio")
+        }).collect();
+        visual_clips.sort_by(|a, b| a.track_order.cmp(&b.track_order).then_with(|| a.timeline_start.total_cmp(&b.timeline_start)));
+
+        let mut current = "[base]".to_string();
+        let mut index = 0usize;
+        while index < visual_clips.len() {
+            let clip = visual_clips[index];
+            let source = media.iter().find(|source| source.id == clip.media_id)
+                .ok_or_else(|| "A timeline clip references missing media.".to_string())?;
+            let input_index = *input_indices.get(source.id.as_str()).unwrap();
+            let duration = clip.source_end - clip.source_start;
+
+            if let (Some(target_id), Some(xfade_name)) = (
+                clip.transition_to_clip_id.as_deref(),
+                clip.transition_type.as_deref().and_then(ffmpeg_xfade_transition_name),
+            ) {
+                let incoming = visual_clips.get(index + 1).copied()
+                    .filter(|candidate| candidate.id == target_id)
+                    .ok_or_else(|| "An FFmpeg transition must connect the next visual clip on its track.".to_string())?;
+                let incoming_source = media.iter().find(|item| item.id == incoming.media_id)
+                    .ok_or_else(|| "An FFmpeg transition references missing media.".to_string())?;
+                let incoming_input_index = *input_indices.get(incoming_source.id.as_str()).unwrap();
+                let transition_duration = clip.transition_duration_seconds.unwrap_or_default();
+                let half = transition_duration / 2.0;
+                let cut = incoming.timeline_start;
+                let transition_start = cut - half;
+                let transition_end = cut + half;
+
+                // A preceding transition may already have composited this clip.
+                let outgoing_is_already_composited = clips.iter().any(|candidate|
+                    candidate.transition_to_clip_id.as_deref() == Some(clip.id.as_str())
+                );
+                let base_a = format!("[xfade-base-a{index}]");
+                let base_b = format!("[xfade-base-b{index}]");
+                filters.push(format!("{current}split=2{base_a}{base_b}"));
+                let composite_a = if outgoing_is_already_composited {
+                    base_a
+                } else {
+                    let media_duration = source.duration_seconds
+                        .filter(|value| value.is_finite() && *value >= 0.0);
+                    let available_after = media_duration
+                        .map(|value| (value - clip.source_end).max(0.0))
+                        .unwrap_or(0.0);
+                    let extension = half.min(available_after);
+                    append_xfade_clip_overlay(
+                        &mut filters, &base_a, clip, source, input_index, index * 2,
+                        width, height, clip.source_start, clip.source_end + extension,
+                        0.0, half - extension, clip.timeline_start, transition_end,
+                    )
+                };
+                let incoming_extension = half.min(incoming.source_start.max(0.0));
+                let composite_b = append_xfade_clip_overlay(
+                    &mut filters, &base_b, incoming, incoming_source, incoming_input_index, index * 2 + 1,
+                    width, height,
+                    (incoming.source_start - incoming_extension).max(0.0),
+                    incoming.source_end,
+                    half - incoming_extension, 0.0,
+                    transition_start,
+                    incoming.timeline_start + (incoming.source_end - incoming.source_start),
+                );
+                let next = format!("[xfade-output{index}]");
+                if clip.transition_type.as_deref() == Some("light-leak") {
+                    let light_base = format!("[light-leak-base{index}]");
+                    let light_overlay = format!("[light-leak-overlay{index}]");
+                    let warmth = clip.transition_warmth.unwrap_or(70.0);
+                    filters.push(format!(
+                        "{composite_a}{composite_b}xfade=transition=smoothleft:duration={transition_duration:.6}:offset={transition_start:.6}{light_base}"
+                    ));
+                    filters.push(format!(
+                        "{}{light_overlay}",
+                        build_light_leak_overlay_filter(
+                            width, height, fps, transition_duration, warmth,
+                        )
+                    ));
+                    filters.push(format!(
+                        "{light_base}{light_overlay}overlay=x='-overlay_w+(main_w+overlay_w)*clip((t-{transition_start:.6})/{transition_duration:.6},0,1)':y=0:format=auto:eof_action=pass:shortest=0:enable='between(t,{transition_start:.6},{transition_end:.6})'{next}"
+                    ));
+                } else {
+                    filters.push(format!(
+                        "{composite_a}{composite_b}xfade=transition={xfade_name}:duration={transition_duration:.6}:offset={transition_start:.6}{next}"
+                    ));
+                }
+                current = next;
+                index += 2;
+                continue;
+            }
+
+            // A dissolve overlaps the two clip layers without moving either edit point.
+            // Clone the edge frames only when the source has no extra handles available.
+            let incoming_duration = clips.iter()
+                .find(|candidate| {
+                    candidate.transition_to_clip_id.as_deref() == Some(clip.id.as_str())
+                        && candidate.transition_type.as_deref() == Some("cross-dissolve")
+                })
+                .and_then(|candidate| candidate.transition_duration_seconds)
+                .unwrap_or_default();
+            let incoming_half = incoming_duration / 2.0;
+            let outgoing_half = if clip.transition_type.as_deref() == Some("cross-dissolve") {
+                clip.transition_duration_seconds.unwrap_or_default() / 2.0
+            } else {
+                0.0
+            };
+            let media_duration = source.duration_seconds
+                .filter(|value| value.is_finite() && *value >= 0.0);
+            // Real footage from the source handle is always preferred, including for
+            // split clips of one source (their handle is the neighbouring footage).
+            let incoming_source_extension = incoming_half.min(clip.source_start.max(0.0));
+            let incoming_padding = (incoming_half - incoming_source_extension).max(0.0);
+            let available_after_source = media_duration
+                .map(|value| (value - clip.source_end).max(0.0))
+                .unwrap_or(0.0);
+            let outgoing_source_extension = outgoing_half.min(available_after_source);
+            let outgoing_padding = (outgoing_half - outgoing_source_extension).max(0.0);
+            let source_trim_start = (clip.source_start - incoming_source_extension).max(0.0);
+            let source_trim_end = clip.source_end + outgoing_source_extension;
+            let overlay_start = clip.timeline_start - incoming_half;
+            let overlay_end = clip.timeline_start + duration + outgoing_half;
+            let padding = match (incoming_padding > 0.0, outgoing_padding > 0.0) {
+                (true, true) => format!(
+                    "tpad=start_mode=clone:start_duration={incoming_padding:.6}:stop_mode=clone:stop_duration={outgoing_padding:.6},"
+                ),
+                (true, false) => format!(
+                    "tpad=start_mode=clone:start_duration={incoming_padding:.6},"
+                ),
+                (false, true) => format!(
+                    "tpad=stop_mode=clone:stop_duration={outgoing_padding:.6},"
+                ),
+                (false, false) => String::new(),
+            };
+            let alpha_fade = if incoming_duration > 0.0 {
+                format!(",fade=t=in:st={overlay_start:.6}:d={incoming_duration:.6}:alpha=1")
+            } else {
+                String::new()
+            };
+            let next = format!("[composite{index}]");
+            if source.kind == "image" {
+                let image_filter = build_image_overlay_filter(clip, width, height);
+                filters.push(format!(
+                    "[{input_index}:v:0]trim=start={source_trim_start:.6}:end={source_trim_end:.6},{padding}setpts=PTS-STARTPTS+{overlay_start:.6}/TB,{image_filter},format=rgba{alpha_fade}[v{index}]"
+                ));
+                filters.push(format!(
+                    "{current}[v{index}]overlay=x=(main_w-overlay_w)*{:.4}+main_w*{:.4}:y=(main_h-overlay_h)*{:.4}+main_h*{:.4}:format=auto:eof_action=pass:shortest=0:enable='between(t,{overlay_start:.6},{overlay_end:.6})'{next}",
+                    clip.overlay_position_x / 100.0,
+                    clip.overlay_offset_x / 100.0,
+                    clip.overlay_position_y / 100.0,
+                    clip.overlay_offset_y / 100.0
+                ));
+            } else {
+                let crop = build_video_filter(clip, width, height);
+                filters.push(format!(
+                    "[{input_index}:v:0]trim=start={source_trim_start:.6}:end={source_trim_end:.6},{padding}setpts=PTS-STARTPTS+{overlay_start:.6}/TB,{crop},format=rgba{alpha_fade}[v{index}]"
+                ));
+                filters.push(format!(
+                    "{current}[v{index}]overlay=0:0:format=auto:eof_action=pass:shortest=0:enable='between(t,{overlay_start:.6},{overlay_end:.6})'{next}"
+                ));
+            }
+            current = next;
+            index += 1;
         }
+        if visual_clips.is_empty() {
+            video_label = Some("[base]".to_string());
+        } else {
+            let mut composite = current;
+            let mut transition_sources: Vec<&SegmentExport> = clips.iter()
+                .filter(|clip| {
+                    clip.video_enabled
+                        && clip.transition_to_clip_id.is_some()
+                        && clip.transition_type.as_deref() == Some("dip-black")
+                })
+                .filter(|clip| {
+                    match clip.transition_to_clip_id.as_deref() {
+                        Some(target_id) => clips.iter().any(|target| target.id == target_id && target.video_enabled),
+                        None => false,
+                    }
+                })
+                .collect();
+            transition_sources.sort_by(|a, b| a.timeline_start.total_cmp(&b.timeline_start));
+            for (index, outgoing) in transition_sources.iter().enumerate() {
+                let target_id = outgoing.transition_to_clip_id.as_deref().unwrap();
+                let target = clips.iter().find(|clip| clip.id == target_id)
+                    .ok_or_else(|| "A transition references a missing next clip.".to_string())?;
+                let total = outgoing.transition_duration_seconds.unwrap_or_default();
+                let half = total / 2.0;
+                let cut = target.timeline_start;
+                let start = cut - half;
+                let mask = format!("[transition-mask{index}]");
+                let next = format!("[transitioned{index}]");
+                filters.push(format!(
+                    "color=c=black:s={}x{}:r={}:d={total_duration:.6},format=rgba,fade=t=in:st={start:.6}:d={half:.6}:alpha=1,fade=t=out:st={cut:.6}:d={half:.6}:alpha=1{mask}",
+                    width, height, format_fps(fps)
+                ));
+                filters.push(format!(
+                    "{composite}{mask}overlay=0:0:format=auto:eof_action=pass:shortest=0{next}"
+                ));
+                composite = next;
+            }
+            filters.push(format!("{composite}null[vout]"));
+            video_label = Some("[vout]".to_string());
+            debug_assert!(visual_clips.len() <= MAX_TIMELINE_CLIPS);
+        }
+    }
+
+    let mut audio_clips: Vec<(usize, &SegmentExport)> = clips
+        .iter()
+        .filter(|clip| {
+            clip.audio_enabled &&
+                (audio_media_ids.contains(&clip.media_id) || clip.track_kind == "audio")
+        })
+        .enumerate()
+        .collect();
+    audio_clips.sort_by(|a, b| a.1.track_order.cmp(&b.1.track_order).then_with(|| a.1.timeline_start.total_cmp(&b.1.timeline_start)));
+    let mut audio_labels = Vec::new();
+    for (index, (_, clip)) in audio_clips.iter().enumerate() {
+        let source_index = *input_indices.get(clip.media_id.as_str())
+            .ok_or_else(|| "An audio clip references missing media.".to_string())?;
+        let delay_ms = (clip.timeline_start * 1000.0).round() as u64;
+        filters.push(format!(
+            "[{source_index}:a:0]atrim=start={:.6}:end={:.6},asetpts=PTS-STARTPTS,adelay={delay_ms}:all=1[a{index}]",
+            clip.source_start, clip.source_end
+        ));
+        audio_labels.push(format!("[a{index}]"));
+    }
+    if !audio_labels.is_empty() {
+        let joined = audio_labels.join("");
+        filters.push(format!(
+            "{joined}amix=inputs={}:duration=longest:dropout_transition=0:normalize=0,atrim=duration={total_duration:.6}[aout]",
+            audio_labels.len()
+        ));
+        audio_label = Some("[aout]".to_string());
+    }
+
+    Ok(FilterGraph {
+        graph: filters.join(";"),
+        video_label,
+        audio_label,
+    })
+}
+
+fn push_rotation_filter(filters: &mut Vec<String>, rotation_degrees: u16) {
+    match rotation_degrees {
+        90 => filters.push("transpose=clock".to_string()),
+        180 => {
+            filters.push("hflip".to_string());
+            filters.push("vflip".to_string());
+        }
+        270 => filters.push("transpose=cclock".to_string()),
+        _ => {}
     }
 }
 
 fn build_video_filter(segment: &SegmentExport, width: u32, height: u32) -> String {
-    let scaled_width = even_scaled_dimension(width, segment.zoom);
-    let scaled_height = even_scaled_dimension(height, segment.zoom);
-    let aspect_rule = match segment.fit_mode {
-        CropFitMode::Fit => "decrease",
-        CropFitMode::Fill => "increase",
+    let zoom = match segment.fit_mode {
+        CropFitMode::Fit => segment.zoom.min(1.0),
+        CropFitMode::Fill => segment.zoom.max(1.0),
     };
+    let mut filters = Vec::new();
+    push_rotation_filter(&mut filters, segment.rotation_degrees);
 
-    let mut filters = vec![format!(
-        "scale=w={scaled_width}:h={scaled_height}:force_original_aspect_ratio={aspect_rule}"
-    )];
-
-    if matches!(segment.fit_mode, CropFitMode::Fit) {
+    if matches!(segment.fit_mode, CropFitMode::Fill) {
+        // Crop the requested viewport in source pixels before scaling it to the
+        // canvas. This keeps 1000% zoom from allocating a 10x output-sized frame.
+        let aspect = f64::from(width) / f64::from(height);
+        let crop_width = format!("trunc(min(iw,ih*{aspect:.6})/{zoom:.6}/2)*2");
+        let crop_height = format!("trunc(min(ih,iw/{aspect:.6})/{zoom:.6}/2)*2");
         filters.push(format!(
-            "pad={scaled_width}:{scaled_height}:(ow-iw)/2:(oh-ih)/2:color=black"
+            "crop=w='{crop_width}':h='{crop_height}':x=(iw-ow)*{:.4}:y=(ih-oh)*{:.4}",
+            segment.position_x / 100.0,
+            segment.position_y / 100.0
+        ));
+        filters.push(format!("scale={width}:{height}"));
+    } else {
+        let scaled_width = even_scaled_dimension(width, zoom);
+        let scaled_height = even_scaled_dimension(height, zoom);
+        let padded_width = width.saturating_mul(2);
+        let padded_height = height.saturating_mul(2);
+        filters.push(format!(
+            "scale=w={scaled_width}:h={scaled_height}:force_original_aspect_ratio=decrease"
+        ));
+        filters.push(format!(
+            "pad=w='max(iw,{padded_width})':h='max(ih,{padded_height})':x=(ow-iw)/2:y=(oh-ih)/2:color=black"
+        ));
+        filters.push(format!(
+            "crop={width}:{height}:x=(in_w-out_w)*{:.4}:y=(in_h-out_h)*{:.4}",
+            segment.position_x / 100.0,
+            segment.position_y / 100.0
         ));
     }
 
-    filters.push(format!(
-        "crop={width}:{height}:(in_w-out_w)*{:.4}:(in_h-out_h)*{:.4}",
-        segment.position_x / 100.0,
-        segment.position_y / 100.0
-    ));
     filters.push("setsar=1".to_string());
+    filters.join(",")
+}
 
+fn build_image_overlay_filter(segment: &SegmentExport, width: u32, height: u32) -> String {
+    let box_width = even_scaled_dimension(width, segment.overlay_scale);
+    let box_height = even_scaled_dimension(height, segment.overlay_scale);
+    let mut filters = Vec::new();
+    push_rotation_filter(&mut filters, segment.rotation_degrees);
+    filters.push(format!(
+        "scale=w={box_width}:h={box_height}:force_original_aspect_ratio=decrease,pad={box_width}:{box_height}:(ow-iw)/2:(oh-ih)/2:color=black@0,format=rgba"
+    ));
     filters.join(",")
 }
 
@@ -418,29 +1485,159 @@ fn even_scaled_dimension(value: u32, zoom: f64) -> u32 {
     (scaled.saturating_add(1)) & !1
 }
 
+fn add_video_codec(command: &mut Command, format: &str) -> Result<(), String> {
+    match format {
+        "mp4" => { command.args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"]); }
+        "webm" => { command.args(["-c:v", "libvpx-vp9", "-crf", "32", "-b:v", "0", "-deadline", "good", "-cpu-used", "4", "-pix_fmt", "yuv420p"]); }
+        "mkv" => { command.args(["-c:v", "ffv1", "-level", "3", "-g", "1", "-pix_fmt", "yuv444p"]); }
+        "mov" => { command.args(["-c:v", "prores_ks", "-profile:v", "2", "-pix_fmt", "yuv422p10le"]); }
+        _ => return Err("Unsupported video format.".to_string()),
+    }
+    Ok(())
+}
+
+fn add_video_audio_codec(command: &mut Command, format: &str) {
+    match format {
+        "webm" => { command.args(["-c:a", "libopus", "-b:a", "192k"]); }
+        "mkv" => { command.args(["-c:a", "flac"]); }
+        "mov" => { command.args(["-c:a", "pcm_s16le"]); }
+        _ => { command.args(["-c:a", "aac", "-b:a", "192k"]); }
+    }
+    if format == "mp4" {
+        command.args(["-movflags", "+faststart"]);
+    }
+}
+
+fn add_audio_codec(command: &mut Command, format: &str) -> Result<(), String> {
+    match format {
+        "mp3" => { command.args(["-c:a", "libmp3lame", "-q:a", "2"]); }
+        "wav" => { command.args(["-c:a", "pcm_s16le"]); }
+        "aac" => { command.args(["-c:a", "aac", "-b:a", "192k"]); }
+        _ => return Err("Unsupported audio format.".to_string()),
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn segment() -> SegmentExport {
-        SegmentExport {
-            source_start: 0.0,
-            source_end: 5.0,
-            fit_mode: CropFitMode::Fill,
-            zoom: 1.0,
-            position_x: 50.0,
-            position_y: 50.0,
+    fn media(kind: &str) -> MediaInput {
+        MediaInput {
+            id: "source-1".to_string(),
+            path: "source.mp4".to_string(),
+            kind: kind.to_string(),
+            duration_seconds: Some(100.0),
         }
     }
 
-    fn request() -> CropResizeRequest {
-        CropResizeRequest {
-            input_path: "input.mp4".to_string(),
-            output_path: "output.mp4".to_string(),
-            width: 1080,
-            height: 1920,
-            segments: vec![segment()],
+    fn segment() -> SegmentExport {
+        SegmentExport {
+            id: "test-clip".to_string(),
+            transition_to_clip_id: None,
+            transition_type: None,
+            transition_duration_seconds: None,
+            transition_warmth: None,
+            media_id: "source-1".to_string(),
+            track_id: "video-1".to_string(),
+            track_kind: "video".to_string(),
+            track_order: 0,
+            video_enabled: true,
+            audio_enabled: true,
+            source_start: 0.0,
+            source_end: 5.0,
+            timeline_start: 0.0,
+            fit_mode: CropFitMode::Fill,
+            zoom: 1.0,
+            rotation_degrees: 0,
+            position_x: 50.0,
+            position_y: 50.0,
+            overlay_scale: 0.35,
+            overlay_position_x: 50.0,
+            overlay_position_y: 50.0,
+            overlay_offset_x: 0.0,
+            overlay_offset_y: 0.0,
         }
+    }
+
+    #[test]
+    fn drawtext_caption_filter_keeps_timing_style_and_alignment() {
+        let caption = CaptionExport {
+            start: 1.25,
+            end: 2.75,
+            text: "Hello\nworld".to_string(),
+            style_id: "classic".to_string(),
+        };
+        let style = CaptionStyleExport {
+            id: "classic".to_string(),
+            font_family: "Arial".to_string(),
+            font_size: 96.0,
+            color: "#ffffff".to_string(),
+            background_color: "#000000".to_string(),
+            background_opacity: 0.42,
+            outline_color: "#000000".to_string(),
+            outline_width: 4.0,
+            bold: true,
+            italic: false,
+            alignment: "center".to_string(),
+            position_y: 88.0,
+        };
+        let filter = build_caption_drawtext_filter(
+            &caption,
+            &style,
+            Path::new(r"C:\Windows\Fonts\arialbd.ttf"),
+            Path::new(r"C:\Temp\caption.txt"),
+        );
+        assert!(filter.contains("drawtext=fontfile='C\\:/Windows/Fonts/arialbd.ttf'"));
+        assert!(filter.contains("textfile='C\\:/Temp/caption.txt'"));
+        assert!(filter.contains("fontsize=96.00"));
+        assert!(filter.contains("text_align=center"));
+        assert!(!filter.contains("text_align=MC"));
+        assert!(filter.contains("boxcolor=#000000@0.420"));
+        assert!(filter.contains("between(t,1.250000,2.750000)"));
+    }
+
+    #[test]
+    fn drawtext_uses_supported_alignment_values() {
+        let caption = CaptionExport {
+            start: 0.0,
+            end: 1.0,
+            text: "Alignment".to_string(),
+            style_id: "style".to_string(),
+        };
+        let font = Path::new("font.ttf");
+        let text = Path::new("caption.txt");
+        for (alignment, expected) in [
+            ("left", "text_align=left"),
+            ("center", "text_align=center"),
+            ("right", "text_align=right"),
+        ] {
+            let style = CaptionStyleExport {
+                id: "style".to_string(),
+                font_family: "Arial".to_string(),
+                font_size: 48.0,
+                color: "#ffffff".to_string(),
+                background_color: "#000000".to_string(),
+                background_opacity: 0.0,
+                outline_color: "#000000".to_string(),
+                outline_width: 0.0,
+                bold: false,
+                italic: false,
+                alignment: alignment.to_string(),
+                position_y: 88.0,
+            };
+            let filter = build_caption_drawtext_filter(&caption, &style, font, text);
+            assert!(filter.contains(expected), "unsupported output for {alignment}");
+            assert!(!filter.contains("text_align=M"));
+        }
+    }
+
+    #[test]
+    fn caption_filter_escapes_paths_with_special_characters() {
+        assert_eq!(
+            escape_filter_path(Path::new(r"C:\Temp\caption's,final.txt")),
+            "C\\:/Temp/caption\\'s\\,final.txt"
+        );
     }
 
     #[test]
@@ -463,79 +1660,313 @@ mod tests {
     }
 
     #[test]
-    fn fill_filter_scales_up_and_crops_to_requested_size() {
-        let filter = build_video_filter(&segment(), 1080, 1920);
-        assert!(filter.contains("force_original_aspect_ratio=increase"));
-        assert!(filter.contains("crop=1080:1920"));
+    fn crop_filter_preserves_aspect_ratio_and_output_dimensions() {
+        let filter = build_video_filter(&segment(), 1920, 1080);
+        assert!(filter.contains("crop=w='trunc(min(iw,ih*1.777778)"));
+        assert!(filter.contains("x=(iw-ow)*0.5000:y=(ih-oh)*0.5000"));
+        assert!(filter.contains("scale=1920:1080"));
         assert!(filter.ends_with("setsar=1"));
     }
 
     #[test]
-    fn fit_filter_adds_padding_before_crop() {
+    fn full_size_video_frame_can_be_positioned_with_crop_offsets() {
+        let mut value = segment();
+        value.position_x = 0.0;
+        value.position_y = 100.0;
+        let filter = build_video_filter(&value, 1920, 1080);
+        assert!(filter.contains("x=(iw-ow)*0.0000:y=(ih-oh)*1.0000"));
+        assert!(filter.contains("scale=1920:1080"));
+        assert!(filter.ends_with("setsar=1"));
+    }
+
+    #[test]
+    fn fit_filter_adds_padding_without_stretching() {
         let mut value = segment();
         value.fit_mode = CropFitMode::Fit;
         let filter = build_video_filter(&value, 1080, 1920);
         assert!(filter.contains("force_original_aspect_ratio=decrease"));
-        assert!(filter.contains("pad=1080:1920"));
+        assert!(filter.contains("pad=w='max(iw,2160)':h='max(ih,3840)'"));
+        assert!(filter.contains("crop=1080:1920"));
     }
 
     #[test]
-    fn zoom_expands_the_crop_canvas() {
+    fn image_overlay_preserves_transparency_and_uses_custom_size() {
         let mut value = segment();
-        value.zoom = 1.5;
-        let filter = build_video_filter(&value, 1080, 1920);
-        assert!(filter.contains("scale=w=1620:h=2880"));
+        value.overlay_scale = 0.25;
+        let filter = build_image_overlay_filter(&value, 1920, 1080);
+        assert!(filter.contains("pad=480:270"));
+        assert!(filter.contains("color=black@0"));
+        assert!(filter.contains("format=rgba"));
     }
 
     #[test]
-    fn concatenates_multiple_video_segments_and_audio() {
+    fn image_overlay_can_be_larger_than_the_canvas() {
+        let mut value = segment();
+        value.overlay_scale = 2.5;
+        let filter = build_image_overlay_filter(&value, 1920, 1080);
+        assert!(filter.contains("pad=4800:2700"));
+    }
+
+    #[test]
+    fn image_overlay_offsets_can_place_images_beyond_canvas_edges() {
+        let mut overlay = media("image");
+        overlay.id = "overlay-1".to_string();
+        let mut clip = segment();
+        clip.media_id = "overlay-1".to_string();
+        clip.track_id = "overlay-1".to_string();
+        clip.track_kind = "overlay".to_string();
+        clip.overlay_offset_x = -20.0;
+        clip.overlay_offset_y = 115.0;
+        let audio_ids = HashSet::new();
+        let graph = build_filter_graph(
+            &[overlay],
+            &[clip],
+            1920, 1080, 30.0, 5.0, &audio_ids, true
+        ).expect("filter graph");
+        assert!(graph.graph.contains("+main_w*-0.2000"));
+        assert!(graph.graph.contains("+main_h*1.1500"));
+    }
+
+    #[test]
+    fn filter_graph_builds_two_separate_layers() {
+        let mut second_media = media("image");
+        second_media.id = "overlay-1".to_string();
+        let mut overlay = segment();
+        overlay.media_id = "overlay-1".to_string();
+        overlay.track_id = "overlay-1".to_string();
+        overlay.track_kind = "overlay".to_string();
+        overlay.track_order = 1;
+        overlay.timeline_start = 1.0;
+        let mut audio_ids = HashSet::new();
+        audio_ids.insert("source-1".to_string());
+        let graph = build_filter_graph(
+            &[media("video"), second_media],
+            &[segment(), overlay],
+            1280, 720, 30.0, 5.0, &audio_ids, true
+        ).expect("filter graph");
+        assert!(graph.graph.contains("[0:v:0]"));
+        assert!(graph.graph.contains("[1:v:0]"));
+        assert!(graph.graph.contains("overlay=0:0"));
+        assert!(graph.graph.contains("overlay=x=(main_w-overlay_w)*0.5000+main_w*0.0000:y=(main_h-overlay_h)*0.5000+main_h*0.0000"));
+        assert!(graph.graph.contains("between(t,1.000000,6.000000)"));
+        assert_eq!(graph.video_label.as_deref(), Some("[vout]"));
+        assert!(graph.audio_label.is_some());
+    }
+
+    #[test]
+    fn filter_graph_mixes_delayed_audio_tracks() {
+        let mut audio = media("audio");
+        audio.id = "music-1".to_string();
+        let mut music_clip = segment();
+        music_clip.media_id = "music-1".to_string();
+        music_clip.track_id = "audio-1".to_string();
+        music_clip.track_kind = "audio".to_string();
+        music_clip.timeline_start = 2.5;
+        let mut audio_ids = HashSet::new();
+        audio_ids.insert("source-1".to_string());
+        audio_ids.insert("music-1".to_string());
+        let graph = build_filter_graph(
+            &[media("video"), audio],
+            &[segment(), music_clip],
+            1920, 1080, 30.0, 7.5, &audio_ids, true
+        ).expect("filter graph");
+        assert!(graph.graph.contains("adelay=2500:all=1"));
+        assert!(graph.graph.contains("amix=inputs=2"));
+    }
+
+    #[test]
+    fn hidden_video_tracks_keep_their_audio_but_skip_video_rendering() {
+        let mut hidden_video = segment();
+        hidden_video.video_enabled = false;
+        let mut audio_ids = HashSet::new();
+        audio_ids.insert("source-1".to_string());
+
+        let graph = build_filter_graph(
+            &[media("video")],
+            &[hidden_video],
+            1920, 1080, 30.0, 5.0, &audio_ids, true
+        ).expect("filter graph");
+
+        assert!(!graph.graph.contains("[0:v:0]"));
+        assert!(graph.graph.contains("[0:a:0]"));
+        assert!(graph.graph.contains("amix=inputs=1"));
+    }
+
+    #[test]
+    fn extracted_audio_is_mixed_once_without_rendering_a_second_video_layer() {
+        let muted_video = SegmentExport {
+            audio_enabled: false,
+            ..segment()
+        };
+        let mut extracted_audio = segment();
+        extracted_audio.track_id = "audio-1".to_string();
+        extracted_audio.track_kind = "audio".to_string();
+        let mut audio_ids = HashSet::new();
+        audio_ids.insert("source-1".to_string());
+
+        let graph = build_filter_graph(
+            &[media("video")],
+            &[muted_video, extracted_audio],
+            1920, 1080, 30.0, 5.0, &audio_ids, true
+        ).expect("filter graph");
+
+        assert_eq!(graph.graph.matches("[0:v:0]").count(), 1);
+        assert_eq!(graph.graph.matches("[0:a:0]").count(), 1);
+        assert!(graph.graph.contains("amix=inputs=1"));
+    }
+
+
+    #[test]
+    fn adds_a_full_frame_fade_through_black_between_adjacent_clips() {
+        let mut first = segment();
+        first.id = "first".to_string();
+        first.source_start = 0.0;
+        first.source_end = 5.0;
+        first.transition_to_clip_id = Some("second".to_string());
+        first.transition_type = Some("dip-black".to_string());
+        first.transition_duration_seconds = Some(0.6);
+
         let mut second = segment();
-        second.source_start = 8.0;
-        second.source_end = 12.0;
+        second.id = "second".to_string();
+        second.source_start = 5.0;
+        second.source_end = 10.0;
+        second.timeline_start = 5.0;
 
-        let graph = build_filter_graph(&[segment(), second], 1920, 1080, true);
-        assert!(graph.graph.contains("concat=n=2:v=1:a=1[vout][aout]"));
-        assert!(graph.graph.contains("[0:a:0]atrim=start=8.000000:end=12.000000"));
-        assert_eq!(graph.video_label, "[vout]");
-        assert_eq!(graph.audio_label.as_deref(), Some("[aout]"));
+        let graph = build_filter_graph(
+            &[media("video")],
+            &[first, second],
+            1920,
+            1080,
+            30.0,
+            10.0,
+            &HashSet::new(),
+            true,
+        ).expect("transition filter graph");
+
+        assert!(graph.graph.contains("color=c=black:s=1920x1080"));
+        assert!(graph.graph.contains("fade=t=in:st=4.700000:d=0.300000:alpha=1"));
+        assert!(graph.graph.contains("fade=t=out:st=5.000000:d=0.300000:alpha=1"));
+        assert!(graph.graph.contains("overlay=0:0:format=auto"));
+    }
+
+
+    #[test]
+    fn adds_a_cross_dissolve_by_blending_the_incoming_clip_layer() {
+        let mut first = segment();
+        first.id = "first".to_string();
+        first.source_start = 0.0;
+        first.source_end = 5.0;
+        first.transition_to_clip_id = Some("second".to_string());
+        first.transition_type = Some("cross-dissolve".to_string());
+        first.transition_duration_seconds = Some(0.6);
+
+        let mut second = segment();
+        second.id = "second".to_string();
+        second.source_start = 0.0;
+        second.source_end = 5.0;
+        second.timeline_start = 5.0;
+
+        let mut source = media("video");
+        source.duration_seconds = Some(5.0);
+        let graph = build_filter_graph(
+            &[source],
+            &[first, second],
+            1920,
+            1080,
+            30.0,
+            10.0,
+            &HashSet::new(),
+            true,
+        ).expect("cross dissolve filter graph");
+
+        assert!(graph.graph.contains("tpad=stop_mode=clone:stop_duration=0.300000"));
+        assert!(graph.graph.contains("tpad=start_mode=clone:start_duration=0.300000"));
+        assert!(graph.graph.contains("fade=t=in:st=4.700000:d=0.600000:alpha=1"));
+        assert!(graph.graph.contains("overlay=0:0:format=auto"));
+        // The black canvas is the empty-timeline background, not a dip-to-black transition.
+        assert!(!graph.graph.contains("transition-mask"));
+        assert!(!graph.graph.contains("fade=t=out"));
     }
 
     #[test]
-    fn concatenates_video_only_segments_when_source_has_no_audio() {
-        let graph = build_filter_graph(&[segment(), segment()], 1920, 1080, false);
-        assert!(graph.graph.contains("concat=n=2:v=1:a=0[vout]"));
-        assert_eq!(graph.audio_label, None);
+    fn same_source_split_dissolve_uses_real_source_handles_not_held_frames() {
+        let mut first = segment();
+        first.id = "first".to_string();
+        first.source_start = 0.0;
+        first.source_end = 5.0;
+        first.transition_to_clip_id = Some("second".to_string());
+        first.transition_type = Some("cross-dissolve".to_string());
+        first.transition_duration_seconds = Some(1.2);
+
+        let mut second = segment();
+        second.id = "second".to_string();
+        second.source_start = 5.0;
+        second.source_end = 10.0;
+        second.timeline_start = 5.0;
+
+        let mut source = media("video");
+        source.duration_seconds = Some(10.0);
+        let graph = build_filter_graph(
+            &[source],
+            &[first, second],
+            1920,
+            1080,
+            30.0,
+            10.0,
+            &HashSet::new(),
+            true,
+        ).expect("same-source cross dissolve filter graph");
+
+        // Incoming starts 0.6s early and outgoing runs 0.6s late, both on real footage.
+        assert!(graph.graph.contains("trim=start=4.400000:end=10.000000"));
+        assert!(graph.graph.contains("trim=start=0.000000:end=5.600000"));
+        assert!(!graph.graph.contains("tpad"));
+        assert!(graph.graph.contains("fade=t=in:st=4.400000:d=1.200000:alpha=1"));
+        assert!(!graph.graph.contains("transition-mask"));
+        assert!(!graph.graph.contains("fade=t=out"));
     }
 
     #[test]
-    fn rejects_empty_or_reversed_source_ranges() {
-        let mut value = request();
-        value.segments[0].source_start = 5.0;
-        value.segments[0].source_end = 5.0;
-        assert!(validate_request(&value).is_err());
-
-        value.segments[0].source_start = 6.0;
-        value.segments[0].source_end = 5.0;
-        assert!(validate_request(&value).is_err());
+    fn parses_common_frame_rate_values() {
+        assert_eq!(parse_frame_rate("30000/1001"), Some(30000.0 / 1001.0));
+        assert_eq!(parse_frame_rate("60/1"), Some(60.0));
+        assert_eq!(parse_frame_rate("0/0"), None);
     }
 
     #[test]
-    fn rejects_crop_positions_outside_the_frame() {
-        let mut value = request();
-        value.segments[0].position_x = 101.0;
-        assert!(validate_request(&value).is_err());
-
-        value.segments[0].position_x = 50.0;
-        value.segments[0].position_y = -1.0;
-        assert!(validate_request(&value).is_err());
+    fn rejects_invalid_fps_and_accepts_valid_export_request() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock should be after the Unix epoch")
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "easyvideocut-export-test-{}-{unique}", std::process::id()
+        ));
+        fs::create_dir_all(&directory).expect("test directory should be created");
+        let source_path = directory.join("source.mp4");
+        fs::write(&source_path, b"test media placeholder").expect("test source should be created");
+        let mut source = media("video");
+        source.path = source_path.to_string_lossy().to_string();
+        let mut request = ExportRequest {
+            media: vec![source],
+            clips: vec![segment()],
+            captions: Vec::new(),
+            caption_styles: Vec::new(),
+            output_path: directory.join("output.exe").to_string_lossy().to_string(),
+            width: 1920,
+            height: 1080,
+            fps: Some(500.0),
+            format: "mp4".to_string(),
+            mode: "video".to_string(),
+            audio_format: "mp3".to_string(),
+        };
+        assert!(validate_request(&request).is_err());
+        request.fps = Some(60.0);
+        request.output_path = directory.join("output.mp4").to_string_lossy().to_string();
+        assert!(validate_request(&request).is_ok());
+        fs::remove_dir_all(&directory).expect("test directory should be cleaned up");
     }
 
-    #[test]
-    fn rejects_odd_output_dimensions() {
-        let mut value = request();
-        value.width = 1081;
-        assert!(validate_request(&value).is_err());
-    }
     #[test]
     fn saves_and_loads_a_project_file() {
         let unique = std::time::SystemTime::now()
@@ -543,17 +1974,14 @@ mod tests {
             .expect("system clock should be after the Unix epoch")
             .as_nanos();
         let directory = std::env::temp_dir().join(format!(
-            "easyvideocut-project-test-{}-{unique}",
-            std::process::id()
+            "easyvideocut-project-test-{}-{unique}", std::process::id()
         ));
         fs::create_dir_all(&directory).expect("test directory should be created");
         let path = directory.join("round-trip.evc");
         let path_string = path.to_string_lossy().to_string();
         let contents = r#"{"format":"easyvideocut-project","version":1}"#;
-
         save_project_file(&path_string, contents).expect("project should be saved");
         let loaded = load_project_file(&path_string).expect("project should be loaded");
-
         assert_eq!(loaded, contents);
         fs::remove_dir_all(&directory).expect("test directory should be cleaned up");
     }
@@ -562,8 +1990,268 @@ mod tests {
     fn refuses_to_save_project_files_over_the_size_limit() {
         let contents = "x".repeat(MAX_PROJECT_FILE_BYTES + 1);
         let result = save_project_file("too-large.evc", &contents);
-
         assert!(result.unwrap_err().contains("maximum 5 MB"));
     }
+}
 
+
+#[cfg(test)]
+mod rotation_filter_tests {
+    use super::*;
+
+    fn segment() -> SegmentExport {
+        SegmentExport {
+            id: "test-clip".to_string(),
+            transition_to_clip_id: None,
+            transition_type: None,
+            transition_duration_seconds: None,
+            transition_warmth: None,
+            media_id: "source-1".to_string(),
+            track_id: "video-1".to_string(),
+            track_kind: "video".to_string(),
+            track_order: 0,
+            video_enabled: true,
+            audio_enabled: true,
+            source_start: 0.0,
+            source_end: 5.0,
+            timeline_start: 0.0,
+            fit_mode: CropFitMode::Fill,
+            zoom: 1.0,
+            rotation_degrees: 0,
+            position_x: 50.0,
+            position_y: 50.0,
+            overlay_scale: 0.35,
+            overlay_position_x: 50.0,
+            overlay_position_y: 50.0,
+            overlay_offset_x: 0.0,
+            overlay_offset_y: 0.0,
+        }
+    }
+
+    #[test]
+    fn applies_clockwise_rotation_before_video_scaling() {
+        let mut value = SegmentExport {
+            id: "test-clip".to_string(),
+            transition_to_clip_id: None,
+            transition_type: None,
+            transition_duration_seconds: None,
+            transition_warmth: None,
+            media_id: "source-1".to_string(),
+            track_id: "video-1".to_string(),
+            track_kind: "video".to_string(),
+            track_order: 0,
+            video_enabled: true,
+            audio_enabled: true,
+            source_start: 0.0,
+            source_end: 5.0,
+            timeline_start: 0.0,
+            fit_mode: CropFitMode::Fit,
+            zoom: 1.0,
+            rotation_degrees: 90,
+            position_x: 50.0,
+            position_y: 50.0,
+            overlay_scale: 0.35,
+            overlay_position_x: 50.0,
+            overlay_position_y: 50.0,
+            overlay_offset_x: 0.0,
+            overlay_offset_y: 0.0,
+        };
+        let filter = build_video_filter(&value, 1920, 1080);
+        assert!(filter.starts_with("transpose=clock,scale="));
+        value.rotation_degrees = 270;
+        assert!(build_video_filter(&value, 1920, 1080).starts_with("transpose=cclock,scale="));
+    }
+
+    #[test]
+    fn places_reduced_fit_frames_on_the_canvas_without_stretching() {
+        let mut value = SegmentExport {
+            id: "test-clip".to_string(),
+            transition_to_clip_id: None,
+            transition_type: None,
+            transition_duration_seconds: None,
+            transition_warmth: None,
+            media_id: "source-1".to_string(),
+            track_id: "video-1".to_string(),
+            track_kind: "video".to_string(),
+            track_order: 0,
+            video_enabled: true,
+            audio_enabled: true,
+            source_start: 0.0,
+            source_end: 5.0,
+            timeline_start: 0.0,
+            fit_mode: CropFitMode::Fit,
+            zoom: 0.5,
+            rotation_degrees: 0,
+            position_x: 25.0,
+            position_y: 75.0,
+            overlay_scale: 0.35,
+            overlay_position_x: 50.0,
+            overlay_position_y: 50.0,
+            overlay_offset_x: 0.0,
+            overlay_offset_y: 0.0,
+        };
+        let filter = build_video_filter(&value, 1920, 1080);
+        assert!(filter.contains("scale=w=960:h=540:force_original_aspect_ratio=decrease"));
+        assert!(filter.contains("pad=w='max(iw,3840)':h='max(ih,2160)'"));
+        assert!(filter.contains("crop=1920:1080:x=(in_w-out_w)*0.2500:y=(in_h-out_h)*0.7500"));
+    }
+
+    #[test]
+    fn supports_video_and_image_frame_scales_up_to_1000_percent() {
+        let mut value = segment();
+        value.fit_mode = CropFitMode::Fill;
+        value.zoom = 10.0;
+        let video_filter = build_video_filter(&value, 1920, 1080);
+        assert!(video_filter.contains("crop=w='trunc(min(iw,ih*1.777778)/10.000000/2)*2'"));
+        assert!(video_filter.contains("scale=1920:1080"));
+        assert!(!video_filter.contains("scale=w=19200:h=10800"));
+
+        value.overlay_scale = 10.0;
+        let image_filter = build_image_overlay_filter(&value, 1920, 1080);
+        assert!(image_filter.contains("scale=w=19200:h=10800"));
+    }
+
+    #[test]
+    fn applies_rotation_to_transparent_image_overlays() {
+        let mut value = SegmentExport {
+            id: "test-clip".to_string(),
+            transition_to_clip_id: None,
+            transition_type: None,
+            transition_duration_seconds: None,
+            transition_warmth: None,
+            media_id: "source-1".to_string(),
+            track_id: "overlay-1".to_string(),
+            track_kind: "overlay".to_string(),
+            track_order: 1,
+            video_enabled: true,
+            audio_enabled: true,
+            source_start: 0.0,
+            source_end: 5.0,
+            timeline_start: 0.0,
+            fit_mode: CropFitMode::Fit,
+            zoom: 1.0,
+            rotation_degrees: 180,
+            position_x: 50.0,
+            position_y: 50.0,
+            overlay_scale: 0.25,
+            overlay_position_x: 50.0,
+            overlay_position_y: 50.0,
+            overlay_offset_x: 0.0,
+            overlay_offset_y: 0.0,
+        };
+        let filter = build_image_overlay_filter(&value, 1920, 1080);
+        assert!(filter.starts_with("hflip,vflip,scale="));
+        assert!(filter.contains("color=black@0"));
+    }
+}
+#[cfg(test)]
+mod xfade_transition_tests {
+    use super::*;
+
+    fn test_media() -> MediaInput {
+        MediaInput {
+            id: "source".to_string(),
+            path: "source.mp4".to_string(),
+            kind: "video".to_string(),
+            duration_seconds: Some(10.0),
+        }
+    }
+
+    fn test_segment(id: &str, source_start: f64, source_end: f64, timeline_start: f64) -> SegmentExport {
+        SegmentExport {
+            id: id.to_string(),
+            transition_to_clip_id: None,
+            transition_type: None,
+            transition_duration_seconds: None,
+            transition_warmth: None,
+            media_id: "source".to_string(),
+            track_id: "video-1".to_string(),
+            track_kind: "video".to_string(),
+            track_order: 0,
+            video_enabled: true,
+            audio_enabled: true,
+            source_start,
+            source_end,
+            timeline_start,
+            fit_mode: CropFitMode::Fill,
+            zoom: 1.0,
+            rotation_degrees: 0,
+            position_x: 50.0,
+            position_y: 50.0,
+            overlay_scale: 0.35,
+            overlay_position_x: 50.0,
+            overlay_position_y: 50.0,
+            overlay_offset_x: 0.0,
+            overlay_offset_y: 0.0,
+        }
+    }
+
+    #[test]
+    fn maps_the_added_presets_to_ffmpeg_xfade_modes() {
+        let cases = [
+            ("wipe-left", "wipeleft"), ("wipe-right", "wiperight"),
+            ("wipe-up", "wipeup"), ("wipe-down", "wipedown"),
+            ("slide-left", "slideleft"), ("slide-right", "slideright"),
+            ("slide-up", "slideup"), ("slide-down", "slidedown"),
+            ("circle-open", "circleopen"), ("zoom-in", "zoomin"),
+        ];
+        for (preset, ffmpeg_name) in cases {
+            assert_eq!(ffmpeg_xfade_transition_name(preset), Some(ffmpeg_name));
+        }
+        assert_eq!(ffmpeg_xfade_transition_name("light-leak"), Some("smoothleft"));
+        assert_eq!(ffmpeg_xfade_transition_name("not-a-transition"), None);
+    }
+
+    #[test]
+    fn light_leak_overlay_uses_a_lightweight_warm_flare() {
+        let default = build_light_leak_overlay_filter(1920, 1080, 30.0, 1.2, 70.0);
+        let pale = build_light_leak_overlay_filter(1920, 1080, 30.0, 1.2, 0.0);
+        let warm = build_light_leak_overlay_filter(1920, 1080, 30.0, 1.2, 100.0);
+        assert!(default.contains("color=c=black@0.0:s=960x1080:r=30.000:d=1.200000"));
+        assert!(default.contains("drawbox="));
+        assert!(default.contains("gblur=sigma=54.00:steps=2"));
+        assert!(default.contains("#ff9753"));
+        assert!(default.contains("replace=1"));
+        assert!(!default.contains("exp("));
+        assert!(!default.contains("pow("));
+        assert!(pale.contains("#ffebcc"));
+        assert!(warm.contains("#ff731f"));
+        assert_ne!(pale, warm);
+    }
+
+    #[test]
+    fn builds_a_warmth_controlled_light_leak_filtergraph() {
+        let mut first = test_segment("first", 0.0, 5.0, 0.0);
+        first.transition_to_clip_id = Some("second".to_string());
+        first.transition_type = Some("light-leak".to_string());
+        first.transition_duration_seconds = Some(1.2);
+        first.transition_warmth = Some(70.0);
+        let second = test_segment("second", 5.0, 10.0, 5.0);
+        let graph = build_filter_graph(
+            &[test_media()], &[first, second], 1920, 1080, 30.0, 10.0,
+            &HashSet::new(), true,
+        ).expect("Light Leak filter graph");
+        assert!(graph.graph.contains("xfade=transition=smoothleft:duration=1.200000:offset=4.400000"));
+        assert!(graph.graph.contains("color=c=black@0.0:s=960x1080:r=30.000:d=1.200000"));
+        assert!(graph.graph.contains("gblur=sigma=54.00:steps=2"));
+        assert!(graph.graph.contains("overlay=x='-overlay_w+(main_w+overlay_w)*clip((t-4.400000)/1.200000,0,1)'"));
+        assert!(!graph.graph.contains("exp("));
+        assert!(!graph.graph.contains("pow("));
+    }
+
+    #[test]
+    fn builds_a_native_xfade_filtergraph_for_adjacent_clips() {
+        let mut first = test_segment("first", 0.0, 5.0, 0.0);
+        first.transition_to_clip_id = Some("second".to_string());
+        first.transition_type = Some("wipe-left".to_string());
+        first.transition_duration_seconds = Some(0.8);
+        let second = test_segment("second", 5.0, 10.0, 5.0);
+        let graph = build_filter_graph(
+            &[test_media()], &[first, second], 1920, 1080, 30.0, 10.0,
+            &HashSet::new(), true,
+        ).expect("native xfade filter graph");
+        assert!(graph.graph.contains("xfade=transition=wipeleft:duration=0.800000:offset=4.600000"));
+        assert!(graph.graph.contains("split=2"));
+        assert!(graph.graph.contains("xfade-layer"));
+    }
 }

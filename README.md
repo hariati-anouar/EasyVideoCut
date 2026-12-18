@@ -4,9 +4,11 @@
 
 EasyVideoCut is an early-stage, local-first video editor. The goal is to make the most common editing tasks approachable without the complexity of a professional editing workstation.
 
-> **Project status:** the desktop prototype can import one local video, split, trim, reorder, and delete timeline segments, undo/redo edits, adjust per-segment crop/resize settings, choose 720p or 1080p output, save and reopen a single-source `.evc` project, and export the edited segments in sequence to MP4 through FFmpeg (including audio when present). FFmpeg and FFprobe must be installed and available on PATH. Multiple source files, media relinking, export progress/cancellation, and local speech recognition are not complete yet.
+> **Current prototype:** import multiple local videos, images, and audio files; arrange video, image, audio, and subtitle items on type-locked timeline tracks; move selected groups together while preserving their relative track layout; start with one generic track that adopts the type of its first item; create additional tracks by dragging items vertically; mix enabled video and audio tracks during playback; delete tracks and their clips; trim or extend both clip edges; crop and resize clips; and save/reopen multi-source `.evc` projects. Export supports Original, 480p, 720p, 1080p, 2K, 4K, and 8K dimensions, Original/24/30/50/60/custom FPS, MP4, WebM, MKV, MOV, and audio-only MP3/WAV/AAC. FFmpeg and FFprobe must be installed and available on PATH.
 
-> **Project portability:** current project files store the absolute path to the original video. Keep the source video in the same location to reopen the project. Moving projects between computers or relocating the source media requires a future media-relinking feature.
+> **Project portability:** project files store absolute paths to imported media. Keep every source file in the same location to reopen the project. Media relinking and portable project folders are future work.
+
+> **Codec note:** the installed FFmpeg build must include the requested encoders (H.264, VP9, FFV1, ProRes, MP3, etc.). If an encoder is unavailable in that build, FFmpeg reports an export error. The application does not bundle FFmpeg yet.
 
 > **Name note:** EasyVideoCut is the current working name, not a cleared trademark. Similar names have been identified in the video-editing space. Recheck brand and domain availability before a public release.
 
@@ -18,23 +20,33 @@ EasyVideoCut is an early-stage, local-first video editor. The goal is to make th
 - **Cross-platform architecture, desktop-first delivery:** keep the core shareable while making Windows the first complete target.
 - **Small first release:** deliver a reliable core before adding transitions, effects, and advanced audio tools.
 
-## First release scope
+## Current editing workflow
 
-1. Import and preview a video.
-2. Trim, split, remove, and arrange clips on a simple timeline.
-3. Generate captions locally with selectable downloadable speech models.
-4. Crop and resize for common aspect ratios.
-5. Add basic text and subtitle styling.
-6. Export MP4 with common resolution and quality presets.
+1. Import multiple video, image, and audio files into the media library.
+2. Click an item already in the Media Library to add another instance. New projects start with one empty generic track. Its type is set by the first item placed on it; additional tracks are created by dragging an item vertically into empty space above or below a row.
+3. Zoom the timeline with the slider/buttons or hold Ctrl while scrolling the mouse wheel over the timeline; the point under the pointer stays in place. Scroll horizontally to reach later parts of long videos. Drag video, image, audio, or subtitle items horizontally to move them in time, or drop them onto a compatible track of the same type (or an unused generic track). Tracks keep the type of the first item placed on them. Dropping onto another clip inserts it and shifts following clips forward. Drag an item far enough into empty space above or below a row to create a new track.
+4. Drag the divider above the full-width timeline to resize the lower editing area: drag it up to give the timeline more room and shrink the upper preview workspace, or down to enlarge the preview. The Media Library shows image previews and video-frame thumbnails (with an audio waveform icon for audio files). Use the top workspace tabs for Media, Captions, Transitions, and Effects (the future tools are marked Soon). Drag the vertical dividers beside the Media Library or Inspector to resize either side panel. Remove an imported source from the Media Library with its trash button; this also removes all timeline clips using that source but never deletes the original file from disk. Split, trim, select, and delete individual clips. Timeline snapping is enabled by default: clips align to other clip edges and the playhead while moving or trimming, and the playhead snaps to clip edges while seeking. Use the magnet button immediately before Delete to toggle snapping. Drag a clip vertically into empty space to create a matching track above or below its current row. Empty duplicate tracks are cleaned up automatically after edits, while one base track for each media type in use remains available; populated tracks can also be deleted from their headers. Drag either edge of video, image, or audio clips to trim or extend them. Drag the playhead handle above the tracks to seek. Press Delete or Backspace to remove the selected clip; deleting a clip preserves the timing and gaps of all remaining clips. Use the Inspector or preview handles to resize and reposition visual clips. In the preview, the magnet also snaps video and image centers to the canvas horizontally, vertically, or both, with visible guide lines; image overlays can move beyond the canvas edges.
+5. Switch to **Captions** in the top bar to add individual subtitles at the playhead, edit their wording and timing in the Inspector, place subtitle blocks on dedicated caption tracks, choose a visual preset, and preview them over the video. Import or export standard `.srt` files; caption styles and the default style are saved in the `.evc` project.
+6. Use **Captions → Auto** to download a local Whisper model, mark the one you want as active, choose a spoken language, and generate subtitles from the selected video or audio clip. The initial catalog includes Tiny, Base, and Small English/multilingual models. Downloads are verified with SHA-256 and can be cancelled; the model weights are stored separately in the app data folder and are not bundled with the installer. Transcription runs locally using FFmpeg and Whisper.cpp.
+7. Save and reopen projects as `.evc` files. The original source files remain unchanged.
+6. Enable or mute sound independently for each video or audio track; enabled tracks play together during timeline preview. Export video using MP4/H.264, WebM/VP9, MKV/FFV1, or MOV/ProRes 422, or export the timeline audio as MP3, WAV, or AAC.
 
-## Technology direction
+## Export behavior
+
+- **Resolution:** Original, 480p, 720p, 1080p, 1440p (2K), 2160p (4K), or 4320p (8K).
+- **Original:** uses the first source video's dimensions when available and does not upscale low-resolution sources automatically. If the first source is below the supported Original range, the initial preset falls back to 1080p.
+- **FPS:** Original is the default; FFprobe reads the source frame rate. Optional output rates are 24, 30, 50, 60, or a custom value from 1 to 240 FPS.
+- **Aspect ratio:** resolution changes preserve the selected canvas aspect ratio; media is fitted or cropped rather than stretched.
+- **Audio-only:** mixes audio from timeline audio clips and audio streams in video clips into MP3, WAV, or AAC.
+
+## Technology
 
 - **Desktop/mobile shell:** Tauri 2.
 - **Shared application backend:** Rust.
 - **Interface:** React, TypeScript, and Vite.
-- **Video processing:** FFmpeg, integrated behind a Rust media-service boundary.
-- **Local transcription:** a provider-neutral speech-engine adapter, initially targeting whisper.cpp-compatible models.
-- **Project data:** versioned JSON `.evc` project document referencing original media. Cloud accounts are not required for the core workflow.
+- **Media processing:** FFmpeg and FFprobe, called by the Rust media service.
+- **Project data:** versioned JSON `.evc` documents that reference original local media files.
+- **Speech recognition:** Whisper.cpp models are downloaded on demand, verified, and stored locally; no audio is sent to a hosted transcription service.
 
 The Tauri application startup is shared through `src-tauri/src/lib.rs`, so future Android and iOS targets do not require a second application entry point. Platform-specific filesystem access, dialogs, packaging, and permissions stay behind adapters.
 
@@ -47,7 +59,7 @@ npm install
 npm run dev
 ```
 
-Open the local address printed by Vite. You can import one local video, preview it, split/trim/delete timeline segments, adjust per-segment crop preview settings, and save/open projects in the native desktop application.
+The browser-based importer is useful for UI development. Native project saving and FFmpeg export require the Tauri desktop application and media files selected through its native file picker.
 
 Run the platform-independent core tests:
 
@@ -64,7 +76,7 @@ npm install
 npm run tauri:dev
 ```
 
-For current MP4 export, install FFmpeg and FFprobe and make both commands available on PATH. Automatic provisioning/bundling is planned.
+Install FFmpeg and FFprobe and make both commands available on PATH. Automatic provisioning/bundling is planned.
 
 Run checks:
 
@@ -84,10 +96,10 @@ The repository includes a manual GitHub Actions workflow that builds a 64-bit Wi
 
 1. Open the repository's **Actions** tab.
 2. Select **Windows Setup**.
-3. Select **Run workflow** on the `main` branch.
+3. Select **Run workflow** on the branch you want to package.
 4. When the run succeeds, open the run page and download the `EasyVideoCut-Windows-Setup` artifact.
 
-This is a development installer, not a signed public release. The current setup does not bundle FFmpeg/FFprobe; MP4 export requires those tools to be installed and available on PATH.
+This is a development installer, not a signed public release. The setup does not bundle FFmpeg/FFprobe; install them separately and ensure the required encoders are available.
 
 ## License
 
