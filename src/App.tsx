@@ -559,8 +559,9 @@ export default function App() {
   const [timelinePixelsPerSecond, setTimelinePixelsPerSecond] = useState(TIMELINE_PIXELS_PER_SECOND);
   const [captionMarqueeRect, setCaptionMarqueeRect] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const [timelinePanelHeight, setTimelinePanelHeight] = useState(300);
-  const [mediaPanelWidth, setMediaPanelWidth] = useState(320);
-  const [inspectorPanelWidth, setInspectorPanelWidth] = useState(240);
+  // Start both side panels at their responsive maximum widths.
+  const [mediaPanelWidth, setMediaPanelWidth] = useState(480);
+  const [inspectorPanelWidth, setInspectorPanelWidth] = useState(420);
   const [transformTab, setTransformTab] = useState<"resize" | "crop">("resize");
   const [ratio, setRatio] = useState<AspectRatio>("16:9");
   const [exportSettings, setExportSettings] = useState<ExportSettings>({
@@ -1117,9 +1118,18 @@ export default function App() {
   }
   function chooseCaptionStyle(styleId: string) {
     setDefaultCaptionStyleId(styleId);
-    const ids = styleEditingScope === "selected"
-      ? new Set(selectedCaptionIds.length ? selectedCaptionIds : selectedCaptionId ? [selectedCaptionId] : [])
-      : new Set(selectedCaptionId ? [selectedCaptionId] : []);
+    // An explicit multi-selection takes priority so a preset is applied to every
+    // selected subtitle, even when the style editor is in its default "all" mode.
+    const selectedIds = selectedCaptionIds.length
+      ? selectedCaptionIds
+      : selectedCaptionId ? [selectedCaptionId] : [];
+    const ids = new Set(
+      selectedIds.length
+        ? selectedIds
+        : styleEditingScope === "all"
+          ? captionsRef.current.map((caption) => caption.id)
+          : [],
+    );
     if (ids.size) {
       commitCaptions(captionsRef.current.map((caption) => ids.has(caption.id) ? { ...caption, styleId } : caption));
     }
