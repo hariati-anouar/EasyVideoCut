@@ -4,14 +4,15 @@ type TransitionMedia = { id: string; fileName: string };
 type Preset = { type: ClipTransitionType; name: string; description: string; symbol: string; defaultDuration: number };
 type Props = {
   clips: TimelineClip[]; transitions: TimelineTransition[]; media: TransitionMedia[];
-  selectedTransitionId: string | null; durationSeconds: number;
-  onDurationChange: (value: number) => void; onSelect: (id: string) => void;
+  selectedTransitionId: string | null; durationSeconds: number; warmth: number;
+  onDurationChange: (value: number) => void; onWarmthChange: (value: number) => void; onSelect: (id: string) => void;
   onPreview: (id: string) => void; onUpdate: () => void; onRemove: (id: string) => void;
   onPresetPointerDown: (event: ReactPointerEvent<HTMLButtonElement>, type: ClipTransitionType, durationSeconds: number) => void;
 };
 const PRESETS: Preset[] = [
   {type:"dip-black",name:"Fade Through Black",description:"Fade the current shot to full black, then reveal the next shot.",symbol:"◐",defaultDuration:1.2},
   {type:"cross-dissolve",name:"Cross Dissolve",description:"Blend the outgoing shot smoothly into the incoming shot.",symbol:"◒",defaultDuration:0.8},
+  {type:"light-leak",name:"Light Leak",description:"Sweep a warm film light across the cut to reveal the next shot.",symbol:"✺",defaultDuration:1.2},
   {type:"wipe-left",name:"Wipe Left",description:"Reveal the next shot from left to right.",symbol:"◧",defaultDuration:0.8},
   {type:"wipe-right",name:"Wipe Right",description:"Reveal the next shot from right to left.",symbol:"◨",defaultDuration:0.8},
   {type:"wipe-up",name:"Wipe Up",description:"Reveal the next shot from bottom to top.",symbol:"▤",defaultDuration:0.8},
@@ -24,14 +25,14 @@ const PRESETS: Preset[] = [
   {type:"zoom-in",name:"Zoom In",description:"Push into the next shot with a smooth zoom.",symbol:"⌕",defaultDuration:0.8},
 ];
 const TRANSITION_NAMES: Record<ClipTransitionType, string> = {
-  "dip-black":"Fade Through Black", "cross-dissolve":"Cross Dissolve",
+  "dip-black":"Fade Through Black", "cross-dissolve":"Cross Dissolve", "light-leak":"Light Leak",
   "wipe-left":"Wipe Left", "wipe-right":"Wipe Right", "wipe-up":"Wipe Up", "wipe-down":"Wipe Down",
   "slide-left":"Slide Left", "slide-right":"Slide Right", "slide-up":"Slide Up", "slide-down":"Slide Down",
   "circle-open":"Circle Open", "zoom-in":"Zoom In",
 };
 const nameOf = (type: ClipTransitionType) => TRANSITION_NAMES[type];
 export default function TransitionsWorkspace({
-  clips,transitions,media,selectedTransitionId,durationSeconds,onDurationChange,onSelect,onPreview,onUpdate,onRemove,onPresetPointerDown,
+  clips,transitions,media,selectedTransitionId,durationSeconds,warmth,onDurationChange,onWarmthChange,onSelect,onPreview,onUpdate,onRemove,onPresetPointerDown,
 }: Props) {
   const items = transitions.map((transition) => {
     const from=clips.find(c=>c.id===transition.fromClipId),to=clips.find(c=>c.id===transition.toClipId);
@@ -51,15 +52,17 @@ export default function TransitionsWorkspace({
       <span className="transition-preset-copy"><strong>{preset.name}</strong><small>{preset.description}</small></span>
       <span className="transition-drag-grip" aria-hidden="true">⠿</span>
     </button>)}</div>
-    <p className="transition-description">Drag a preset onto a video track to apply it at the nearest cut between adjacent clips. Fade Through Black fades to black. Cross Dissolve blends both shots. Wipe and Slide reveal the next shot directionally, while Circle Open and Zoom In add more dynamic movement. Use Preview to watch a transition, drag its timeline block to another cut, or drag either edge to change its duration. Clips stay in place.</p>
+    <p className="transition-description">Drag a preset onto a video track to apply it at the nearest cut between adjacent clips. Fade Through Black fades to black. Cross Dissolve blends both shots. Wipe and Slide reveal the next shot directionally, while Circle Open and Zoom In add more dynamic movement. Light Leak sends a warm, bright film flare diagonally across the cut. Use Preview to watch a transition, drag its timeline block to another cut, or drag either edge to change its duration. Clips stay in place.</p>
     {selected&&<div className="inspector-section transition-controls">
       <div className="inspector-label">SELECTED TRANSITION</div><strong className="transition-selected-name">{nameOf(selected.type)}</strong>
       <span className="transition-selected-pair">{selected.fromName} → {selected.toName}</span>
       <label className="range-control"><span>Duration <strong>{durationSeconds.toFixed(2)} s</strong></span>
         <input type="range" min="0.1" max="4" step="0.05" value={durationSeconds} onChange={e=>onDurationChange(Number(e.target.value))}/></label>
+      {selected.type==="light-leak"&&<label className="range-control"><span>Warmth <strong>{Math.round(warmth)}%</strong></span>
+        <input type="range" min="0" max="100" step="1" value={warmth} onChange={e=>onWarmthChange(Number(e.target.value))}/></label>}
       <div className="transition-edit-actions">
         <button type="button" className="transition-preview-button" onClick={()=>onPreview(selected.id)}>Preview</button>
-        <button type="button" className="transition-update-button" onClick={onUpdate}>Update duration</button>
+        <button type="button" className="transition-update-button" onClick={onUpdate}>Update settings</button>
         <button type="button" className="transition-remove-button" onClick={()=>onRemove(selected.id)}>Remove</button>
       </div>
     </div>}

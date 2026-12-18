@@ -61,12 +61,13 @@ export interface TimelineClip {
 }
 
 export type ClipTransitionType =
-  | "cross-dissolve" | "dip-black"
+  | "cross-dissolve" | "dip-black" | "light-leak"
   | "wipe-left" | "wipe-right" | "wipe-up" | "wipe-down"
   | "slide-left" | "slide-right" | "slide-up" | "slide-down"
   | "circle-open" | "zoom-in";
 
 const XFADE_TRANSITION_TYPES: readonly ClipTransitionType[] = [
+  "light-leak",
   "wipe-left", "wipe-right", "wipe-up", "wipe-down",
   "slide-left", "slide-right", "slide-up", "slide-down",
   "circle-open", "zoom-in",
@@ -100,8 +101,11 @@ export interface TimelineTransition {
   toClipId: string;
   timelineStart: number;
   durationSeconds: number;
+  /** Warm colour strength for Light Leak, from 0 (pale) to 100 (amber/red). */
+  warmth?: number;
 }
 
+export const DEFAULT_LIGHT_LEAK_WARMTH = 70;
 export const MIN_TRANSITION_DURATION_SECONDS = 0.1;
 export const MAX_TRANSITION_DURATION_SECONDS = 4;
 export const DEFAULT_TRANSITION_DURATION_SECONDS = 0.6;
@@ -144,7 +148,10 @@ export function isTimelineTransition(value: unknown): value is TimelineTransitio
     transition.timelineStart >= 0 &&
     typeof transition.durationSeconds === "number" && Number.isFinite(transition.durationSeconds) &&
     transition.durationSeconds >= MIN_TRANSITION_DURATION_SECONDS &&
-    transition.durationSeconds <= MAX_TRANSITION_DURATION_SECONDS;
+    transition.durationSeconds <= MAX_TRANSITION_DURATION_SECONDS &&
+    (transition.warmth === undefined ||
+      (typeof transition.warmth === "number" && Number.isFinite(transition.warmth) &&
+        transition.warmth >= 0 && transition.warmth <= 100));
 }
 
 /** Return two selected clips in timeline order only when they touch on the same lane. */
@@ -369,6 +376,7 @@ export function createTimelineTransition(
     toClipId: to.id,
     timelineStart: Math.max(0, to.timelineStart - half),
     durationSeconds,
+    ...(type === "light-leak" ? { warmth: DEFAULT_LIGHT_LEAK_WARMTH } : {}),
   };
 }
 
@@ -400,6 +408,9 @@ export function normalizeTimelineTransitions(
       type: transition.type,
       trackId: from.trackId ?? DEFAULT_VIDEO_TRACK_ID,
       timelineStart: Math.max(0, to.timelineStart - half),
+      ...(transition.type === "light-leak"
+        ? { warmth: transition.warmth ?? DEFAULT_LIGHT_LEAK_WARMTH }
+        : {}),
     });
     outgoingHalf.set(from.id, (outgoingHalf.get(from.id) ?? 0) + half);
     incomingHalf.set(to.id, (incomingHalf.get(to.id) ?? 0) + half);
