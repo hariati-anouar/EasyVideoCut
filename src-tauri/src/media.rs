@@ -1717,7 +1717,7 @@ mod xfade_transition_tests {
         ).expect("Light Leak filter graph");
         assert!(graph.graph.contains("format=gbrp"));
         assert!(graph.graph.contains("xfade=transition=custom:duration=1.200000:offset=4.400000:expr='"));
-        assert!(graph.graph.contains("sin(PI*P)"));
+        assert!(graph.graph.contains("sin(PI*clip(P,0,1))"));
         assert!(graph.graph.contains("format=yuv420p"));
     }
 
