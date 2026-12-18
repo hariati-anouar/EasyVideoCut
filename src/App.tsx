@@ -34,6 +34,7 @@ import {
   getAdjacentClipPairAtTime,
   createTimelineTransition,
   getTimelineTransitionPreviewState,
+  getTimelineDipBlackHoldState,
   getTimelineTransitionBlackOpacity,
   getTimelineTransitionSourceTime,
   getTimelinePreviewLayerZIndex,
@@ -540,7 +541,7 @@ export default function App() {
     for (const transition of transitionTimelinePreview ?? transitions) {
       const preloadStart = transition.timelineStart - TRANSITION_PRELOAD_SECONDS;
       const end = transition.timelineStart + transition.durationSeconds;
-      if (playhead < preloadStart || playhead >= end || transition.type !== "cross-dissolve") continue;
+      if (playhead < preloadStart || playhead >= end) continue;
       previewIds.add(transition.fromClipId);
       previewIds.add(transition.toClipId);
     }
@@ -2948,8 +2949,11 @@ export default function App() {
       if (!element) continue;
       const activeTransitions = transitionTimelinePreview ?? transitionsRef.current;
       const activeTransition = getTimelineTransitionPreviewState(activeTransitions, clip.id, time);
-      const holdTransitionFrame = isTransitionSourceExhausted(clip, activeTransitions, time, item.durationSeconds);
-      const targetTime = getTimelineTransitionSourceTime(clip, activeTransitions, time, item.durationSeconds);
+      const dipBlackHold = getTimelineDipBlackHoldState(clip, activeTransitions, time);
+      const holdTransitionFrame = dipBlackHold !== null || isTransitionSourceExhausted(clip, activeTransitions, time, item.durationSeconds);
+      const targetTime = dipBlackHold === "outgoing"
+        ? Math.max(clip.sourceStart, clip.sourceEnd - 0.001)
+        : getTimelineTransitionSourceTime(clip, activeTransitions, time, item.durationSeconds);
       if (holdTransitionFrame) {
         heldTransitionClipIdsRef.current.add(clip.id);
         element.pause();
@@ -3004,8 +3008,11 @@ export default function App() {
       if (!item || !track || !element || getTimelineClipKind(clip, item) !== "video") continue;
       const activeTransitions = transitionTimelinePreview ?? transitionsRef.current;
       const activeTransition = getTimelineTransitionPreviewState(activeTransitions, clip.id, playhead);
-      const holdTransitionFrame = isTransitionSourceExhausted(clip, activeTransitions, playhead, item.durationSeconds);
-      const targetTime = getTimelineTransitionSourceTime(clip, activeTransitions, playhead, item.durationSeconds);
+      const dipBlackHold = getTimelineDipBlackHoldState(clip, activeTransitions, playhead);
+      const holdTransitionFrame = dipBlackHold !== null || isTransitionSourceExhausted(clip, activeTransitions, playhead, item.durationSeconds);
+      const targetTime = dipBlackHold === "outgoing"
+        ? Math.max(clip.sourceStart, clip.sourceEnd - 0.001)
+        : getTimelineTransitionSourceTime(clip, activeTransitions, playhead, item.durationSeconds);
       if (holdTransitionFrame) {
         heldTransitionClipIdsRef.current.add(clip.id);
         if (Math.abs(element.currentTime - targetTime) > 0.04) {
@@ -3744,7 +3751,9 @@ export default function App() {
                   ? previewTransformDraft.crop
                   : clip.crop ?? DEFAULT_CROP_TRANSFORM;
                 const trackOrder = orderedTracks.findIndex((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
-                const transitionPreview = getTimelineTransitionPreviewState(transitionTimelinePreview ?? transitions, clip.id, playhead);
+                const activeTransitions = transitionTimelinePreview ?? transitions;
+                const transitionPreview = getTimelineTransitionPreviewState(activeTransitions, clip.id, playhead);
+                const dipBlackHold = getTimelineDipBlackHoldState(clip, activeTransitions, playhead);
                 if (clipKind === "image") {
                   const overlay = previewTransformDraft?.clipId === clip.id
                     ? previewTransformDraft.overlay
@@ -3773,7 +3782,7 @@ export default function App() {
                       objectFit: "contain",
                       objectPosition: "center",
                       transform: getCropCssTransform(clipCrop),
-                      opacity: transitionPreview?.role === "incoming"
+                      opacity: dipBlackHold === "incoming" ? 0 : transitionPreview?.role === "incoming"
                         ? (readyVisualClipIds.has(clip.id) ? transitionPreview.progress : 0)
                         : undefined,
                     }}
@@ -3797,7 +3806,7 @@ export default function App() {
                     objectFit: clipCrop.fitMode === "fit" ? "contain" : "cover",
                     objectPosition: getCropObjectPosition(clipCrop),
                     transform: getCropCssTransform(clipCrop),
-                    opacity: transitionPreview?.role === "incoming"
+                    opacity: dipBlackHold === "incoming" ? 0 : transitionPreview?.role === "incoming"
                       ? (readyVisualClipIds.has(clip.id) ? transitionPreview.progress : 0)
                       : undefined,
                   }}
@@ -3812,8 +3821,11 @@ export default function App() {
                   onError={() => markVisualClipReady(clip.id, false)}
                   onLoadedMetadata={(event) => {
                     const activeTransitions = transitionTimelinePreview ?? transitionsRef.current;
-                    const holdTransitionFrame = isTransitionSourceExhausted(clip, activeTransitions, playhead, item.durationSeconds);
-                    const target = getTimelineTransitionSourceTime(clip, activeTransitions, playhead, item.durationSeconds);
+                    const dipBlackHold = getTimelineDipBlackHoldState(clip, activeTransitions, playhead);
+                    const holdTransitionFrame = dipBlackHold !== null || isTransitionSourceExhausted(clip, activeTransitions, playhead, item.durationSeconds);
+                    const target = dipBlackHold === "outgoing"
+                      ? Math.max(clip.sourceStart, clip.sourceEnd - 0.001)
+                      : getTimelineTransitionSourceTime(clip, activeTransitions, playhead, item.durationSeconds);
                     try { event.currentTarget.currentTime = target; } catch { /* metadata just loaded */ }
                     if (holdTransitionFrame) {
                       heldTransitionClipIdsRef.current.add(clip.id);

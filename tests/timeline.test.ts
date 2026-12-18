@@ -39,6 +39,7 @@ import {
   getClipTransitionPreviewState,
   getClipPreviewSourceTime,
   getTimelineTransitionPreviewState,
+  getTimelineDipBlackHoldState,
   getTimelineTransitionSourceTime,
   getTimelineTransitionBlackOpacity,
   getTimelinePreviewLayerZIndex,
@@ -142,6 +143,19 @@ test("creates, moves, and trims an independent transition timeline item", () => 
   assert.equal(normalizeTimelineTransitions([transition], [first, { ...second, timelineStart: 3.5 }, third]).length, 0);
   const blackTransition = { ...transition, type: "dip-black" as const };
   assert.equal(normalizeTimelineTransitions([blackTransition], [first, second])[0]?.type, "dip-black");
+});
+
+test("Fade Through Black preloads incoming shot and holds both edit edges", () => {
+  const first = { ...sampleClip, sourceStart: 0, sourceEnd: 3, timelineStart: 0 };
+  const second = { ...sampleClip, id: "clip-2", sourceStart: 3, sourceEnd: 6, timelineStart: 3 };
+  const transition = createTimelineTransition([first, second], "dip-black", 1.2, "transition-black");
+
+  assert.equal(getTimelineDipBlackHoldState(second, [transition], 2.1), "incoming");
+  assert.equal(getTimelineDipBlackHoldState(first, [transition], 2.1), null);
+  assert.equal(getTimelineDipBlackHoldState(second, [transition], 3), null);
+  assert.equal(getTimelineDipBlackHoldState(first, [transition], 3), "outgoing");
+  assert.equal(getTimelineDipBlackHoldState(first, [transition], 3.3), "outgoing");
+  assert.equal(getTimelineDipBlackHoldState(first, [transition], 3.7), null);
 });
 
 test("Fade Through Black preview visibly reaches full black at the cut", () => {

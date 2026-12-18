@@ -478,6 +478,28 @@ export function isTransitionSourceExhausted(
  * or overlapping dialogue at once. This matches the export, which never
  * extends audio beyond a clip's own range.
  */
+/**
+ * During a Fade Through Black preview, preload the next shot while keeping it
+ * on its first frame until the edit point. After the cut, hold the outgoing
+ * shot on its last frame while the black overlay reveals the incoming shot.
+ */
+export function getTimelineDipBlackHoldState(
+  clip: TimelineClip,
+  transitions: readonly TimelineTransition[],
+  timelineTime: number,
+): "incoming" | "outgoing" | null {
+  if (!Number.isFinite(timelineTime)) return null;
+  for (const transition of transitions) {
+    if (transition.type !== "dip-black") continue;
+    const preloadStart = transition.timelineStart - TRANSITION_PRELOAD_SECONDS;
+    const end = transition.timelineStart + transition.durationSeconds;
+    if (timelineTime < preloadStart || timelineTime >= end) continue;
+    if (clip.id === transition.toClipId && timelineTime < clip.timelineStart) return "incoming";
+    if (clip.id === transition.fromClipId && timelineTime >= getClipEnd(clip)) return "outgoing";
+  }
+  return null;
+}
+
 export function isClipAudibleAtTime(clip: TimelineClip, timelineTime: number): boolean {
   return Number.isFinite(timelineTime) &&
     timelineTime >= clip.timelineStart &&
