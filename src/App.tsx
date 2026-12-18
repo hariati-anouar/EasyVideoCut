@@ -112,6 +112,13 @@ type MediaItem = ProjectMedia & {
   thumbnailUrl?: string;
 };
 type ExportResponse = { outputPath: string; message: string };
+type ExportProgress = {
+  phase: "preparing" | "encoding" | "complete" | "failed";
+  percent: number;
+  elapsedSeconds: number;
+  remainingSeconds: number | null;
+  speed: string | null;
+};
 type RecentProject = { path: string; name: string; lastOpenedAt: string };
 type MediaToolsStatus = { ffmpegVersion: string; ffprobeVersion: string };
 type TranscriptionModelsResponse = {
@@ -211,6 +218,17 @@ const formatTime = (seconds: number) => {
   if (!Number.isFinite(seconds)) return "00:00";
   const safe = Math.max(0, seconds);
   return `${String(Math.floor(safe / 60)).padStart(2, "0")}:${String(Math.floor(safe % 60)).padStart(2, "0")}`;
+};
+const formatElapsedTime = (seconds: number | null) => {
+  if (seconds === null || !Number.isFinite(seconds)) return "Calculating…";
+  const total = Math.max(0, Math.floor(seconds));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const remainingSeconds = total % 60;
+  const two = (value: number) => String(value).padStart(2, "0");
+  return hours > 0
+    ? two(hours) + ":" + two(minutes) + ":" + two(remainingSeconds)
+    : two(minutes) + ":" + two(remainingSeconds);
 };
 const makeId = (): string => crypto.randomUUID();
 
@@ -542,6 +560,7 @@ export default function App() {
   const [transcriptionError, setTranscriptionError] = useState("");
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null);
 
   const duration = Math.max(
     getTimelineDuration(clips),
@@ -3529,6 +3548,7 @@ export default function App() {
     const filters = exportSettings.mode === "audio"
       ? [{ name: `${extension.toUpperCase()} audio`, extensions: [extension] }]
       : [{ name: `${extension.toUpperCase()} video`, extensions: [extension] }];
+    let unlistenExportProgress: (() => void) | null = null;
     try {
       const selectedPath = await save({ defaultPath: `${defaultStem}_edited.${extension}`, filters });
       if (!selectedPath) return;
@@ -3545,8 +3565,9 @@ export default function App() {
           ? exportSettings.customFps
           : Number(exportSettings.fps);
       setExporting(true);
-      setExportDialogOpen(false);
+      setExportProgress({ phase: "preparing", percent: 0, elapsedSeconds: 0, remainingSeconds: null, speed: null });
       setMessage("Exporting with FFmpeg…");
+      unlistenExportProgress = await listen<ExportProgress>("export-progress", (event) => setExportProgress(event.payload));
       const result = await invoke<ExportResponse>("export_timeline", {
         request: {
           media: usedMedia.map((item) => ({
@@ -3594,10 +3615,13 @@ export default function App() {
           audioFormat: exportSettings.audioFormat,
         },
       });
+      setExportProgress((current) => current ? { ...current, phase: "complete", percent: 100, remainingSeconds: 0, speed: null } : { phase: "complete", percent: 100, elapsedSeconds: 0, remainingSeconds: 0, speed: null });
       setMessage("Export complete: " + result.outputPath);
     } catch (error) {
+      setExportProgress((current) => current ? { ...current, phase: "failed" } : null);
       setMessage("Export failed: " + String(error));
     } finally {
+      unlistenExportProgress?.();
       setExporting(false);
     }
   }
@@ -4613,16 +4637,16 @@ export default function App() {
         <section className="export-dialog" role="dialog" aria-modal="true" aria-labelledby="export-title">
           <div className="export-dialog-header">
             <div><div className="inspector-label">OUTPUT SETTINGS</div><h2 id="export-title">Export project</h2></div>
-            <button className="modal-close" onClick={() => setExportDialogOpen(false)} aria-label="Close">×</button>
+            <button className="modal-close" onClick={() => setExportDialogOpen(false)} aria-label="Close" disabled={exporting}>×</button>
           </div>
           <label className="export-field">Export type
-            <select value={exportSettings.mode} onChange={(event) => setExportSettings((current) => ({ ...current, mode: event.target.value as ExportMode }))}>
+            <select disabled={exporting} value={exportSettings.mode} onChange={(event) => setExportSettings((current) => ({ ...current, mode: event.target.value as ExportMode }))}>
               <option value="video">Video</option><option value="audio">Audio only</option>
             </select>
           </label>
           {exportSettings.mode === "video" ? <>
             <label className="export-field">Video format
-              <select value={exportSettings.format} onChange={(event) => setExportSettings((current) => ({ ...current, format: event.target.value as ExportFormat }))}>
+              <select disabled={exporting} value={exportSettings.format} onChange={(event) => setExportSettings((current) => ({ ...current, format: event.target.value as ExportFormat }))}>
                 <option value="mp4">MP4 · H.264 · compatible</option>
                 <option value="webm">WebM · VP9 · web</option>
                 <option value="mkv">MKV · FFV1 · lossless</option>
@@ -4630,7 +4654,7 @@ export default function App() {
               </select>
             </label>
             <label className="export-field">Resolution
-              <select value={exportSettings.resolution} onChange={(event) => setExportSettings((current) => ({ ...current, resolution: event.target.value as ExportResolution }))}>
+              <select disabled={exporting} value={exportSettings.resolution} onChange={(event) => setExportSettings((current) => ({ ...current, resolution: event.target.value as ExportResolution }))}>
                 <option value="original">Original (default)</option>
                 <option value="480p">480p</option><option value="720p">720p</option>
                 <option value="1080p">1080p</option><option value="1440p">1440p (2K)</option>
@@ -4638,7 +4662,7 @@ export default function App() {
               </select>
             </label>
             <label className="export-field">Export FPS
-              <select value={exportSettings.fps} onChange={(event) => setExportSettings((current) => ({ ...current, fps: event.target.value as ExportFps }))}>
+              <select disabled={exporting} value={exportSettings.fps} onChange={(event) => setExportSettings((current) => ({ ...current, fps: event.target.value as ExportFps }))}>
                 <option value="original">Original (recommended)</option>
                 <option value="24">24 FPS</option><option value="30">30 FPS</option>
                 <option value="50">50 FPS</option><option value="60">60 FPS</option>
@@ -4646,20 +4670,46 @@ export default function App() {
               </select>
             </label>
             {exportSettings.fps === "custom" && <label className="export-field">Custom FPS
-              <input type="number" min="1" max="240" step="0.1" value={exportSettings.customFps} onChange={(event) => setExportSettings((current) => ({ ...current, customFps: Number(event.target.value) }))} />
+              <input disabled={exporting} type="number" min="1" max="240" step="0.1" value={exportSettings.customFps} onChange={(event) => setExportSettings((current) => ({ ...current, customFps: Number(event.target.value) }))} />
             </label>}
             <p className="export-note">Original keeps the first source video's dimensions and frame rate when available. Other sizes preserve the selected canvas ratio.</p>
           </> : <>
             <label className="export-field">Audio format
-              <select value={exportSettings.audioFormat} onChange={(event) => setExportSettings((current) => ({ ...current, audioFormat: event.target.value as AudioFormat }))}>
+              <select disabled={exporting} value={exportSettings.audioFormat} onChange={(event) => setExportSettings((current) => ({ ...current, audioFormat: event.target.value as AudioFormat }))}>
                 <option value="mp3">MP3</option><option value="wav">WAV</option><option value="aac">AAC</option>
               </select>
             </label>
             <p className="export-note">All enabled audio clips and the audio from video clips on the timeline are mixed into one file.</p>
           </>}
+          {(exporting || exportProgress) && <section className={"export-progress-panel " + (exportProgress?.phase ?? "preparing")} role="status" aria-live="polite">
+            <div className="export-progress-heading">
+              <span className="export-progress-status">
+                <span className="export-progress-status-icon" aria-hidden="true">{exportProgress?.phase === "complete" ? "✓" : exportProgress?.phase === "failed" ? "!" : ""}</span>
+                {exportProgress?.phase === "complete" ? "Export complete" : exportProgress?.phase === "failed" ? "Export failed" : exportProgress?.phase === "encoding" ? "Rendering your video" : "Preparing export"}
+              </span>
+              <strong>{Math.round(exportProgress?.percent ?? 0)}%</strong>
+            </div>
+            <div
+              className="export-progress-track"
+              role="progressbar"
+              aria-label="Export progress"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(exportProgress?.percent ?? 0)}
+            >
+              <span className="export-progress-fill" style={{ width: Math.max(0, Math.min(100, exportProgress?.percent ?? 0)) + "%" }} />
+            </div>
+            <div className="export-progress-details">
+              <span><small>Elapsed</small><strong>{formatElapsedTime(exportProgress?.elapsedSeconds ?? 0)}</strong></span>
+              <span><small>Remaining</small><strong>{exportProgress?.phase === "complete" ? "00:00" : formatElapsedTime(exportProgress?.remainingSeconds ?? null)}</strong></span>
+              {exportProgress?.speed && <span><small>Speed</small><strong>{exportProgress.speed}</strong></span>}
+            </div>
+          </section>}
           <div className="export-dialog-actions">
-            <button className="project-action" onClick={() => setExportDialogOpen(false)}>Cancel</button>
-            <button className="export-button" onClick={() => void startExport()} disabled={exportSettings.fps === "custom" && (!Number.isFinite(exportSettings.customFps) || exportSettings.customFps < 1 || exportSettings.customFps > 240)}>Export {exportSettings.mode === "audio" ? exportSettings.audioFormat.toUpperCase() : exportSettings.format.toUpperCase()}</button>
+            <button className="project-action" onClick={() => setExportDialogOpen(false)} disabled={exporting}>Cancel</button>
+            <button className="export-button" onClick={() => void startExport()} disabled={exporting || (exportSettings.fps === "custom" && (!Number.isFinite(exportSettings.customFps) || exportSettings.customFps < 1 || exportSettings.customFps > 240))}>
+              {exporting ? <><span className="export-button-spinner" aria-hidden="true" />Exporting…</> : exportProgress?.phase === "complete" ? "Export again" : "Export " + (exportSettings.mode === "audio" ? exportSettings.audioFormat.toUpperCase() : exportSettings.format.toUpperCase())}
+            </button>
           </div>
         </section>
       </div>}
