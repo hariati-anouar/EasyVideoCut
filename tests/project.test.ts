@@ -45,7 +45,7 @@ test("normalizes legacy mixed-media tracks and preserves extracted video audio l
 });
 
 
-test("migrates saved dip-to-black transitions to a no-black dissolve", () => {
+test("preserves saved Fade Through Black transitions when loading a project", () => {
   const project = createEmptyProject("Transition round trip", "transition-project");
   project.media = [{ id: "source", fileName: "scene.mp4", durationSeconds: 8, kind: "video", sourcePath: "C:/media/scene.mp4" }];
   project.tracks = [{ id: "video-track", name: "Video 1", kind: "video" }];
@@ -73,7 +73,7 @@ test("migrates saved dip-to-black transitions to a no-black dissolve", () => {
   assert.equal(parsed.clips[0]?.transitionOut, undefined);
   assert.deepEqual(parsed.transitions, [{
     id: "transition-first",
-    type: "cross-dissolve",
+    type: "dip-black",
     trackId: "video-track",
     fromClipId: "first",
     toClipId: "second",
