@@ -228,7 +228,6 @@ function getTransitionPreviewLayerStyle(
   state: ClipTransitionPreviewState | null,
   baseTransform: string,
   isReady: boolean,
-  aspectRatio: number,
 ): {
   opacity?: number;
   transform?: string;
@@ -251,14 +250,11 @@ function getTransitionPreviewLayerStyle(
     return style;
   }
   if (state.type === "light-leak" && state.role === "incoming") {
-    // The Concat shader reveals the incoming shot with 1 - smoothstep(-0.12, 0.12, d).
-    // The CSS mask follows that same diagonal and 0.24-wide feathered edge.
-    const centre = -0.35 + 1.7 * progress;
-    const aspect = Number.isFinite(aspectRatio) && aspectRatio > 0 ? aspectRatio : 16 / 9;
-    const angle = 90 + Math.atan2(-0.45, aspect) * 180 / Math.PI;
-    const maskStart = Math.max(0, Math.min(100, (centre - 0.20) * 100));
-    const maskEnd = Math.max(0, Math.min(100, (centre + 0.20) * 100));
-    const mask = "linear-gradient(" + angle.toFixed(3) + "deg, #000 0%, #000 " +
+    // Match the native smooth-left reveal used by the FFmpeg exporter.
+    const centre = -0.25 + 1.25 * progress;
+    const maskStart = Math.max(0, Math.min(100, (centre - 0.16) * 100));
+    const maskEnd = Math.max(0, Math.min(100, (centre + 0.16) * 100));
+    const mask = "linear-gradient(90deg, #000 0%, #000 " +
       maskStart.toFixed(3) + "%, transparent " + maskEnd.toFixed(3) + "%, transparent 100%)";
     style.maskImage = mask;
     style.WebkitMaskImage = mask;
@@ -605,13 +601,10 @@ export default function App() {
   const lightLeakProgress = activeLightLeakTransition
     ? Math.max(0, Math.min(1, (playhead - activeLightLeakTransition.timelineStart) / activeLightLeakTransition.durationSeconds))
     : 0;
-  const [previewRatioWidth, previewRatioHeight] = ratio.split(":").map(Number);
-  const previewAspectRatio = previewRatioWidth > 0 && previewRatioHeight > 0
-    ? previewRatioWidth / previewRatioHeight : 16 / 9;
   const lightLeakWarmth = (activeLightLeakTransition?.warmth ?? 70) / 100;
-  const lightLeakCentre = -35 + 170 * lightLeakProgress;
+  const lightLeakCentre = -25 + 125 * lightLeakProgress;
   const lightLeakOpacity = Math.sin(Math.PI * lightLeakProgress);
-  const lightLeakAngle = 90 + Math.atan2(-0.45, previewAspectRatio) * 180 / Math.PI;
+  const lightLeakAngle = 90;
   const lightLeakHotGreen = Math.round(255 * (0.92 * (1 - lightLeakWarmth) + 0.45 * lightLeakWarmth));
   const lightLeakHotBlue = Math.round(255 * (0.8 * (1 - lightLeakWarmth) + 0.12 * lightLeakWarmth));
   const lightLeakFringeRed = Math.round(255 * (1 - 0.05 * lightLeakWarmth));
@@ -3897,7 +3890,6 @@ export default function App() {
                   transitionPreview,
                   getCropCssTransform(clipCrop),
                   readyVisualClipIds.has(clip.id),
-                  previewAspectRatio,
                 );
                 if (clipKind === "image") {
                   const overlay = previewTransformDraft?.clipId === clip.id
@@ -4017,7 +4009,7 @@ export default function App() {
                   opacity: lightLeakOpacity,
                   background: lightLeakBackground,
                   mixBlendMode: "screen",
-                  filter: "blur(8px)",
+                  filter: "blur(14px)",
                   willChange: "opacity, background",
                 }}
               />}
