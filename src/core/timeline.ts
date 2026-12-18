@@ -421,8 +421,8 @@ export function getTimelineTransitionPreviewState(
     if (timelineTime < preloadStart || timelineTime >= end) continue;
     const progress = Math.max(0, Math.min(1,
       (timelineTime - transition.timelineStart) / transition.durationSeconds));
-    if (clipId === transition.fromClipId) return { type: "cross-dissolve", role: "outgoing", progress };
-    if (clipId === transition.toClipId) return { type: "cross-dissolve", role: "incoming", progress };
+    if (clipId === transition.fromClipId) return { type: transition.type, role: "outgoing", progress };
+    if (clipId === transition.toClipId) return { type: transition.type, role: "incoming", progress };
   }
   return null;
 }
