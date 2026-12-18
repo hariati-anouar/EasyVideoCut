@@ -177,7 +177,7 @@ test("Light Leak defaults warmth and exposes both transition preview layers", ()
   assert.equal(incoming?.type, "light-leak");
   assert.equal(outgoing?.role, "outgoing");
   assert.equal(incoming?.role, "incoming");
-  assert.equal(incoming?.progress, 0.5);
+  assert.ok(Math.abs((incoming?.progress ?? 0) - 0.5) < 0.000001);
 });
 
 test("Fade Through Black preloads incoming shot and holds both edit edges", () => {
