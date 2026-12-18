@@ -319,10 +319,7 @@ pub fn export_timeline(request: ExportRequest) -> Result<ExportResult, String> {
 
     let mut command = Command::new("ffmpeg");
     configure_hidden_console(&mut command);
-    command.args([
-        "-hide_banner", "-loglevel", "error", "-nostats", "-nostdin", "-y",
-        "-filter_complex_threads", "2",
-    ]);
+    command.args(["-hide_banner", "-loglevel", "error", "-nostats", "-nostdin", "-y"]);
 
     let input_offset = 0;
     let input_indices: HashMap<String, usize> = media
@@ -369,7 +366,6 @@ pub fn export_timeline(request: ExportRequest) -> Result<ExportResult, String> {
         add_audio_codec(&mut command, &request.audio_format)?;
     }
 
-    command.args(["-threads", "2"]);
     command.arg("-t").arg(format!("{total_duration:.6}")).arg(&output);
 
     let result = command.output().map_err(|error| {
@@ -381,10 +377,19 @@ pub fn export_timeline(request: ExportRequest) -> Result<ExportResult, String> {
     if !result.status.success() {
         let stderr = String::from_utf8_lossy(&result.stderr);
         let detail = stderr.lines().rev().take(30).collect::<Vec<_>>();
+        let _ = fs::remove_file(&output);
         return Err(format!(
             "FFmpeg export failed:\n{}",
             detail.into_iter().rev().collect::<Vec<_>>().join("\n")
         ));
+    }
+
+    let output_metadata = fs::metadata(&output).map_err(|error| {
+        format!("FFmpeg finished but the output file could not be verified: {error}")
+    })?;
+    if !output_metadata.is_file() || output_metadata.len() == 0 {
+        let _ = fs::remove_file(&output);
+        return Err("FFmpeg finished but produced an empty output file.".to_string());
     }
 
     Ok(ExportResult {
@@ -639,33 +644,43 @@ fn format_fps(fps: f64) -> String {
 // Gaussian terms several times per pixel made exports needlessly expensive.
 // The 0.40 feather is intentionally wider than the source shader's 0.24 edge
 // for a softer reveal, while the flare colour and motion follow the source.
-fn build_light_leak_xfade_expression(warmth: f64) -> String {
+fn build_light_leak_overlay_filter(
+    width: u32,
+    height: u32,
+    fps: f64,
+    duration: f64,
+    warmth: f64,
+) -> String {
+    // Build a small transparent flare texture once per frame, then move it
+    // across the image with FFmpeg's fast overlay filter. This avoids running
+    // exp()/pow() for every output pixel in a custom xfade expression.
+    let overlay_width = (width / 2).max(64).min(width);
+    let band_width = ((overlay_width as f64 * 0.30).round() as u32)
+        .max(2)
+        .min(overlay_width);
+    let core_width = ((overlay_width as f64 * 0.055).round() as u32)
+        .max(2)
+        .min(overlay_width);
+    let band_x = (overlay_width - band_width) / 2;
+    let core_x = (overlay_width - core_width) / 2;
+    let blur_sigma = (f64::from(height) * 0.05).clamp(4.0, 54.0);
+
     let warmth = warmth.clamp(0.0, 100.0) / 100.0;
-    let mix = |a: f64, b: f64| a + (b - a) * warmth;
-    // xfade custom processes gbrp planes: 0=G, 1=B, 2=R.
-    let amber = format!(
-        "if(eq(PLANE,0),{:.6},if(eq(PLANE,1),{:.6},1.0))",
-        mix(0.92, 0.45), mix(0.80, 0.12),
-    );
-    let fringe = format!(
-        "if(eq(PLANE,0),{:.6},if(eq(PLANE,1),{:.6},{:.6}))",
-        mix(0.85, 0.18), mix(0.75, 0.08), mix(1.0, 0.95),
-    );
-    let core = "if(eq(PLANE,0),0.97,if(eq(PLANE,1),0.92,1.0))";
-    let distance = "((((X+0.5)/W)*(W/H)+(1-(Y+0.5)/H)*0.45)/(W/H+0.45)-(-0.35+1.7*P))";
+    let green = (255.0 * (0.92 - 0.47 * warmth)).round() as u8;
+    let blue = (255.0 * (0.80 - 0.68 * warmth)).round() as u8;
+    let amber = format!("#ff{green:02x}{blue:02x}");
+    let amber_opacity = 0.22 + 0.18 * warmth;
+    let core_opacity = 0.10 + 0.14 * warmth;
 
     format!(
-        "st(0,{distance})\
-         +0*st(1,clip((ld(0)+0.20)/0.40,0,1))\
-         +0*st(2,ld(1)*ld(1)*(3-2*ld(1)))\
-         +0*st(3,pow(clip(A/255,0,1),2.4)*ld(2)+pow(clip(B/255,0,1),2.4)*(1-ld(2)))\
-         +0*st(4,exp(-ld(0)*ld(0)/0.02))\
-         +0*st(5,exp(-ld(0)*ld(0)/0.003))\
-         +0*st(6,exp(-(ld(0)+0.16)*(ld(0)+0.16)/0.012))\
-         +0*st(7,sin(PI*clip(P,0,1)))\
-         +255*pow(clip(ld(3)+({amber}*ld(4)*0.9+{core}*ld(5)*1.2+{fringe}*ld(6)*0.35)*ld(7),0,1),1/2.4)"
+        "color=c=black@0.0:s={overlay_width}x{height}:r={}:d={duration:.6},format=rgba,\
+         drawbox=x={band_x}:y=0:w={band_width}:h={height}:color={amber}@{amber_opacity:.3}:t=fill:replace=1,\
+         drawbox=x={core_x}:y=0:w={core_width}:h={height}:color=white@{core_opacity:.3}:t=fill:replace=1,\
+         gblur=sigma={blur_sigma:.2}:steps=2,format=rgba",
+        format_fps(fps)
     )
 }
+
 fn ffmpeg_xfade_transition_name(value: &str) -> Option<&'static str> {
     match value {
         "wipe-left" => Some("wipeleft"),
@@ -678,7 +693,7 @@ fn ffmpeg_xfade_transition_name(value: &str) -> Option<&'static str> {
         "slide-down" => Some("slidedown"),
         "circle-open" => Some("circleopen"),
         "zoom-in" => Some("zoomin"),
-        "light-leak" => Some("custom"),
+        "light-leak" => Some("smoothleft"),
         _ => None,
     }
 }
@@ -823,17 +838,21 @@ fn build_filter_graph(
                 );
                 let next = format!("[xfade-output{index}]");
                 if clip.transition_type.as_deref() == Some("light-leak") {
-                    let light_from = format!("[light-leak-from{index}]");
-                    let light_to = format!("[light-leak-to{index}]");
-                    let light_raw = format!("[light-leak-raw{index}]");
+                    let light_base = format!("[light-leak-base{index}]");
+                    let light_overlay = format!("[light-leak-overlay{index}]");
                     let warmth = clip.transition_warmth.unwrap_or(70.0);
-                    let expression = build_light_leak_xfade_expression(warmth);
-                    filters.push(format!("{composite_a}format=gbrp{light_from}"));
-                    filters.push(format!("{composite_b}format=gbrp{light_to}"));
                     filters.push(format!(
-                        "{light_from}{light_to}xfade=transition=custom:duration={transition_duration:.6}:offset={transition_start:.6}:expr='{expression}'{light_raw}"
+                        "{composite_a}{composite_b}xfade=transition=smoothleft:duration={transition_duration:.6}:offset={transition_start:.6}{light_base}"
                     ));
-                    filters.push(format!("{light_raw}format=yuv420p{next}"));
+                    filters.push(format!(
+                        "{}{light_overlay}",
+                        build_light_leak_overlay_filter(
+                            width, height, fps, transition_duration, warmth,
+                        )
+                    ));
+                    filters.push(format!(
+                        "{light_base}{light_overlay}overlay=x='-overlay_w+(main_w+overlay_w)*clip((t-{transition_start:.6})/{transition_duration:.6},0,1)':y=0:format=auto:eof_action=pass:shortest=0:enable='between(t,{transition_start:.6},{transition_end:.6})'{next}"
+                    ));
                 } else {
                     filters.push(format!(
                         "{composite_a}{composite_b}xfade=transition={xfade_name}:duration={transition_duration:.6}:offset={transition_start:.6}{next}"
@@ -1696,27 +1715,24 @@ mod xfade_transition_tests {
         for (preset, ffmpeg_name) in cases {
             assert_eq!(ffmpeg_xfade_transition_name(preset), Some(ffmpeg_name));
         }
-        assert_eq!(ffmpeg_xfade_transition_name("light-leak"), Some("custom"));
+        assert_eq!(ffmpeg_xfade_transition_name("light-leak"), Some("smoothleft"));
         assert_eq!(ffmpeg_xfade_transition_name("not-a-transition"), None);
     }
 
     #[test]
-    fn light_leak_expression_has_a_sweeping_warm_flare() {
-        let default = build_light_leak_xfade_expression(70.0);
-        let pale = build_light_leak_xfade_expression(0.0);
-        let warm = build_light_leak_xfade_expression(100.0);
-        assert!(default.contains("sin(PI*clip(P,0,1))"));
-        assert!(default.contains("st(0,"));
-        assert!(default.contains("ld(7)"));
-        assert!(default.contains("clip((ld(0)+0.20)/0.40,0,1)"));
-        assert!(default.contains("pow(clip(A/255,0,1),2.4)"));
-        assert!(default.contains("pow(clip(B/255,0,1),2.4)"));
-        assert!(default.contains("PLANE"));
-        assert!(default.contains("X+0.5"));
-        assert!(default.contains("Y+0.5"));
-        assert!(default.len() < 800, "cache intermediates instead of repeating long expressions");
-        assert!(pale.contains("0.920000"));
-        assert!(warm.contains("0.450000"));
+    fn light_leak_overlay_uses_a_lightweight_warm_flare() {
+        let default = build_light_leak_overlay_filter(1920, 1080, 30.0, 1.2, 70.0);
+        let pale = build_light_leak_overlay_filter(1920, 1080, 30.0, 1.2, 0.0);
+        let warm = build_light_leak_overlay_filter(1920, 1080, 30.0, 1.2, 100.0);
+        assert!(default.contains("color=c=black@0.0:s=960x1080:r=30.000:d=1.200000"));
+        assert!(default.contains("drawbox="));
+        assert!(default.contains("gblur=sigma=54.00:steps=2"));
+        assert!(default.contains("#ff9753"));
+        assert!(default.contains("replace=1"));
+        assert!(!default.contains("exp("));
+        assert!(!default.contains("pow("));
+        assert!(pale.contains("#ffebcc"));
+        assert!(warm.contains("#ff731f"));
         assert_ne!(pale, warm);
     }
 
@@ -1732,10 +1748,12 @@ mod xfade_transition_tests {
             &[test_media()], &[first, second], 1920, 1080, 30.0, 10.0,
             &HashSet::new(), true,
         ).expect("Light Leak filter graph");
-        assert!(graph.graph.contains("format=gbrp"));
-        assert!(graph.graph.contains("xfade=transition=custom:duration=1.200000:offset=4.400000:expr='"));
-        assert!(graph.graph.contains("sin(PI*clip(P,0,1))"));
-        assert!(graph.graph.contains("format=yuv420p"));
+        assert!(graph.graph.contains("xfade=transition=smoothleft:duration=1.200000:offset=4.400000"));
+        assert!(graph.graph.contains("color=c=black@0.0:s=960x1080:r=30.000:d=1.200000"));
+        assert!(graph.graph.contains("gblur=sigma=54.00:steps=2"));
+        assert!(graph.graph.contains("overlay=x='-overlay_w+(main_w+overlay_w)*clip((t-4.400000)/1.200000,0,1)'"));
+        assert!(!graph.graph.contains("exp("));
+        assert!(!graph.graph.contains("pow("));
     }
 
     #[test]
