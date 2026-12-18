@@ -3851,7 +3851,7 @@ export default function App() {
               </div>}
               {transitionBlackOpacity > 0 && <div
                 aria-hidden="true"
-                style={{ position: "absolute", inset: 0, zIndex: orderedTracks.length + 1, background: "#000", opacity: transitionBlackOpacity, pointerEvents: "none" }}
+                style={{ position: "absolute", inset: 0, zIndex: getTimelinePreviewLayerZIndex(orderedTracks.length, 0, true) + 1, background: "#000", opacity: transitionBlackOpacity, pointerEvents: "none", willChange: "opacity" }}
               />}
               {activeCaptionCues.map((caption) => {
                 const style = getCaptionStyle(captionStyles, caption.styleId);
