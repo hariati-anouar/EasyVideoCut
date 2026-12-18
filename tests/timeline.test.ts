@@ -163,6 +163,23 @@ test("FFmpeg xfade presets are validated and preview both transition layers", ()
   assert.equal(isClipTransitionType("missing-transition"), false);
 });
 
+test("Light Leak defaults warmth and exposes both transition preview layers", () => {
+  const first = { ...sampleClip, sourceStart: 0, sourceEnd: 3, timelineStart: 0 };
+  const second = { ...sampleClip, id: "clip-2", sourceStart: 3, sourceEnd: 6, timelineStart: 3 };
+  const transition = createTimelineTransition([first, second], "light-leak", 1.2, "transition-light-leak");
+  assert.equal(isClipTransitionType("light-leak"), true);
+  assert.equal(transition.warmth, 70);
+  const warmer = normalizeTimelineTransitions([{ ...transition, warmth: 92 }], [first, second]);
+  assert.equal(warmer[0]?.warmth, 92);
+  const outgoing = getTimelineTransitionPreviewState([transition], first.id, transition.timelineStart + 0.6);
+  const incoming = getTimelineTransitionPreviewState([transition], second.id, transition.timelineStart + 0.6);
+  assert.equal(outgoing?.type, "light-leak");
+  assert.equal(incoming?.type, "light-leak");
+  assert.equal(outgoing?.role, "outgoing");
+  assert.equal(incoming?.role, "incoming");
+  assert.equal(incoming?.progress, 0.5);
+});
+
 test("Fade Through Black preloads incoming shot and holds both edit edges", () => {
   const first = { ...sampleClip, sourceStart: 0, sourceEnd: 3, timelineStart: 0 };
   const second = { ...sampleClip, id: "clip-2", sourceStart: 3, sourceEnd: 6, timelineStart: 3 };

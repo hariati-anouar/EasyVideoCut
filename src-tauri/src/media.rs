@@ -39,6 +39,8 @@ pub struct SegmentExport {
     pub transition_type: Option<String>,
     #[serde(default)]
     pub transition_duration_seconds: Option<f64>,
+    #[serde(default)]
+    pub transition_warmth: Option<f64>,
     pub media_id: String,
     pub track_id: String,
     #[serde(default = "default_video_track_kind")]
@@ -471,7 +473,7 @@ fn validate_request(request: &ExportRequest) -> Result<(), String> {
                     "dip-black" | "cross-dissolve" |
                     "wipe-left" | "wipe-right" | "wipe-up" | "wipe-down" |
                     "slide-left" | "slide-right" | "slide-up" | "slide-down" |
-                    "circle-open" | "zoom-in"
+                    "circle-open" | "zoom-in" | "light-leak"
                 )) {
                     return Err("A transition has an unsupported type.".to_string());
                 }
@@ -479,6 +481,12 @@ fn validate_request(request: &ExportRequest) -> Result<(), String> {
                     .ok_or_else(|| "A transition is missing its duration.".to_string())?;
                 if !duration.is_finite() || !(0.1..=4.0).contains(&duration) {
                     return Err("Transition duration must be between 0.1 and 4 seconds.".to_string());
+                }
+                if clip.transition_type.as_deref() == Some("light-leak") {
+                    let warmth = clip.transition_warmth.unwrap_or(70.0);
+                    if !warmth.is_finite() || !(0.0..=100.0).contains(&warmth) {
+                        return Err("Light Leak warmth must be between 0 and 100.".to_string());
+                    }
                 }
                 let target = request.clips.iter().find(|candidate| candidate.id == target_id)
                     .ok_or_else(|| "A transition references a missing next clip.".to_string())?;
@@ -500,7 +508,7 @@ fn validate_request(request: &ExportRequest) -> Result<(), String> {
                     return Err("A transition must connect neighboring clips on the same track.".to_string());
                 }
             }
-            None if clip.transition_type.is_some() || clip.transition_duration_seconds.is_some() => {
+            None if clip.transition_type.is_some() || clip.transition_duration_seconds.is_some() || clip.transition_warmth.is_some() => {
                 return Err("A transition is missing its destination clip.".to_string());
             }
             None => {}
@@ -604,6 +612,32 @@ fn format_fps(fps: f64) -> String {
     format!("{fps:.3}")
 }
 
+// Independently authored FFmpeg expression for a warm diagonal film-flare reveal.
+// It references Concat's Light Leak transition visually; no Concat shader source is copied.
+fn build_light_leak_xfade_expression(warmth: f64) -> String {
+    let warmth = warmth.clamp(0.0, 100.0) / 100.0;
+    let mix = |a: f64, b: f64| a + (b - a) * warmth;
+    // xfade custom processes gbrp planes: 0=G, 1=B, 2=R.
+    let amber = format!(
+        "if(eq(PLANE,0),{:.6},if(eq(PLANE,1),{:.6},1.0))",
+        mix(0.92, 0.45), mix(0.80, 0.12),
+    );
+    let fringe = format!(
+        "if(eq(PLANE,0),{:.6},if(eq(PLANE,1),{:.6},{:.6}))",
+        mix(0.85, 0.18), mix(0.75, 0.08), mix(1.0, 0.95),
+    );
+    let core = "if(eq(PLANE,0),0.97,if(eq(PLANE,1),0.92,1.0))";
+    let distance = "((X/W*(W/H)+(1-Y/H)*0.45)/(W/H+0.45)-(-0.35+1.7*P))";
+    let edge = format!("clip((({distance})+0.12)/0.24,0,1)");
+    let reveal = format!("(({edge})*({edge})*(3-2*({edge})))");
+    let glow = format!("exp(-({distance})*({distance})/0.02)");
+    let hot_core = format!("exp(-({distance})*({distance})/0.003)");
+    let trailing_fringe = format!("exp(-(({distance}+0.16)*({distance}+0.16))/0.012)");
+    format!(
+        "A*({reveal})+B*(1-({reveal}))+255*sin(PI*P)*(({amber})*({glow})*0.9+({core})*({hot_core})*1.2+({fringe})*({trailing_fringe})*0.35)"
+    )
+}
+
 fn ffmpeg_xfade_transition_name(value: &str) -> Option<&'static str> {
     match value {
         "wipe-left" => Some("wipeleft"),
@@ -616,6 +650,7 @@ fn ffmpeg_xfade_transition_name(value: &str) -> Option<&'static str> {
         "slide-down" => Some("slidedown"),
         "circle-open" => Some("circleopen"),
         "zoom-in" => Some("zoomin"),
+        "light-leak" => Some("custom"),
         _ => None,
     }
 }
@@ -759,9 +794,23 @@ fn build_filter_graph(
                     incoming.timeline_start + (incoming.source_end - incoming.source_start),
                 );
                 let next = format!("[xfade-output{index}]");
-                filters.push(format!(
-                    "{composite_a}{composite_b}xfade=transition={xfade_name}:duration={transition_duration:.6}:offset={transition_start:.6}{next}"
-                ));
+                if clip.transition_type.as_deref() == Some("light-leak") {
+                    let light_from = format!("[light-leak-from{index}]");
+                    let light_to = format!("[light-leak-to{index}]");
+                    let light_raw = format!("[light-leak-raw{index}]");
+                    let warmth = clip.transition_warmth.unwrap_or(70.0);
+                    let expression = build_light_leak_xfade_expression(warmth);
+                    filters.push(format!("{composite_a}format=gbrp{light_from}"));
+                    filters.push(format!("{composite_b}format=gbrp{light_to}"));
+                    filters.push(format!(
+                        "{light_from}{light_to}xfade=transition=custom:duration={transition_duration:.6}:offset={transition_start:.6}:expr='{expression}'{light_raw}"
+                    ));
+                    filters.push(format!("{light_raw}format=yuv420p{next}"));
+                } else {
+                    filters.push(format!(
+                        "{composite_a}{composite_b}xfade=transition={xfade_name}:duration={transition_duration:.6}:offset={transition_start:.6}{next}"
+                    ));
+                }
                 current = next;
                 index += 2;
                 continue;
@@ -1040,6 +1089,7 @@ mod tests {
             transition_to_clip_id: None,
             transition_type: None,
             transition_duration_seconds: None,
+            transition_warmth: None,
             media_id: "source-1".to_string(),
             track_id: "video-1".to_string(),
             track_kind: "video".to_string(),
@@ -1425,6 +1475,7 @@ mod rotation_filter_tests {
             transition_to_clip_id: None,
             transition_type: None,
             transition_duration_seconds: None,
+            transition_warmth: None,
             media_id: "source-1".to_string(),
             track_id: "video-1".to_string(),
             track_kind: "video".to_string(),
@@ -1454,6 +1505,7 @@ mod rotation_filter_tests {
             transition_to_clip_id: None,
             transition_type: None,
             transition_duration_seconds: None,
+            transition_warmth: None,
             media_id: "source-1".to_string(),
             track_id: "video-1".to_string(),
             track_kind: "video".to_string(),
@@ -1487,6 +1539,7 @@ mod rotation_filter_tests {
             transition_to_clip_id: None,
             transition_type: None,
             transition_duration_seconds: None,
+            transition_warmth: None,
             media_id: "source-1".to_string(),
             track_id: "video-1".to_string(),
             track_kind: "video".to_string(),
@@ -1535,6 +1588,7 @@ mod rotation_filter_tests {
             transition_to_clip_id: None,
             transition_type: None,
             transition_duration_seconds: None,
+            transition_warmth: None,
             media_id: "source-1".to_string(),
             track_id: "overlay-1".to_string(),
             track_kind: "overlay".to_string(),
@@ -1579,6 +1633,7 @@ mod xfade_transition_tests {
             transition_to_clip_id: None,
             transition_type: None,
             transition_duration_seconds: None,
+            transition_warmth: None,
             media_id: "source".to_string(),
             track_id: "video-1".to_string(),
             track_kind: "video".to_string(),
@@ -1613,7 +1668,39 @@ mod xfade_transition_tests {
         for (preset, ffmpeg_name) in cases {
             assert_eq!(ffmpeg_xfade_transition_name(preset), Some(ffmpeg_name));
         }
+        assert_eq!(ffmpeg_xfade_transition_name("light-leak"), Some("custom"));
         assert_eq!(ffmpeg_xfade_transition_name("not-a-transition"), None);
+    }
+
+    #[test]
+    fn light_leak_expression_has_a_sweeping_warm_flare() {
+        let default = build_light_leak_xfade_expression(70.0);
+        let pale = build_light_leak_xfade_expression(0.0);
+        let warm = build_light_leak_xfade_expression(100.0);
+        assert!(default.contains("sin(PI*P)"));
+        assert!(default.contains("exp("));
+        assert!(default.contains("PLANE"));
+        assert!(pale.contains("0.920000"));
+        assert!(warm.contains("0.450000"));
+        assert_ne!(pale, warm);
+    }
+
+    #[test]
+    fn builds_a_warmth_controlled_light_leak_filtergraph() {
+        let mut first = test_segment("first", 0.0, 5.0, 0.0);
+        first.transition_to_clip_id = Some("second".to_string());
+        first.transition_type = Some("light-leak".to_string());
+        first.transition_duration_seconds = Some(1.2);
+        first.transition_warmth = Some(70.0);
+        let second = test_segment("second", 5.0, 10.0, 5.0);
+        let graph = build_filter_graph(
+            &[test_media()], &[first, second], 1920, 1080, 30.0, 10.0,
+            &HashSet::new(), true,
+        ).expect("Light Leak filter graph");
+        assert!(graph.graph.contains("format=gbrp"));
+        assert!(graph.graph.contains("xfade=transition=custom:duration=1.200000:offset=4.400000:expr='"));
+        assert!(graph.graph.contains("sin(PI*P)"));
+        assert!(graph.graph.contains("format=yuv420p"));
     }
 
     #[test]
