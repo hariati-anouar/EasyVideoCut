@@ -329,6 +329,7 @@ where
         .clips
         .iter()
         .map(|clip| clip.timeline_start + clip.source_end - clip.source_start)
+        .chain(request.captions.iter().map(|caption| caption.end))
         .fold(0.0_f64, f64::max);
     if !total_duration.is_finite() || total_duration <= 0.0 {
         return Err("The timeline has no exportable duration.".to_string());
@@ -580,9 +581,9 @@ fn valid_caption_color(value: &str) -> bool {
 fn escape_filter_path(path: &Path) -> String {
     path.to_string_lossy()
         .replace('\\', "/")
-        .replace(':', "\\\\:")
-        .replace('\'', "\\\\'")
-        .replace(',', "\\\\,")
+        .replace(':', "\\:")
+        .replace('\'', "\\'")
+        .replace(',', "\\,")
 }
 
 fn find_caption_font(style: &CaptionStyleExport) -> Result<PathBuf, String> {
@@ -705,7 +706,7 @@ fn build_caption_drawtext_filter(
         _ => "MC",
     };
     format!(
-        "drawtext=fontfile='{}':textfile='{}':expansion=none:fontcolor={}:fontsize={:.2}:x=(w-text_w)/2:y=h*{:.5}-text_h/2:borderw={:.2}:bordercolor={}:box=1:boxcolor={}@{:.3}:boxborderw=5|12|5|12:text_align={alignment}:fix_bounds=1:enable='between(t,{:.6},{:.6})'",
+        "drawtext=fontfile='{}':textfile='{}':expansion=none:fontcolor={}:fontsize={:.2}:x=(w-text_w)/2:y=h*{:.5}-text_h/2:borderw={:.0}:bordercolor={}:box=1:boxcolor={}@{:.3}:boxborderw=5|12|5|12:text_align={alignment}:fix_bounds=1:enable='between(t,{:.6},{:.6})'",
         escape_filter_path(font_path),
         escape_filter_path(text_path),
         style.color,
@@ -1587,8 +1588,8 @@ mod tests {
             Path::new(r"C:\Windows\Fonts\arialbd.ttf"),
             Path::new(r"C:\Temp\caption.txt"),
         );
-        assert!(filter.contains("drawtext=fontfile='C\\\\:/Windows/Fonts/arialbd.ttf'"));
-        assert!(filter.contains("textfile='C\\\\:/Temp/caption.txt'"));
+        assert!(filter.contains("drawtext=fontfile='C\\:/Windows/Fonts/arialbd.ttf'"));
+        assert!(filter.contains("textfile='C\\:/Temp/caption.txt'"));
         assert!(filter.contains("fontsize=96.00"));
         assert!(filter.contains("text_align=MC"));
         assert!(filter.contains("boxcolor=#000000@0.420"));
@@ -1599,7 +1600,7 @@ mod tests {
     fn caption_filter_escapes_paths_with_special_characters() {
         assert_eq!(
             escape_filter_path(Path::new(r"C:\Temp\caption's,final.txt")),
-            "C\\\\:/Temp/caption\\\\'s\\\\,final.txt"
+            "C\\:/Temp/caption\\'s\\,final.txt"
         );
     }
 
