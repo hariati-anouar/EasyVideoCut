@@ -634,7 +634,7 @@ fn build_light_leak_xfade_expression(warmth: f64) -> String {
     let hot_core = format!("exp(-({distance})*({distance})/0.003)");
     let trailing_fringe = format!("exp(-(({distance}+0.16)*({distance}+0.16))/0.012)");
     format!(
-        "A*({reveal})+B*(1-({reveal}))+255*sin(PI*P)*(({amber})*({glow})*0.9+({core})*({hot_core})*1.2+({fringe})*({trailing_fringe})*0.35)"
+        "clip(A*({reveal})+B*(1-({reveal}))+255*sin(PI*P)*(({amber})*({glow})*0.9+({core})*({hot_core})*1.2+({fringe})*({trailing_fringe})*0.35),0,255)"
     )
 }
 
@@ -1678,6 +1678,7 @@ mod xfade_transition_tests {
         let pale = build_light_leak_xfade_expression(0.0);
         let warm = build_light_leak_xfade_expression(100.0);
         assert!(default.contains("sin(PI*P)"));
+        assert!(default.starts_with("clip("));
         assert!(default.contains("exp("));
         assert!(default.contains("PLANE"));
         assert!(pale.contains("0.920000"));
