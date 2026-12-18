@@ -242,6 +242,40 @@ function colorWithOpacity(color: string, opacity: number): string {
   return `rgba(${red}, ${green}, ${blue}, ${Math.max(0, Math.min(1, opacity))})`;
 }
 
+function wrapCaptionTextForExport(
+  text: string,
+  style: CaptionStyle,
+  maxWidth: number,
+  context: CanvasRenderingContext2D | null,
+): string {
+  if (!context || !text.trim()) return text;
+  const family = style.fontFamily.replace(/["\\]/g, "").trim() || "Arial";
+  context.font = (style.italic ? "italic " : "normal ") +
+    (style.bold ? "700 " : "400 ") + style.fontSize + "px " +
+    (family.includes(" ") ? '"' + family + '"' : family);
+
+  const wrapped: string[] = [];
+  for (const sourceLine of text.replace(/\r\n?/g, "\n").split("\n")) {
+    const words = sourceLine.trim().split(/\s+/).filter(Boolean);
+    if (!words.length) {
+      wrapped.push("");
+      continue;
+    }
+    let line = words[0];
+    for (const word of words.slice(1)) {
+      const candidate = line + " " + word;
+      if (line && context.measureText(candidate).width > maxWidth) {
+        wrapped.push(line);
+        line = word;
+      } else {
+        line = candidate;
+      }
+    }
+    wrapped.push(line);
+  }
+  return wrapped.join("\n");
+}
+
 function getTransitionPreviewLayerStyle(
   state: ClipTransitionPreviewState | null,
   baseTransform: string,
@@ -3564,12 +3598,53 @@ export default function App() {
         : exportSettings.fps === "custom"
           ? exportSettings.customFps
           : Number(exportSettings.fps);
+      const previewWidth = Math.max(1, previewFrameRef.current?.clientWidth ?? size.width);
+      const captionScale = size.width / previewWidth;
+      const measureCanvas = document.createElement("canvas").getContext("2d");
+      const exportCaptions = exportSettings.mode === "video"
+        ? [...captionsRef.current]
+          .filter((caption) => tracksRef.current.find((track) => track.id === caption.trackId)?.visible !== false)
+          .sort((a, b) =>
+            orderedTracks.findIndex((track) => track.id === b.trackId) -
+            orderedTracks.findIndex((track) => track.id === a.trackId)
+          )
+          .filter((caption) => caption.text.trim() && caption.end > caption.start)
+          .map((caption) => {
+            const style = getCaptionStyle(captionStyles, caption.styleId);
+            const horizontalPadding = style.backgroundOpacity > 0 ? 24 : 12;
+            const maxTextWidth = Math.max(32, previewWidth * 0.92 - horizontalPadding);
+            return {
+              start: caption.start,
+              end: caption.end,
+              text: wrapCaptionTextForExport(caption.text, style, maxTextWidth, measureCanvas),
+              styleId: style.id,
+            };
+          })
+        : [];
+      const exportCaptionStyles = exportSettings.mode === "video"
+        ? captionStyles.map((style) => ({
+            id: style.id,
+            fontFamily: style.fontFamily,
+            fontSize: style.fontSize * captionScale,
+            color: style.color,
+            backgroundColor: style.backgroundColor,
+            backgroundOpacity: style.backgroundOpacity,
+            outlineColor: style.outlineColor,
+            outlineWidth: style.outlineWidth * captionScale,
+            bold: style.bold,
+            italic: style.italic,
+            alignment: style.alignment,
+            positionY: style.positionY,
+          }))
+        : [];
       setExporting(true);
       setExportProgress({ phase: "preparing", percent: 0, elapsedSeconds: 0, remainingSeconds: null, speed: null });
       setMessage("Exporting with FFmpeg…");
       unlistenExportProgress = await listen<ExportProgress>("export-progress", (event) => setExportProgress(event.payload));
       const result = await invoke<ExportResponse>("export_timeline", {
         request: {
+          captions: exportCaptions,
+          captionStyles: exportCaptionStyles,
           media: usedMedia.map((item) => ({
             id: item.id,
             path: item.path,

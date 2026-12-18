@@ -4,13 +4,17 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportRequest {
     pub media: Vec<MediaInput>,
     pub clips: Vec<SegmentExport>,
+    #[serde(default)]
+    pub captions: Vec<CaptionExport>,
+    #[serde(default)]
+    pub caption_styles: Vec<CaptionStyleExport>,
     pub output_path: String,
     pub width: u32,
     pub height: u32,
@@ -69,6 +73,32 @@ pub struct SegmentExport {
     pub overlay_offset_y: f64,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptionExport {
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+    pub style_id: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptionStyleExport {
+    pub id: String,
+    pub font_family: String,
+    pub font_size: f64,
+    pub color: String,
+    pub background_color: String,
+    pub background_opacity: f64,
+    pub outline_color: String,
+    pub outline_width: f64,
+    pub bold: bool,
+    pub italic: bool,
+    pub alignment: String,
+    pub position_y: f64,
+}
+
 fn default_video_track_kind() -> String {
     "video".to_string()
 }
@@ -113,6 +143,8 @@ struct FilterGraph {
 const MAX_PROJECT_FILE_BYTES: usize = 5 * 1024 * 1024;
 const MAX_MEDIA_ITEMS: usize = 100;
 const MAX_TIMELINE_CLIPS: usize = 500;
+const MAX_CAPTION_CUES: usize = 10_000;
+const MAX_CAPTION_STYLES: usize = 256;
 
 pub fn save_project_file(path: &str, contents: &str) -> Result<(), String> {
     if contents.len() > MAX_PROJECT_FILE_BYTES {
@@ -320,7 +352,7 @@ where
         return Err("Export FPS must be between 1 and 240.".to_string());
     }
 
-    let graph = build_filter_graph(
+    let mut graph = build_filter_graph(
         &media,
         &request.clips,
         request.width,
@@ -330,6 +362,18 @@ where
         &audio_media_ids,
         request.mode == "video",
     )?;
+    let _caption_assets = if request.mode == "video" && !request.captions.is_empty() {
+        let assets = TemporaryCaptionAssets::new()?;
+        append_caption_filters(
+            &mut graph,
+            &request.captions,
+            &request.caption_styles,
+            &assets,
+        )?;
+        Some(assets)
+    } else {
+        None
+    };
 
     if request.mode == "audio" && graph.audio_label.is_none() {
         return Err("There is no audio in the selected timeline to export.".to_string());
@@ -494,6 +538,226 @@ fn parse_ffmpeg_time(value: &str) -> Option<f64> {
     Some(hours * 3600.0 + minutes * 60.0 + seconds)
 }
 
+struct TemporaryCaptionAssets {
+    directory: PathBuf,
+}
+
+impl TemporaryCaptionAssets {
+    fn new() -> Result<Self, String> {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "easyvideocut-captions-{}-{nonce}",
+            std::process::id()
+        ));
+        fs::create_dir(&directory)
+            .map_err(|error| format!("Could not prepare temporary subtitle files: {error}"))?;
+        Ok(Self { directory })
+    }
+
+    fn write_text(&self, index: usize, text: &str) -> Result<PathBuf, String> {
+        let path = self.directory.join(format!("caption-{index:05}.txt"));
+        fs::write(&path, text)
+            .map_err(|error| format!("Could not prepare subtitle text for export: {error}"))?;
+        Ok(path)
+    }
+}
+
+impl Drop for TemporaryCaptionAssets {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.directory);
+    }
+}
+
+fn valid_caption_color(value: &str) -> bool {
+    value.len() == 7
+        && value.starts_with('#')
+        && value[1..].chars().all(|character| character.is_ascii_hexdigit())
+}
+
+fn escape_filter_path(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', "/")
+        .replace(':', "\\\\:")
+        .replace('\'', "\\\\'")
+        .replace(',', "\\\\,")
+}
+
+fn find_caption_font(style: &CaptionStyleExport) -> Result<PathBuf, String> {
+    let family = style.font_family
+        .chars()
+        .filter(|character| character.is_ascii_alphanumeric())
+        .collect::<String>();
+    let is_bold_italic = style.bold && style.italic;
+    let suffixes: Vec<String> = if is_bold_italic {
+        vec!["bi".to_string(), "BoldItalic".to_string(), "BoldOblique".to_string()]
+    } else if style.bold {
+        vec!["bd".to_string(), "Bold".to_string()]
+    } else if style.italic {
+        vec!["i".to_string(), "Italic".to_string(), "Oblique".to_string()]
+    } else {
+        vec![String::new()]
+    };
+
+    #[cfg(windows)]
+    {
+        let windows_root = std::env::var_os("WINDIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        let font_dir = windows_root.join("Fonts");
+        let mut names = Vec::new();
+        for suffix in &suffixes {
+            names.push(format!("{}{}.ttf", family, suffix));
+        }
+        if !names.iter().any(|name| name.eq_ignore_ascii_case("arial.ttf")) {
+            names.push("arial.ttf".to_string());
+        }
+        for name in names {
+            let candidate = font_dir.join(name);
+            if candidate.is_file() {
+                return Ok(candidate);
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let mut names = Vec::new();
+        for suffix in &suffixes {
+            let style_name = match suffix.as_str() {
+                "bi" | "BoldItalic" | "BoldOblique" => " Bold Italic",
+                "bd" | "Bold" => " Bold",
+                "i" | "Italic" | "Oblique" => " Italic",
+                _ => "",
+            };
+            names.push(format!("{}{}.ttf", style.font_family.trim(), style_name));
+        }
+        names.push("Arial.ttf".to_string());
+        for directory in [
+            PathBuf::from("/System/Library/Fonts/Supplemental"),
+            PathBuf::from("/System/Library/Fonts"),
+            PathBuf::from("/Library/Fonts"),
+        ] {
+            for name in &names {
+                let candidate = directory.join(name);
+                if candidate.is_file() {
+                    return Ok(candidate);
+                }
+            }
+        }
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let font_directories = [
+            PathBuf::from("/usr/share/fonts/truetype/msttcorefonts"),
+            PathBuf::from("/usr/share/fonts/truetype/liberation2"),
+            PathBuf::from("/usr/share/fonts/truetype/liberation"),
+            PathBuf::from("/usr/share/fonts/truetype/dejavu"),
+            PathBuf::from("/usr/share/fonts/truetype/noto"),
+            PathBuf::from("/usr/share/fonts/TTF"),
+            PathBuf::from("/usr/local/share/fonts"),
+        ];
+        let mut stems = vec![family, "LiberationSans".to_string(), "DejaVuSans".to_string()];
+        stems.dedup();
+        let mut names = Vec::new();
+        for stem in stems {
+            for suffix in &suffixes {
+                let mapped_suffix = match suffix.as_str() {
+                    "bi" | "BoldItalic" => "-BoldItalic",
+                    "BoldOblique" => "-BoldOblique",
+                    "bd" | "Bold" => "-Bold",
+                    "i" | "Italic" => "-Italic",
+                    "Oblique" => "-Oblique",
+                    _ => "",
+                };
+                names.push(format!("{stem}{mapped_suffix}.ttf"));
+            }
+        }
+        names.extend(["LiberationSans-Regular.ttf".to_string(), "DejaVuSans.ttf".to_string()]);
+        for directory in font_directories {
+            for name in &names {
+                let candidate = directory.join(name);
+                if candidate.is_file() {
+                    return Ok(candidate);
+                }
+            }
+        }
+    }
+
+    Err(format!(
+        "Could not find a font file for subtitle export ({}). Install Arial or DejaVu Sans and try again.",
+        style.font_family
+    ))
+}
+
+fn build_caption_drawtext_filter(
+    caption: &CaptionExport,
+    style: &CaptionStyleExport,
+    font_path: &Path,
+    text_path: &Path,
+) -> String {
+    let alignment = match style.alignment.as_str() {
+        "left" => "ML",
+        "right" => "MR",
+        _ => "MC",
+    };
+    format!(
+        "drawtext=fontfile='{}':textfile='{}':expansion=none:fontcolor={}:fontsize={:.2}:x=(w-text_w)/2:y=h*{:.5}-text_h/2:borderw={:.2}:bordercolor={}:box=1:boxcolor={}@{:.3}:boxborderw=5|12|5|12:text_align={alignment}:fix_bounds=1:enable='between(t,{:.6},{:.6})'",
+        escape_filter_path(font_path),
+        escape_filter_path(text_path),
+        style.color,
+        style.font_size,
+        style.position_y / 100.0,
+        style.outline_width,
+        style.outline_color,
+        style.background_color,
+        style.background_opacity,
+        caption.start,
+        caption.end,
+    )
+}
+
+fn append_caption_filters(
+    graph: &mut FilterGraph,
+    captions: &[CaptionExport],
+    styles: &[CaptionStyleExport],
+    assets: &TemporaryCaptionAssets,
+) -> Result<(), String> {
+    let mut current = match graph.video_label.clone() {
+        Some(label) => label,
+        None => return Ok(()),
+    };
+    let mut font_paths: HashMap<&str, PathBuf> = HashMap::new();
+    let mut output_index = 0usize;
+
+    for caption in captions.iter().filter(|cue| !cue.text.trim().is_empty() && cue.end > cue.start) {
+        let style = styles.iter()
+            .find(|style| style.id == caption.style_id)
+            .ok_or_else(|| format!("Subtitle style '{}' is missing.", caption.style_id))?;
+        let font_path = if let Some(path) = font_paths.get(style.id.as_str()) {
+            path.clone()
+        } else {
+            let path = find_caption_font(style)?;
+            font_paths.insert(style.id.as_str(), path.clone());
+            path
+        };
+        let text_path = assets.write_text(output_index, &caption.text)?;
+        let next = format!("[burned-caption-{output_index}]");
+        let drawtext = build_caption_drawtext_filter(caption, style, &font_path, &text_path);
+        graph.graph.push(';');
+        graph.graph.push_str(&current);
+        graph.graph.push_str(&drawtext);
+        graph.graph.push_str(&next);
+        current = next;
+        output_index += 1;
+    }
+    graph.video_label = Some(current);
+    Ok(())
+}
+
 fn validate_request(request: &ExportRequest) -> Result<(), String> {
     if request.width < 2 || request.height < 2 || request.width > 8192 || request.height > 8192 {
         return Err("Export dimensions must be between 2 and 8192 pixels.".to_string());
@@ -577,6 +841,50 @@ fn validate_request(request: &ExportRequest) -> Result<(), String> {
             has_visual = true;
         }
     }
+    if request.mode == "audio" && !request.captions.is_empty() {
+        return Err("Audio-only exports cannot include video captions.".to_string());
+    }
+    if request.captions.len() > MAX_CAPTION_CUES {
+        return Err(format!("The export contains more than {MAX_CAPTION_CUES} subtitle cues."));
+    }
+    if request.caption_styles.len() > MAX_CAPTION_STYLES {
+        return Err(format!("The export contains more than {MAX_CAPTION_STYLES} caption styles."));
+    }
+    let mut caption_style_ids = HashSet::new();
+    for style in &request.caption_styles {
+        if style.id.trim().is_empty()
+            || !caption_style_ids.insert(style.id.as_str())
+            || style.font_family.trim().is_empty()
+            || style.font_family.len() > 128
+            || !style.font_size.is_finite()
+            || !(1.0..=8192.0).contains(&style.font_size)
+            || !valid_caption_color(&style.color)
+            || !valid_caption_color(&style.background_color)
+            || !style.background_opacity.is_finite()
+            || !(0.0..=1.0).contains(&style.background_opacity)
+            || !valid_caption_color(&style.outline_color)
+            || !style.outline_width.is_finite()
+            || !(0.0..=512.0).contains(&style.outline_width)
+            || !matches!(style.alignment.as_str(), "left" | "center" | "right")
+            || !style.position_y.is_finite()
+            || !(0.0..=100.0).contains(&style.position_y)
+        {
+            return Err("A subtitle style contains invalid font, colour, size, or positioning values.".to_string());
+        }
+    }
+    for caption in &request.captions {
+        if !caption.start.is_finite()
+            || !caption.end.is_finite()
+            || caption.start < 0.0
+            || caption.end <= caption.start
+            || caption.text.trim().is_empty()
+            || caption.text.len() > 16 * 1024
+            || !caption_style_ids.contains(caption.style_id.as_str())
+        {
+            return Err("A subtitle cue contains invalid timing, text, or a missing style.".to_string());
+        }
+    }
+
     let mut incoming_transition_targets = HashSet::new();
     for clip in &request.clips {
         match clip.transition_to_clip_id.as_deref() {
@@ -1249,6 +1557,50 @@ mod tests {
             overlay_offset_x: 0.0,
             overlay_offset_y: 0.0,
         }
+    }
+
+    #[test]
+    fn drawtext_caption_filter_keeps_timing_style_and_alignment() {
+        let caption = CaptionExport {
+            start: 1.25,
+            end: 2.75,
+            text: "Hello\nworld".to_string(),
+            style_id: "classic".to_string(),
+        };
+        let style = CaptionStyleExport {
+            id: "classic".to_string(),
+            font_family: "Arial".to_string(),
+            font_size: 96.0,
+            color: "#ffffff".to_string(),
+            background_color: "#000000".to_string(),
+            background_opacity: 0.42,
+            outline_color: "#000000".to_string(),
+            outline_width: 4.0,
+            bold: true,
+            italic: false,
+            alignment: "center".to_string(),
+            position_y: 88.0,
+        };
+        let filter = build_caption_drawtext_filter(
+            &caption,
+            &style,
+            Path::new(r"C:\Windows\Fonts\arialbd.ttf"),
+            Path::new(r"C:\Temp\caption.txt"),
+        );
+        assert!(filter.contains("drawtext=fontfile='C\\\\:/Windows/Fonts/arialbd.ttf'"));
+        assert!(filter.contains("textfile='C\\\\:/Temp/caption.txt'"));
+        assert!(filter.contains("fontsize=96.00"));
+        assert!(filter.contains("text_align=MC"));
+        assert!(filter.contains("boxcolor=#000000@0.420"));
+        assert!(filter.contains("between(t,1.250000,2.750000)"));
+    }
+
+    #[test]
+    fn caption_filter_escapes_paths_with_special_characters() {
+        assert_eq!(
+            escape_filter_path(Path::new(r"C:\Temp\caption's,final.txt")),
+            "C\\\\:/Temp/caption\\\\'s\\\\,final.txt"
+        );
     }
 
     #[test]
