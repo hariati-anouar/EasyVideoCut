@@ -1,3 +1,5 @@
+use tauri::Emitter;
+
 //! Shared Tauri entry point for desktop and mobile targets.
 //! Keep platform-specific setup behind small adapters.
 
@@ -26,10 +28,17 @@ async fn get_ffmpeg_version() -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn export_timeline(request: media::ExportRequest) -> Result<media::ExportResult, String> {
-    tauri::async_runtime::spawn_blocking(move || media::export_timeline(request))
-        .await
-        .map_err(|error| format!("Media export task failed: {error}"))?
+async fn export_timeline(
+    app: tauri::AppHandle,
+    request: media::ExportRequest,
+) -> Result<media::ExportResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        media::export_timeline(request, |progress| {
+            let _ = app.emit("export-progress", progress);
+        })
+    })
+    .await
+    .map_err(|error| format!("Media export task failed: {error}"))?
 }
 
 #[tauri::command]
