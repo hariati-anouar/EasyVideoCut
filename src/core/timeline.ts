@@ -383,7 +383,7 @@ export function normalizeTimelineTransitions(
     ) continue;
     accepted.push({
       ...transition,
-      type: transition.type === "dip-black" ? "cross-dissolve" : transition.type,
+      type: transition.type,
       trackId: from.trackId ?? DEFAULT_VIDEO_TRACK_ID,
       timelineStart: Math.max(0, to.timelineStart - half),
     });

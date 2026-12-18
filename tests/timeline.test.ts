@@ -40,6 +40,7 @@ import {
   getClipPreviewSourceTime,
   getTimelineTransitionPreviewState,
   getTimelineTransitionSourceTime,
+  getTimelineTransitionBlackOpacity,
   getTimelinePreviewLayerZIndex,
   isTransitionSourceExhausted,
   isClipAudibleAtTime,
@@ -139,8 +140,20 @@ test("creates, moves, and trims an independent transition timeline item", () => 
   const trimmed = { ...transition, durationSeconds: 1.2 };
   assert.ok(normalizeTimelineTransitions([trimmed], [first, second]).length === 1);
   assert.equal(normalizeTimelineTransitions([transition], [first, { ...second, timelineStart: 3.5 }, third]).length, 0);
-  const legacyBlack = { ...transition, type: "dip-black" as const };
-  assert.equal(normalizeTimelineTransitions([legacyBlack], [first, second])[0]?.type, "cross-dissolve");
+  const blackTransition = { ...transition, type: "dip-black" as const };
+  assert.equal(normalizeTimelineTransitions([blackTransition], [first, second])[0]?.type, "dip-black");
+});
+
+test("Fade Through Black preview visibly reaches full black at the cut", () => {
+  const first = { ...sampleClip, sourceStart: 0, sourceEnd: 3, timelineStart: 0 };
+  const second = { ...sampleClip, id: "clip-2", sourceStart: 3, sourceEnd: 6, timelineStart: 3 };
+  const transition = createTimelineTransition([first, second], "dip-black", 1.2, "transition-black");
+
+  assert.ok(Math.abs(getTimelineTransitionBlackOpacity([transition], 2.4) - 0) < 1e-9);
+  assert.ok(Math.abs(getTimelineTransitionBlackOpacity([transition], 2.7) - 0.5) < 1e-9);
+  assert.ok(Math.abs(getTimelineTransitionBlackOpacity([transition], 3.0) - 1) < 1e-9);
+  assert.ok(Math.abs(getTimelineTransitionBlackOpacity([transition], 3.3) - 0.5) < 1e-9);
+  assert.ok(Math.abs(getTimelineTransitionBlackOpacity([transition], 3.6) - 0) < 1e-9);
 });
 
 test("preview transition layers use valid integer z-index values without crossing track order", () => {

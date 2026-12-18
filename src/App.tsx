@@ -34,6 +34,7 @@ import {
   getAdjacentClipPairAtTime,
   createTimelineTransition,
   getTimelineTransitionPreviewState,
+  getTimelineTransitionBlackOpacity,
   getTimelineTransitionSourceTime,
   getTimelinePreviewLayerZIndex,
   isTransitionSourceExhausted,
@@ -527,6 +528,7 @@ export default function App() {
     [tracks],
   );
   const activeCaptionCues = getActiveCaptionCues(captions, playhead, visibleCaptionTrackIds);
+  const transitionBlackOpacity = getTimelineTransitionBlackOpacity(transitionTimelinePreview ?? transitions, playhead);
   const activeVisualClips = activeClips.filter((clip) => {
     const item = media.find((candidate) => candidate.id === clip.mediaId);
     const track = tracks.find((candidate) => candidate.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
@@ -2583,7 +2585,7 @@ export default function App() {
     // Start early enough for both video layers to load before the dissolve begins.
     setPlayhead(Math.max(0, transition.timelineStart - TRANSITION_PRELOAD_SECONDS));
     setPlaying(true);
-    setMessage("Previewing Cross Dissolve…");
+    setMessage(transition.type === "dip-black" ? "Previewing Fade Through Black…" : "Previewing Cross Dissolve…");
   }
 
   function beginTimelineTransitionDrag(event: ReactPointerEvent<HTMLElement>, transition: TimelineTransition) {
@@ -2824,7 +2826,7 @@ export default function App() {
         commitTransitions([...transitionsRef.current, nextTransition]);
         setSelectedTransitionId(nextTransition.id);
         setWorkspaceTab("transitions");
-        setMessage("Cross Dissolve added between clips.");
+        setMessage(drag.type === "dip-black" ? "Fade Through Black added between clips." : "Cross Dissolve added between clips.");
       } catch (error) {
         setMessage(error instanceof Error ? error.message : "Could not add this transition.");
       }
@@ -3835,6 +3837,10 @@ export default function App() {
                 <span>Import video, images, or audio to see them here</span>
                 <button onClick={() => void chooseMedia()}>Import media</button>
               </div>}
+              {transitionBlackOpacity > 0 && <div
+                aria-hidden="true"
+                style={{ position: "absolute", inset: 0, zIndex: orderedTracks.length + 1, background: "#000", opacity: transitionBlackOpacity, pointerEvents: "none" }}
+              />}
               {activeCaptionCues.map((caption) => {
                 const style = getCaptionStyle(captionStyles, caption.styleId);
                 return <div
@@ -4366,7 +4372,7 @@ export default function App() {
                       onPointerMove={moveTimelineTransitionPointer} onPointerUp={finishTimelineTransitionPointer}
                       onPointerCancel={finishTimelineTransitionPointer}/>
                     <span className="transition-block-icon">{transition.type === "cross-dissolve" ? "⇄" : "◐"}</span>
-                    <small>DISSOLVE</small>
+                    <small>{transition.type === "dip-black" ? "BLACKOUT" : "DISSOLVE"}</small>
                     {width >= 112 && <span className="transition-block-duration">{transition.durationSeconds.toFixed(1)}s</span>}
                     <span className="transition-resize-handle right" title="Drag to change end"
                       onPointerDown={(event) => beginTimelineTransitionResize(event, transition, "end")}

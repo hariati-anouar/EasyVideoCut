@@ -10,9 +10,9 @@ type Props = {
   onPresetPointerDown: (event: ReactPointerEvent<HTMLButtonElement>, type: ClipTransitionType, durationSeconds: number) => void;
 };
 const PRESETS: Preset[] = [
-  {type:"cross-dissolve",name:"Cross Dissolve",description:"Blend the next shot over the current shot without fading to black.",symbol:"⇄",defaultDuration:1.2},
+  {type:"dip-black",name:"Fade Through Black",description:"Fade the current shot to full black, then reveal the next shot.",symbol:"◐",defaultDuration:1.2},
 ];
-const nameOf = (_type: ClipTransitionType) => "Cross Dissolve";
+const nameOf = (type: ClipTransitionType) => type === "dip-black" ? "Fade Through Black" : "Cross Dissolve";
 export default function TransitionsWorkspace({
   clips,transitions,media,selectedTransitionId,durationSeconds,onDurationChange,onSelect,onPreview,onUpdate,onRemove,onPresetPointerDown,
 }: Props) {
@@ -24,7 +24,7 @@ export default function TransitionsWorkspace({
   const selected=items.find(item=>item.id===selectedTransitionId);
   return <aside className="sidebar transitions-sidebar">
     <div className="media-library-heading"><div><div className="section-heading">TRANSITIONS</div>
-      <span className="media-library-subtitle">Drag Cross Dissolve onto a video cut</span></div><span className="media-count">{items.length}</span></div>
+      <span className="media-library-subtitle">Drag Fade Through Black onto a video cut</span></div><span className="media-count">{items.length}</span></div>
     <div className="transition-library-heading"><span className="inspector-label">BASIC</span><span className="transition-drag-hint">DRAG TO TIMELINE</span></div>
     <div className="transition-preset-list">{PRESETS.map(preset=><button key={preset.type} type="button"
       className="transition-preset" draggable={false}
@@ -34,7 +34,7 @@ export default function TransitionsWorkspace({
       <span className="transition-preset-copy"><strong>{preset.name}</strong><small>{preset.description}</small></span>
       <span className="transition-drag-grip" aria-hidden="true">⠿</span>
     </button>)}</div>
-    <p className="transition-description">Drag onto a video track to apply the transition at the nearest cut between adjacent clips. Cross Dissolve blends the outgoing shot into the incoming shot over the selected duration, without a black screen. For two continuous pieces from the same source, the incoming first frame is held before the cut and the outgoing last frame just after it, making the blend clearly visible. Use Preview to watch it, drag the timeline block to another cut, or drag either edge to change its duration. Clips stay in place.</p>
+    <p className="transition-description">Drag onto a video track to apply the transition at the nearest cut between adjacent clips. Fade Through Black fades the current shot to a fully black frame at the cut, then fades in the next shot. This is intentionally obvious while we test transition timing and playback. Use Preview to watch it, drag the timeline block to another cut, or drag either edge to change its duration. Clips stay in place.</p>
     {selected&&<div className="inspector-section transition-controls">
       <div className="inspector-label">SELECTED TRANSITION</div><strong className="transition-selected-name">{nameOf(selected.type)}</strong>
       <span className="transition-selected-pair">{selected.fromName} → {selected.toName}</span>
@@ -51,7 +51,7 @@ export default function TransitionsWorkspace({
         className={item.id===selectedTransitionId?"transition-applied-item selected":"transition-applied-item"} onClick={()=>onSelect(item.id)}>
         <span className="transition-applied-copy"><strong>{nameOf(item.type)}</strong><span>{item.fromName} → {item.toName}</span>
           <small>{item.durationSeconds.toFixed(2)} seconds</small></span><span className="transition-applied-open">Edit</span>
-      </button>)}</div>:<div className="transition-empty">No transitions yet. Drag Cross Dissolve onto a video track to add it at the nearest clip cut.</div>}
+      </button>)}</div>:<div className="transition-empty">No transitions yet. Drag Fade Through Black onto a video track to add it at the nearest clip cut.</div>}
     </div>
   </aside>;
 }
