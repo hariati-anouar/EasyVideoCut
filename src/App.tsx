@@ -681,6 +681,7 @@ export default function App() {
   const selectedMedia = selectedClip ? media.find((item) => item.id === selectedClip.mediaId) ?? null : null;
   const selectedClipKind = selectedClip ? getTimelineClipKind(selectedClip, selectedMedia ?? undefined) : null;
   const crop = selectedClip?.crop ?? DEFAULT_CROP_TRANSFORM;
+  const [frameSizeInput, setFrameSizeInput] = useState(String(Math.round(crop.zoom * 100)));
   const selectedEffectTargetIds = selectedClipIds.length ? selectedClipIds : selectedClipId ? [selectedClipId] : [];
   const selectedEffectTargets = clips.filter((clip) => {
     if (!selectedEffectTargetIds.includes(clip.id)) return false;
@@ -814,6 +815,9 @@ export default function App() {
     : DEFAULT_IMAGE_OVERLAY;
   const selectedImagePosition = getImageOverlayPositionPercent(selectedPreviewOverlay);
 
+  useEffect(() => {
+    setFrameSizeInput(String(Math.round(crop.zoom * 100)));
+  }, [selectedClipId, crop.zoom]);
 
   function resizeTimelineFromPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return;
@@ -945,8 +949,8 @@ export default function App() {
         : kind === "audio" ? "Audio"
           : kind === "caption" ? "Captions" : "Track";
   }
-  function createTrack(kind: TrackKind): ProjectTrack {
-    const prefix = trackPrefix(kind);
+  function createTrack(kind: TrackKind, namePrefix?: string): ProjectTrack {
+    const prefix = namePrefix ?? trackPrefix(kind);
     let number = 1;
     while (tracksRef.current.some((track) => track.name === `${prefix} ${number}`)) number += 1;
     return {
@@ -991,7 +995,9 @@ export default function App() {
     return trackKindForMedia(getTimelineClipKind(clip, source));
   }
   function getOrCreateTrack(kind: TrackKind): ProjectTrack {
-    const existing = tracksRef.current.find((track) => track.kind === kind);
+    const existing = tracksRef.current.find((track) =>
+      track.kind === kind && !(kind === "audio" && track.name.startsWith("Extracted Audio ")),
+    );
     if (existing) return existing;
     const general = tracksRef.current.find((track) => track.kind === "general" && isTrackEmpty(track.id));
     if (general) {
@@ -1407,6 +1413,7 @@ export default function App() {
   function updateResize(percent: number) {
     if (!selectedClip) return;
     const value = Math.max(25, Math.min(1000, Math.round(percent)));
+    setFrameSizeInput(String(value));
     const snappedToFit = value >= 97 && value <= 103;
     const zoom = snappedToFit ? 1 : value / 100;
     updateCrop({
@@ -1511,7 +1518,7 @@ export default function App() {
       return;
     }
 
-    const audioTrack = getOrCreateTrack("audio");
+    const audioTrack = createTrack("audio", "Extracted Audio");
     const audioClipId = makeId();
     try {
       const nextClips = extractAudioFromClip(
@@ -1520,6 +1527,7 @@ export default function App() {
         audioTrack.id,
         audioClipId,
       );
+      syncTracks([...tracksRef.current, audioTrack]);
       commitClips(nextClips);
       setSelectedClipId(audioClipId);
       setSelectedClipIds([audioClipId]);
@@ -4607,10 +4615,43 @@ export default function App() {
                 <button type="button" className={transformTab === "crop" ? "selected" : ""} onClick={() => setTransformTab("crop")}>Crop</button>
               </div>
               {transformTab === "resize" ? <>
-                <label className="range-control">
-                  <span>Frame size <strong>{Math.round(crop.zoom * 100)}%</strong></span>
-                  <input type="range" min="25" max="1000" step="1" value={Math.round(crop.zoom * 100)} onChange={(event) => updateResize(Number(event.target.value))} />
-                </label>
+                <div className="range-control frame-size-control">
+                  <div className="frame-size-heading">
+                    <span>Frame size</span>
+                    <label className="frame-size-number">
+                      <input
+                        type="number"
+                        min="25"
+                        max="1000"
+                        step="1"
+                        value={frameSizeInput}
+                        aria-label="Frame size percentage"
+                        onChange={(event) => setFrameSizeInput(event.target.value)}
+                        onBlur={() => {
+                          const parsed = Number(frameSizeInput);
+                          const value = frameSizeInput.trim() && Number.isFinite(parsed)
+                            ? Math.max(25, Math.min(1000, Math.round(parsed)))
+                            : Math.round(crop.zoom * 100);
+                          setFrameSizeInput(String(value));
+                          updateResize(value);
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") event.currentTarget.blur();
+                        }}
+                      />
+                      <span>%</span>
+                    </label>
+                  </div>
+                  <input
+                    type="range"
+                    min="25"
+                    max="1000"
+                    step="1"
+                    value={Math.round(crop.zoom * 100)}
+                    onChange={(event) => updateResize(Number(event.target.value))}
+                    aria-label="Adjust frame size"
+                  />
+                </div>
                 <p className="control-hint">100% snaps back to Fit. Below 100% makes the frame smaller; above 100% enlarges and crops it, up to 1000%.</p>
               </> : <>
                 <div className="fit-mode-buttons">

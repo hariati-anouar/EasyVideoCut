@@ -769,27 +769,44 @@
 .effects-footnote{margin:9px 2px 5px;color:#777f90;font-size:8px;line-height:1.55}
 
 
-/* Clearer subtitle-list controls and spacing */
-.caption-subtitle-toolbar{display:flex;flex:0 0 auto;flex-direction:column;align-items:stretch;gap:9px;margin-bottom:12px}
-.caption-toolbar-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
-.caption-toolbar-heading>div{display:flex;flex-direction:column;gap:4px;min-width:0}
-.caption-toolbar-heading strong{color:#e7e8ef;font-size:11px}
-.caption-toolbar-heading small{color:#858d9c;font-size:9px;line-height:1.45}
-.caption-toolbar-count{display:grid;place-items:center;flex:0 0 auto;min-width:30px;height:28px;padding:0 8px;border:1px solid #45405f;border-radius:7px;background:#29263a;color:#c9c1ff;font-size:10px;font-weight:700;font-variant-numeric:tabular-nums}
-.caption-add-button-wide{width:100%;min-height:35px;padding:9px 10px;font-size:10px}
-.caption-list-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;width:100%}
-.caption-import-export-button{min-width:0;border:1px solid #363c49;border-radius:7px;background:#20242d;color:#b8bfcc;padding:8px 6px;font-size:9px;font-weight:600;transition:background .15s,border-color .15s,color .15s}
-.caption-import-export-button:hover:not(:disabled){border-color:#625b8e;background:#2a2939;color:#e4e0ff}
-.caption-import-export-button:disabled{opacity:.42;cursor:not-allowed}
-.caption-cue-list{gap:7px}
-.caption-cue-item{min-height:62px;gap:10px;padding:10px;border-radius:9px}
-.caption-cue-index{align-self:flex-start;margin-top:1px}
-.caption-cue-copy{gap:7px}
-.caption-cue-copy strong{font-size:10px;line-height:1.5}
-.caption-cue-copy small{align-self:flex-start;padding:3px 6px;border:1px solid #303543;border-radius:5px;background:#191d26;color:#a3aaba;font-size:9px;line-height:1.2}
-.caption-cue-arrow{align-self:center;margin-left:2px;font-size:18px}
-.caption-empty-state{margin:2px 0;padding:28px 13px;border:1px dashed #3b4050;border-radius:10px;background:#1c2029}
-.caption-empty-state span{max-width:235px;font-size:9px;line-height:1.6}
+/* Subtitle list: compact actions, balanced hierarchy, readable timing */
+.caption-subtitle-toolbar{display:flex;flex:0 0 auto;flex-direction:column;gap:10px;margin-bottom:10px}
+.caption-subtitle-toolbar-top{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
+.caption-subtitle-toolbar-title{display:flex;flex-direction:column;gap:4px;min-width:0}
+.caption-subtitle-toolbar-title strong{color:#e6e8f0;font-size:11px;font-weight:700}
+.caption-subtitle-toolbar-title small{color:#818a99;font-size:9px;line-height:1.35}
+.caption-subtitle-toolbar-right{display:flex;align-items:center;gap:7px;flex:0 0 auto}
+.caption-toolbar-count{display:grid;place-items:center;min-width:27px;height:27px;padding:0 7px;border:1px solid #3a4050;border-radius:7px;background:#20242e;color:#c3c8d4;font-size:9px;font-weight:700;font-variant-numeric:tabular-nums}
+.caption-add-compact{min-height:29px;padding:6px 10px;font-size:9px}
+.caption-subtitle-file-actions{display:flex;gap:7px;padding-bottom:10px;border-bottom:1px solid #2d323e}
+.caption-file-action{display:flex;align-items:center;justify-content:center;gap:6px;flex:1;min-width:0;min-height:30px;border:1px solid #353b49;border-radius:6px;background:#20242d;color:#aeb6c5;padding:6px 8px;font-size:9px;font-weight:600;transition:background .15s,border-color .15s,color .15s}
+.caption-file-action span{color:#aaa0ef;font-size:13px;line-height:1}
+.caption-file-action:hover:not(:disabled){border-color:#635b91;background:#29283a;color:#e3e0ff}
+.caption-file-action:disabled{opacity:.4;cursor:not-allowed}
+.caption-cue-list{gap:6px;padding:2px 1px 12px}
+.caption-cue-item{display:grid;grid-template-columns:29px minmax(0,1fr) 10px;align-items:center;gap:9px;min-height:62px;padding:9px 9px;border:1px solid #303644;border-radius:8px;background:#1e222b;color:#e0e3eb;transition:background .15s,border-color .15s,transform .15s}
+.caption-cue-item:hover{border-color:#50566a;background:#252a35}
+.caption-cue-item.selected{border-color:#8175ca;background:#302d45;box-shadow:inset 0 0 0 1px #8b7be933}
+.caption-cue-index{display:grid;place-items:center;align-self:center;width:27px;height:27px;border:1px solid #393b50;border-radius:7px;background:#29283a;color:#b8b0ec;font-size:9px;font-weight:700;font-variant-numeric:tabular-nums}
+.caption-cue-copy{display:flex;flex-direction:column;gap:6px;min-width:0}
+.caption-cue-copy strong{display:-webkit-box;overflow:hidden;-webkit-line-clamp:2;-webkit-box-orient:vertical;color:#e4e6ed;font-size:10px;font-weight:550;line-height:1.45;white-space:normal;overflow-wrap:anywhere}
+.caption-cue-time{display:flex;align-items:center;gap:5px;color:#929bad;font-size:8px;font-variant-numeric:tabular-nums;letter-spacing:.1px}
+.caption-cue-time i{color:#6f7788;font-style:normal}
+.caption-cue-arrow{color:#858ba0;font-size:17px;line-height:1;text-align:center}
+.caption-empty-state{display:flex;flex-direction:column;align-items:center;gap:9px;margin:2px 0;padding:28px 14px;border:1px dashed #3b4050;border-radius:9px;background:#1c2029;text-align:center;color:#818999}
+.caption-empty-state .caption-empty-icon{margin-bottom:2px}
+.caption-empty-state strong{color:#e0e2eb;font-size:11px}
+.caption-empty-state span{max-width:225px;color:#8991a0;font-size:9px;line-height:1.6}
+.caption-empty-state button{margin-top:3px;border:1px solid #5d558f;border-radius:6px;background:#302b4b;color:#d3ccff;padding:8px 12px;font-size:9px;font-weight:700}
+
+/* Exact numeric frame-size entry beside the slider */
+.frame-size-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+.frame-size-heading>span{color:#9ba1b0;font-size:10px}
+.frame-size-number{display:inline-flex;align-items:center;gap:4px;padding:3px 6px;border:1px solid #3f4055;border-radius:6px;background:#222430;color:#c8c1ff}
+.frame-size-number input{width:54px;min-width:0;border:0;outline:0;background:transparent;color:#e5e1ff;text-align:right;font-size:10px;font-variant-numeric:tabular-nums}
+.frame-size-number input::-webkit-inner-spin-button,.frame-size-number input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.frame-size-number input[type=number]{appearance:textfield;-moz-appearance:textfield}
+.frame-size-number>span{color:#aaa2da;font-size:9px}
 
 /* Video-clip right-click actions */
 .timeline-context-menu-backdrop{position:fixed;inset:0;z-index:10000;background:transparent}
