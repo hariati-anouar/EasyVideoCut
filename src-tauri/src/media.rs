@@ -56,6 +56,8 @@ pub struct SegmentExport {
     pub video_enabled: bool,
     #[serde(default = "default_audio_enabled")]
     pub audio_enabled: bool,
+    #[serde(default = "default_audio_volume")]
+    pub audio_volume: f64,
     pub source_start: f64,
     pub source_end: f64,
     pub timeline_start: f64,
@@ -133,6 +135,9 @@ fn default_video_enabled() -> bool {
 }
 fn default_audio_enabled() -> bool {
     true
+}
+fn default_audio_volume() -> f64 {
+    100.0
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -838,6 +843,9 @@ fn validate_request(request: &ExportRequest) -> Result<(), String> {
         {
             return Err("Every timeline clip must have valid source and timeline time ranges.".to_string());
         }
+        if !clip.audio_volume.is_finite() || !(0.0..=100.0).contains(&clip.audio_volume) {
+            return Err("Clip audio volume must be between 0 and 100 percent.".to_string());
+        }
         if !clip.zoom.is_finite() || !(0.25..=10.0).contains(&clip.zoom) {
             return Err("Frame resize must be between 25% and 1000%.".to_string());
         }
@@ -1421,8 +1429,8 @@ fn build_filter_graph(
             .ok_or_else(|| "An audio clip references missing media.".to_string())?;
         let delay_ms = (clip.timeline_start * 1000.0).round() as u64;
         filters.push(format!(
-            "[{source_index}:a:0]atrim=start={:.6}:end={:.6},asetpts=PTS-STARTPTS,adelay={delay_ms}:all=1[a{index}]",
-            clip.source_start, clip.source_end
+            "[{source_index}:a:0]atrim=start={:.6}:end={:.6},asetpts=PTS-STARTPTS,volume={:.4},adelay={delay_ms}:all=1[a{index}]",
+            clip.source_start, clip.source_end, clip.audio_volume / 100.0
         ));
         audio_labels.push(format!("[a{index}]"));
     }
@@ -1616,6 +1624,7 @@ mod tests {
             track_order: 0,
             video_enabled: true,
             audio_enabled: true,
+            audio_volume: 100.0,
             source_start: 0.0,
             source_end: 5.0,
             timeline_start: 0.0,
@@ -1875,6 +1884,7 @@ mod tests {
         let mut extracted_audio = segment();
         extracted_audio.track_id = "audio-1".to_string();
         extracted_audio.track_kind = "audio".to_string();
+        extracted_audio.audio_volume = 42.0;
         let mut audio_ids = HashSet::new();
         audio_ids.insert("source-1".to_string());
 
@@ -1887,11 +1897,12 @@ mod tests {
         assert_eq!(graph.graph.matches("[0:v:0]").count(), 1);
         assert_eq!(graph.graph.matches("[0:a:0]").count(), 1);
         assert!(graph.graph.contains("amix=inputs=1"));
+        assert!(graph.graph.contains("volume=0.4200"));
     }
 
 
     #[test]
-    fn adds_a_full_frame_fade_through_black_between_adjacent_clips() {
+    fn adds_a_full_frame_fade_through-black_between-adjacent-clips() {
         let mut first = segment();
         first.id = "first".to_string();
         first.source_start = 0.0;
@@ -2086,6 +2097,7 @@ mod rotation_filter_tests {
             track_order: 0,
             video_enabled: true,
             audio_enabled: true,
+            audio_volume: 100.0,
             source_start: 0.0,
             source_end: 5.0,
             timeline_start: 0.0,
@@ -2155,6 +2167,7 @@ mod rotation_filter_tests {
             track_order: 0,
             video_enabled: true,
             audio_enabled: true,
+            audio_volume: 100.0,
             source_start: 0.0,
             source_end: 5.0,
             timeline_start: 0.0,
@@ -2191,6 +2204,7 @@ mod rotation_filter_tests {
             track_order: 0,
             video_enabled: true,
             audio_enabled: true,
+            audio_volume: 100.0,
             source_start: 0.0,
             source_end: 5.0,
             timeline_start: 0.0,
@@ -2242,6 +2256,7 @@ mod rotation_filter_tests {
             track_order: 1,
             video_enabled: true,
             audio_enabled: true,
+            audio_volume: 100.0,
             source_start: 0.0,
             source_end: 5.0,
             timeline_start: 0.0,

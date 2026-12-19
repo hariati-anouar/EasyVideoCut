@@ -793,3 +793,18 @@
 .frame-size-number{display:inline-flex;align-items:center;justify-content:flex-end;gap:2px;flex:0 0 auto;min-width:0;min-height:30px;height:30px;box-sizing:border-box;margin:0;padding:0 7px;border:1px solid #3a4050;border-radius:6px;background:#20232c;overflow:visible;line-height:1;white-space:nowrap}
 .frame-size-number input{display:block;box-sizing:border-box;width:40px;height:24px;min-height:24px;flex:0 0 40px;margin:0;padding:1px 0 0;border:0;outline:0;background:transparent;color:#e5e1ff;text-align:right;font-family:inherit;font-size:12px;font-weight:600;line-height:22px;font-variant-numeric:tabular-nums;overflow:visible}
 .frame-size-number>span{display:block;flex:0 0 auto;margin:0;color:#aeb3c1;font-size:10px;font-weight:600;line-height:20px}
+
+
+/* Timeline filmstrips for image and video clips */
+.clip-block.has-thumbnails{isolation:isolate;padding-left:8px;padding-right:8px}
+.clip-block .clip-thumbnail-strip{position:absolute;inset:0;z-index:0;display:flex;overflow:hidden;pointer-events:none;opacity:.88}
+.clip-block .clip-thumbnail-strip img{display:block;flex:1 1 0;width:0;min-width:0;height:100%;object-fit:cover;object-position:center;filter:saturate(.9)}
+.clip-block .clip-thumbnail-tint{position:absolute;inset:0;z-index:1;background:linear-gradient(90deg,rgba(12,14,20,.76),rgba(12,14,20,.36) 58%,rgba(12,14,20,.58));pointer-events:none}
+.clip-block .clip-film,.clip-block .clip-label,.clip-block .clip-audio-indicator,.clip-block small{position:relative;z-index:2;text-shadow:0 1px 3px #000}
+.clip-block .clip-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700}
+.clip-block .clip-audio-indicator{display:grid;place-items:center;flex:0 0 17px;width:17px;height:17px;margin-left:2px;border:1px solid rgba(255,255,255,.28);border-radius:4px;background:rgba(8,10,15,.56);color:#e6e0ff;font-size:10px;font-weight:700;text-shadow:none}
+.clip-block .clip-audio-indicator.muted{border-color:rgba(255,173,105,.4);color:#ffc18e}
+.clip-block.has-thumbnails small{flex:0 0 auto;margin-left:0;padding:2px 4px;border-radius:4px;background:rgba(8,10,15,.58);color:#fff;font-variant-numeric:tabular-nums}
+.clip-audio-inspector .range-control{margin-top:12px}
+.clip-audio-actions{display:flex;gap:7px;margin-top:10px}
+.clip-audio-actions .project-action{flex:1;min-width:0;margin:0;padding:8px 9px;font-size:10px}

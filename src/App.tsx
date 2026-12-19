@@ -128,6 +128,7 @@ type MediaItem = ProjectMedia & {
   width: number;
   height: number;
   thumbnailUrl?: string;
+  thumbnailUrls?: string[];
 };
 type ExportResponse = { outputPath: string; message: string };
 type ExportProgress = {
@@ -442,10 +443,11 @@ function probeMedia(
   });
 }
 
-function createVideoThumbnail(url: string): Promise<string | null> {
+function createVideoThumbnail(url: string, targetTimeSeconds?: number): Promise<string | null> {
   return new Promise((resolve) => {
     const video = document.createElement("video");
     let finished = false;
+    let captureTargetTime = 0;
     const timeout = window.setTimeout(() => finish(null), 10000);
     const finish = (thumbnail: string | null) => {
       if (finished) return;
@@ -482,18 +484,30 @@ function createVideoThumbnail(url: string): Promise<string | null> {
     video.muted = true;
     video.playsInline = true;
     video.onloadedmetadata = () => {
-      const target = Math.min(0.25, Math.max(0, video.duration * 0.1));
-      if (target > 0.01) video.currentTime = target;
+      const fallbackTarget = Math.min(0.25, Math.max(0, video.duration * 0.1));
+      const requestedTarget = Number.isFinite(targetTimeSeconds)
+        ? Math.max(0, targetTimeSeconds as number)
+        : fallbackTarget;
+      captureTargetTime = Math.max(0, Math.min(Math.max(0, video.duration - 0.05), requestedTarget));
+      if (captureTargetTime > 0.01) video.currentTime = captureTargetTime;
       else capture();
     };
     video.onloadeddata = () => {
-      if (video.currentTime <= 0.01) capture();
+      if (captureTargetTime <= 0.01) capture();
     };
     video.onseeked = capture;
     video.onerror = () => finish(null);
     video.src = url;
     video.load();
   });
+}
+
+function createVideoThumbnailStrip(url: string, durationSeconds: number): Promise<string[]> {
+  const sampleTimes = [0.12, 0.5, 0.88].map((ratio) =>
+    Math.max(0, Math.min(Math.max(0, durationSeconds - 0.05), durationSeconds * ratio)),
+  );
+  return Promise.all(sampleTimes.map((time) => createVideoThumbnail(url, time)))
+    .then((thumbnails) => thumbnails.filter((thumbnail): thumbnail is string => Boolean(thumbnail)));
 }
 
 export default function App() {
@@ -533,6 +547,7 @@ export default function App() {
   const tracksRef = useRef<ProjectTrack[]>(initialTracks);
   const videoRefs = useRef(new Map<string, HTMLVideoElement>());
   const audioRefs = useRef(new Map<string, HTMLAudioElement>());
+  const audioVolumeHistoryActiveRef = useRef(false);
   const heldTransitionClipIdsRef = useRef(new Set<string>());
   const undoStackRef = useRef<TimelineHistorySnapshot[]>([]);
   const redoStackRef = useRef<TimelineHistorySnapshot[]>([]);
@@ -823,10 +838,21 @@ export default function App() {
     const track = tracks.find((item) => item.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
     const source = media.find((item) => item.id === clip.mediaId);
     return clip.audioEnabled !== false &&
+      clip.audioMuted !== true &&
       source !== undefined &&
       getTimelineClipKind(clip, source) === "audio" &&
       track?.audioEnabled !== false;
   });
+
+  useEffect(() => {
+    for (const clip of clips) {
+      const volume = Math.max(0, Math.min(1, (clip.audioVolume ?? 100) / 100));
+      const video = videoRefs.current.get(clip.id);
+      const audio = audioRefs.current.get(clip.id);
+      if (video) video.volume = volume;
+      if (audio) audio.volume = volume;
+    }
+  }, [clips]);
   const masterVideoClip = activeVisualClips.find((clip) =>
     getTimelineClipKind(clip, media.find((item) => item.id === clip.mediaId)) === "video",
   ) ?? null;
@@ -1349,12 +1375,12 @@ export default function App() {
       syncMedia([...mediaRef.current, item]);
 
       if (kind === "video") {
-        void createVideoThumbnail(url).then((thumbnailUrl) => {
-          if (!thumbnailUrl || !mediaRef.current.some((source) => source.id === item.id)) return;
+        void createVideoThumbnailStrip(url, item.durationSeconds).then((thumbnailUrls) => {
+          if (!thumbnailUrls.length || !mediaRef.current.some((source) => source.id === item.id)) return;
           syncMedia(mediaRef.current.map((source) => source.id === item.id
-            ? { ...source, thumbnailUrl }
+            ? { ...source, thumbnailUrls, thumbnailUrl: thumbnailUrls[0] }
             : source));
-      });
+        });
       }
 
       if (kind === "video" && mediaRef.current.filter((source) => source.kind === "video").length === 1) {
@@ -1533,6 +1559,50 @@ export default function App() {
       return { ...clip, effects: clip.effects.filter((effect) => effect.id !== effectId) };
     }));
     setMessage("Effect removed.");
+  }
+
+  function beginAudioVolumeAdjustment() {
+    if (audioVolumeHistoryActiveRef.current) return;
+    pushTimelineHistory();
+    audioVolumeHistoryActiveRef.current = true;
+    syncHistoryState();
+  }
+
+  function updateSelectedClipAudioVolume(volume: number) {
+    const ids = new Set(selectedClipIds.length ? selectedClipIds : selectedClipId ? [selectedClipId] : []);
+    if (!ids.size) return;
+    if (!audioVolumeHistoryActiveRef.current) beginAudioVolumeAdjustment();
+    const safeVolume = Math.max(0, Math.min(100, Math.round(volume)));
+    syncClips(clipsRef.current.map((clip) => {
+      if (!ids.has(clip.id)) return clip;
+      const source = mediaRef.current.find((item) => item.id === clip.mediaId);
+      const kind = source ? getTimelineClipKind(clip, source) : "video";
+      return kind === "video" || kind === "audio" ? { ...clip, audioVolume: safeVolume } : clip;
+    }));
+  }
+
+  function finishAudioVolumeAdjustment() {
+    if (!audioVolumeHistoryActiveRef.current) return;
+    audioVolumeHistoryActiveRef.current = false;
+    syncHistoryState();
+  }
+
+  function toggleSelectedClipAudioMute() {
+    const ids = new Set(selectedClipIds.length ? selectedClipIds : selectedClipId ? [selectedClipId] : []);
+    const targets = clipsRef.current.filter((clip) => {
+      if (!ids.has(clip.id)) return false;
+      const source = mediaRef.current.find((item) => item.id === clip.mediaId);
+      const kind = source ? getTimelineClipKind(clip, source) : "video";
+      return kind === "video" || kind === "audio";
+    });
+    if (!targets.length) return;
+    const shouldMute = !targets.every((clip) => clip.audioMuted === true);
+    commitClips(clipsRef.current.map((clip) =>
+      ids.has(clip.id) && targets.some((target) => target.id === clip.id)
+        ? { ...clip, audioMuted: shouldMute }
+        : clip,
+    ));
+    setMessage(shouldMute ? "Selected clip audio muted." : "Selected clip audio enabled.");
   }
 
   function extractAudioFromTimelineClip(clipId: string) {
@@ -1769,10 +1839,10 @@ export default function App() {
       setDefaultCaptionStyleId(project.defaultCaptionStyleId);
       for (const item of restoredMedia) {
         if (item.kind !== "video") continue;
-        void createVideoThumbnail(item.url).then((thumbnailUrl) => {
-          if (!thumbnailUrl || !mediaRef.current.some((source) => source.id === item.id)) return;
+        void createVideoThumbnailStrip(item.url, item.durationSeconds).then((thumbnailUrls) => {
+          if (!thumbnailUrls.length || !mediaRef.current.some((source) => source.id === item.id)) return;
           syncMedia(mediaRef.current.map((source) => source.id === item.id
-            ? { ...source, thumbnailUrl }
+            ? { ...source, thumbnailUrls, thumbnailUrl: thumbnailUrls[0] }
             : source));
         });
       }
@@ -3258,7 +3328,7 @@ export default function App() {
 
       const clipKind = getTimelineClipKind(clip, item);
       if (clipKind === "audio") {
-        if (clip.audioEnabled === false || track.audioEnabled === false) continue;
+        if (clip.audioEnabled === false || clip.audioMuted === true || track.audioEnabled === false) continue;
         const element = audioRefs.current.get(clip.id);
         if (!element) continue;
         if (Math.abs(element.currentTime - targetTime) > 0.75) {
@@ -3321,7 +3391,7 @@ export default function App() {
         // All enabled audio lanes play alongside the video and each other.
         const element = audioRefs.current.get(clip.id);
         if (!element) continue;
-        if (clip.audioEnabled === false || track.audioEnabled === false || !playing) {
+        if (clip.audioEnabled === false || clip.audioMuted === true || track.audioEnabled === false || !playing) {
           element.pause();
           continue;
         }
@@ -3819,7 +3889,8 @@ export default function App() {
               trackKind,
               trackOrder: Math.max(0, orderedTracks.length - 1 - orderedTracks.findIndex((item) => item.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))),
               videoEnabled: track?.visible !== false,
-              audioEnabled: clip.audioEnabled !== false && track?.audioEnabled !== false,
+              audioEnabled: clip.audioEnabled !== false && clip.audioMuted !== true && track?.audioEnabled !== false,
+              audioVolume: clip.audioVolume ?? 100,
               sourceStart: clip.sourceStart,
               sourceEnd: clip.sourceEnd,
               timelineStart: clip.timelineStart,
@@ -4297,7 +4368,7 @@ export default function App() {
                     else videoRefs.current.delete(clip.id);
                   }}
                   src={item.url}
-                  muted={clip.audioEnabled === false || tracks.find((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.audioEnabled === false || !isClipAudibleAtTime(clip, playhead)}
+                  muted={clip.audioEnabled === false || clip.audioMuted === true || tracks.find((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.audioEnabled === false || !isClipAudibleAtTime(clip, playhead)}
                   playsInline
                   preload="auto"
                   style={{
@@ -4486,6 +4557,7 @@ export default function App() {
                   src={item.url}
                   preload="auto"
                   onLoadedMetadata={(event) => {
+                    event.currentTarget.volume = Math.max(0, Math.min(1, (clip.audioVolume ?? 100) / 100));
                     const target = clip.sourceStart + Math.max(0, playhead - clip.timelineStart);
                     try { event.currentTarget.currentTime = target; } catch { /* metadata just loaded */ }
                     const track = tracks.find((candidate) => candidate.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
@@ -4630,11 +4702,41 @@ export default function App() {
               <label className="range-control"><span>Horizontal position <strong>{Math.round(selectedClip.overlay?.positionX ?? 50)}%</strong></span><input type="range" min="0" max="100" value={selectedClip.overlay?.positionX ?? 50} onChange={(event) => updateImageOverlay({ positionX: Number(event.target.value) })} /></label>
               <label className="range-control"><span>Vertical position <strong>{Math.round(selectedClip.overlay?.positionY ?? 50)}%</strong></span><input type="range" min="0" max="100" value={selectedClip.overlay?.positionY ?? 50} onChange={(event) => updateImageOverlay({ positionY: Number(event.target.value) })} /></label>
             </div>}
-            {selectedClipKind === "video" && <div className="inspector-section">
+            {(selectedClipKind === "video" || selectedClipKind === "audio") && <div className="inspector-section clip-audio-inspector">
               <div className="inspector-label">AUDIO</div>
-              {selectedClip.audioEnabled === false
-                ? <p className="control-hint">Audio is separated onto an audio track.</p>
-                : <button type="button" className="project-action" onClick={extractSelectedAudio}>Extract audio</button>}
+              {selectedClipKind === "video" && selectedClip.audioEnabled === false
+                ? <p className="control-hint">Original audio is on a separate audio clip. Select that audio clip to adjust its volume.</p>
+                : <>
+                  <label className="range-control">
+                    <span>Volume <strong>{Math.round(selectedClip.audioVolume ?? 100)}%</strong></span>
+                    <input
+                      type="range"
+                      min="0"
+                      max="100"
+                      step="1"
+                      value={selectedClip.audioVolume ?? 100}
+                      onPointerDown={beginAudioVolumeAdjustment}
+                      onPointerUp={finishAudioVolumeAdjustment}
+                      onKeyUp={finishAudioVolumeAdjustment}
+                      onBlur={finishAudioVolumeAdjustment}
+                      onChange={(event) => updateSelectedClipAudioVolume(Number(event.target.value))}
+                      aria-label="Selected clip volume"
+                    />
+                  </label>
+                  <div className="clip-audio-actions">
+                    <button
+                      type="button"
+                      className="project-action"
+                      onClick={toggleSelectedClipAudioMute}
+                    >{selectedClip.audioMuted === true ? "Unmute clip" : "Mute clip"}</button>
+                    {selectedClipKind === "video" && <button
+                      type="button"
+                      className="project-action"
+                      onClick={extractSelectedAudio}
+                    >Extract audio</button>}
+                  </div>
+                  <p className="control-hint">Volume and mute are saved with the project and included in preview and export.</p>
+                </>}
             </div>}
             {selectedClipKind === "video" && <div className="inspector-section">
               <div className="inspector-label">FRAME TRANSFORM</div>
@@ -4908,11 +5010,17 @@ export default function App() {
                 const clipDuration = getClipDuration(resizedClip);
                 const width = timelineTimeToPixels(clipDuration, timelinePixelsPerSecond);
                 const clipKind = getTimelineClipKind(clip, item);
+                const clipThumbnails = clipKind === "image"
+                  ? [item.url]
+                  : clipKind === "video"
+                    ? item.thumbnailUrls?.length ? item.thumbnailUrls : item.thumbnailUrl ? [item.thumbnailUrl] : []
+                    : [];
+                const hasClipThumbnails = clipThumbnails.length > 0;
                 return <button
                   key={clip.id}
                   data-clip-id={clip.id}
                   type="button"
-                  className={`clip-block clip-${clipKind} ${selectedClipIds.includes(clip.id) || selectedClipId === clip.id ? "selected" : ""} ${draggedClipId === clip.id || clipDragPreview?.clipIds.includes(clip.id) ? "dragging" : ""}`}
+                  className={`clip-block clip-${clipKind} ${hasClipThumbnails ? "has-thumbnails" : ""} ${selectedClipIds.includes(clip.id) || selectedClipId === clip.id ? "selected" : ""} ${draggedClipId === clip.id || clipDragPreview?.clipIds.includes(clip.id) ? "dragging" : ""}`}
                   style={{ left: `${left}px`, width: `${Math.max(width, 7)}px` }}
                   onPointerDown={(event) => beginClipDrag(event, clip)}
                   onPointerMove={(event) => moveClipDragPointer(event, clip)}
@@ -4948,8 +5056,22 @@ export default function App() {
                   }}
                   title={`${item.fileName} · drag vertically to create a track, horizontally to move; Ctrl/⌘-click to multi-select · ${formatTime(clipDuration)}`}
                 >
+                  {hasClipThumbnails && <span className="clip-thumbnail-strip" aria-hidden="true">
+                    {clipThumbnails.map((thumbnail, index) => <img
+                      key={`${clip.id}-thumbnail-${index}`}
+                      src={thumbnail}
+                      alt=""
+                      draggable={false}
+                    />)}
+                  </span>}
+                  {hasClipThumbnails && <span className="clip-thumbnail-tint" aria-hidden="true" />}
                   <span className="clip-film">{mediaIcon(clipKind)}</span>
-                  <span>{item.fileName}</span>
+                  <span className="clip-label">{item.fileName}</span>
+                  {(clipKind === "video" || clipKind === "audio") && <span
+                    className={`clip-audio-indicator ${clip.audioMuted === true || clip.audioEnabled === false ? "muted" : ""}`}
+                    title={clip.audioMuted === true || clip.audioEnabled === false ? "Clip audio muted" : `Clip volume: ${Math.round(clip.audioVolume ?? 100)}%`}
+                    aria-label={clip.audioMuted === true || clip.audioEnabled === false ? "Clip audio muted" : "Clip audio enabled"}
+                  >{clip.audioMuted === true || clip.audioEnabled === false ? "⊘" : "♫"}</span>}
                   <small>{formatTime(clipDuration)}</small>
                   <span className="clip-resize-handle left"
                   title="Drag to trim or extend the clip start" role="slider" aria-label="Clip start"

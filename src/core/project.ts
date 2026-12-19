@@ -480,6 +480,11 @@ function isTimelineClip(value: unknown): value is TimelineClip {
     value.timelineStart >= 0 &&
     (value.trackId === undefined || typeof value.trackId === "string") &&
     (value.audioEnabled === undefined || typeof value.audioEnabled === "boolean") &&
+    (value.audioMuted === undefined || typeof value.audioMuted === "boolean") &&
+    (value.audioVolume === undefined || (
+      typeof value.audioVolume === "number" && Number.isFinite(value.audioVolume) &&
+      value.audioVolume >= 0 && value.audioVolume <= 100
+    )) &&
     (value.transitionOut === undefined || isClipTransition(value.transitionOut)) &&
     (value.crop === undefined || isCropTransform(value.crop)) &&
     (value.overlay === undefined || isImageOverlayTransform(value.overlay)) &&

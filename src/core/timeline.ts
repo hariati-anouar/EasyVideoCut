@@ -55,6 +55,10 @@ export interface TimelineClip {
   trackId?: string;
   /** Whether this clip should play/export the source file's embedded audio. */
   audioEnabled?: boolean;
+  /** Per-clip audio gain, expressed as a percentage from 0 to 100. */
+  audioVolume?: number;
+  /** Mutes only this clip without changing the containing track. */
+  audioMuted?: boolean;
   /** Optional transition from this clip to the next clip on the same track. */
   transitionOut?: ClipTransition;
   crop?: CropTransform;
@@ -1270,6 +1274,8 @@ export function extractAudioFromClip(
     timelineStart: source.timelineStart,
     trackId: audioTrackId,
     audioEnabled: true,
+    audioVolume: source.audioVolume ?? 100,
+    audioMuted: source.audioMuted ?? false,
   };
 
   return [
