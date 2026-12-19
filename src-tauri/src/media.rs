@@ -2304,6 +2304,7 @@ mod xfade_transition_tests {
             track_order: 0,
             video_enabled: true,
             audio_enabled: true,
+            audio_volume: 100.0,
             source_start,
             source_end,
             timeline_start,
