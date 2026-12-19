@@ -656,12 +656,7 @@ export default function App() {
 
     void currentWindow.onCloseRequested((event) => {
       if (showHomeRef.current) {
-        // Explicitly destroy the native window from the welcome screen.
-        // This avoids leaving the app open when the native close request is intercepted.
-        event.preventDefault();
-        void currentWindow.destroy().catch((error) => {
-          setMessage("Could not close EasyVideoCut: " + String(error));
-        });
+        // On the welcome screen, allow Tauri's native close request to close the app normally.
         return;
       }
 
