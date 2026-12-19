@@ -105,8 +105,8 @@ export default function CaptionsWorkspace(props: Props) {
           </div>
           <span className="caption-toolbar-count" aria-label={`${sortedCaptions.length} subtitles`}>{sortedCaptions.length}</span>
           <button type="button" className="caption-add-button caption-add-compact" onClick={props.onAddCaption}>＋ Add</button>
-          <button type="button" className="caption-file-action" onClick={props.onImportSrt} disabled={!props.isDesktop}><span>↥</span> Import SRT</button>
-          <button type="button" className="caption-file-action" onClick={props.onExportSrt} disabled={!props.isDesktop || !props.canExportSrt}><span>↧</span> Export SRT</button>
+          <button type="button" className="caption-add-button caption-add-compact caption-file-action" onClick={props.onImportSrt} disabled={!props.isDesktop}><span>↥</span> Import SRT</button>
+          <button type="button" className="caption-add-button caption-add-compact caption-file-action" onClick={props.onExportSrt} disabled={!props.isDesktop || !props.canExportSrt}><span>↧</span> Export SRT</button>
         </div>
         <div className={sortedCaptions.length ? "caption-cue-list" : "caption-cue-list caption-cue-list-empty"}>
           {sortedCaptions.length ? sortedCaptions.map((caption, index) => (
@@ -287,8 +287,7 @@ export default function CaptionsWorkspace(props: Props) {
         </div></details>}
         <div className="caption-panel-footnote">Your style edits are saved with the project and previewed live.</div>
       </>}
-      </div>
-      {props.section === "auto" && <div className="caption-sticky-action">
+            {props.section === "auto" && <div className="caption-sticky-action">
         {props.error && <div className="caption-error-message">{props.error}</div>}
         <div className="caption-cta-status">
           <span className={selectedModel?.downloaded ? "ready" : ""}>{selectedModel?.downloaded ? `Ready · ${selectedModel.label}` : "Download a model to continue"}</span>
@@ -299,6 +298,7 @@ export default function CaptionsWorkspace(props: Props) {
         </button>
         <div className="caption-panel-footnote">Select multiple split segments with the timeline selection box; Generate captions processes every selected video/audio segment. Audio stays on this device.</div>
       </div>}
+      </div>
     </aside>
   );
 }

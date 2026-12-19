@@ -776,7 +776,7 @@
 .caption-subtitle-toolbar-title small{color:#818a99;font-size:8px;line-height:1.25;white-space:nowrap}
 .caption-toolbar-count{display:grid;place-items:center;flex:0 0 25px;width:25px;height:27px;padding:0;border:1px solid #3a4050;border-radius:6px;background:#20242e;color:#c3c8d4;font-size:9px;font-weight:700;font-variant-numeric:tabular-nums}
 .caption-add-compact{flex:0 0 auto;min-height:28px;padding:6px 8px;font-size:8px;white-space:nowrap}
-.caption-subtitle-toolbar .caption-file-action{flex:0 0 auto;min-height:28px;padding:6px 7px;font-size:8px;white-space:nowrap}
+.caption-subtitle-toolbar .caption-file-action{display:inline-flex;flex:0 0 auto;align-items:center;justify-content:center;gap:4px;min-height:28px;padding:6px 8px;font-size:8px;white-space:nowrap}
 .caption-subtitle-toolbar .caption-file-action span{font-size:11px}
 .caption-subtitle-toolbar .caption-add-button{white-space:nowrap}
 
@@ -788,6 +788,8 @@
 .caption-empty-state{width:100%;box-sizing:border-box}
 
 /* Keep every digit vertically inside the numeric frame-size field */
-.frame-size-number{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:32px;height:32px;box-sizing:border-box;padding:0 7px;overflow:visible;line-height:1}
-.frame-size-number input{display:block;box-sizing:border-box;width:52px;height:26px;min-height:26px;flex:0 0 52px;margin:0;padding:1px 0 0;border:0;outline:0;background:transparent;color:#e5e1ff;text-align:right;font-family:inherit;font-size:12px;font-weight:600;line-height:24px;font-variant-numeric:tabular-nums;overflow:visible}
-.frame-size-number>span{display:block;flex:0 0 auto;line-height:20px}
+.frame-size-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.frame-size-heading>span{display:block;margin:0}
+.frame-size-number{display:inline-flex;align-items:center;justify-content:flex-end;gap:2px;flex:0 0 auto;min-width:0;min-height:30px;height:30px;box-sizing:border-box;margin:0;padding:0 7px;border:1px solid #3a4050;border-radius:6px;background:#20232c;overflow:visible;line-height:1;white-space:nowrap}
+.frame-size-number input{display:block;box-sizing:border-box;width:40px;height:24px;min-height:24px;flex:0 0 40px;margin:0;padding:1px 0 0;border:0;outline:0;background:transparent;color:#e5e1ff;text-align:right;font-family:inherit;font-size:12px;font-weight:600;line-height:22px;font-variant-numeric:tabular-nums;overflow:visible}
+.frame-size-number>span{display:block;flex:0 0 auto;margin:0;color:#aeb3c1;font-size:10px;font-weight:600;line-height:20px}
