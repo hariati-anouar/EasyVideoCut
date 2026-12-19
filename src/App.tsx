@@ -508,8 +508,15 @@ function createVideoThumbnailStrip(url: string, durationSeconds: number): Promis
   const sampleTimes = Array.from({ length: 5 }, (_, index) => (index + 0.5) / 5).map((ratio) =>
     Math.max(0, Math.min(Math.max(0, durationSeconds - 0.05), durationSeconds * ratio)),
   );
-  return Promise.all(sampleTimes.map((time) => createVideoThumbnail(url, time)))
-    .then((thumbnails) => thumbnails.filter((thumbnail): thumbnail is string => Boolean(thumbnail)));
+  return (async () => {
+    const thumbnails: string[] = [];
+    // Decode one frame at a time to keep memory and CPU use predictable.
+    for (const time of sampleTimes) {
+      const thumbnail = await createVideoThumbnail(url, time);
+      if (thumbnail) thumbnails.push(thumbnail);
+    }
+    return thumbnails;
+  })();
 }
 
 export default function App() {
@@ -5091,7 +5098,7 @@ export default function App() {
                   key={clip.id}
                   data-clip-id={clip.id}
                   type="button"
-                  className={`clip-block clip-${clipKind} ${hasClipThumbnails ? "has-thumbnails" : ""} ${selectedClipIds.includes(clip.id) || selectedClipId === clip.id ? "selected" : ""} ${draggedClipId === clip.id || clipDragPreview?.clipIds.includes(clip.id) ? "dragging" : ""}`}
+                  className={`clip-block clip-${clipKind} ${hasClipThumbnails ? "has-thumbnails" : ""} ${(clipKind === "audio" || (clipKind === "video" && clip.audioEnabled !== false)) ? "has-audio-volume" : ""} ${selectedClipIds.includes(clip.id) || selectedClipId === clip.id ? "selected" : ""} ${draggedClipId === clip.id || clipDragPreview?.clipIds.includes(clip.id) ? "dragging" : ""}`}
                   style={{ left: `${left}px`, width: `${Math.max(width, 7)}px` }}
                   onPointerDown={(event) => beginClipDrag(event, clip)}
                   onPointerMove={(event) => moveClipDragPointer(event, clip)}
@@ -5136,7 +5143,7 @@ export default function App() {
                     />)}
                   </span>}
                   {hasClipThumbnails && <span className="clip-thumbnail-tint" aria-hidden="true" />}
-                  {(clipKind === "video" || clipKind === "audio") && <span
+                  {(clipKind === "audio" || (clipKind === "video" && clip.audioEnabled !== false)) && <span
                     className="clip-volume-line"
                     role="slider"
                     aria-label="Drag to adjust this clip's audio volume"
