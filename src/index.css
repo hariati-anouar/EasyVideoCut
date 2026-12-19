@@ -838,24 +838,24 @@
 .clip-block .clip-thumbnail-tint{background:linear-gradient(90deg,rgba(8,10,15,.34),rgba(8,10,15,.08) 54%,rgba(8,10,15,.3))}
 
 
-/* Expanded caption style gallery */
+/* Caption style picker: a compact swatch beside each name, like Concat. */
 .caption-style-list{
-  display:grid;
-  grid-template-columns:repeat(2,minmax(0,1fr));
+  display:flex;
+  flex-direction:column;
+  gap:7px;
   align-content:start;
-  gap:8px;
   overflow:visible;
   padding:1px 1px 14px;
 }
 .caption-style-card{
-  display:flex;
-  flex-direction:column;
-  align-items:stretch;
-  justify-content:center;
-  gap:7px;
+  display:grid;
+  grid-template-columns:76px minmax(0,1fr);
+  align-items:center;
+  justify-content:stretch;
+  gap:10px;
   min-width:0;
-  min-height:78px;
-  padding:9px;
+  min-height:64px;
+  padding:8px;
   text-align:left;
 }
 .caption-style-card:hover{transform:translateY(-1px)}
@@ -863,19 +863,56 @@
   display:grid;
   place-items:center;
   box-sizing:border-box;
-  width:100%;
-  max-width:100%;
-  min-height:40px;
-  padding:7px 8px;
+  width:76px;
+  max-width:76px;
+  min-height:44px;
+  max-height:56px;
+  padding:5px;
   overflow:hidden;
   text-overflow:ellipsis;
+  white-space:pre-line;
+  border-radius:5px;
+  line-height:1.05;
+  text-align:center;
+}
+.caption-style-copy{
+  display:flex;
+  flex-direction:column;
+  align-items:flex-start;
+  justify-content:center;
+  gap:4px;
+  min-width:0;
+  padding-right:7px;
 }
 .caption-style-name{
-  align-self:flex-start;
+  display:block;
   max-width:100%;
   margin:0;
   overflow:hidden;
   text-overflow:ellipsis;
   white-space:nowrap;
+  color:#e6e8f0;
+  font-size:10px;
+  font-weight:700;
+}
+.caption-style-copy small{
+  display:-webkit-box;
+  max-width:100%;
+  overflow:hidden;
+  -webkit-box-orient:vertical;
+  -webkit-line-clamp:2;
+  color:#9299a8;
+  font-size:8px;
+  line-height:1.35;
 }
 .caption-style-check{top:5px;right:6px}
+.caption-style-editor-content select{
+  width:100%;
+  margin-top:6px;
+  padding:7px 8px;
+  border:1px solid #3a4050;
+  border-radius:6px;
+  background:#20232c;
+  color:#e7e8f0;
+  font-size:10px;
+}

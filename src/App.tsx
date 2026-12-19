@@ -3921,7 +3921,10 @@ export default function App() {
             return {
               start: caption.start,
               end: caption.end,
-              text: wrapCaptionTextForExport(caption.text, style, maxTextWidth, measureCanvas),
+              text: wrapCaptionTextForExport(
+                style.textCase === "upper" ? caption.text.toUpperCase() : caption.text,
+                style, maxTextWidth, measureCanvas,
+              ),
               styleId: style.id,
             };
           })
@@ -4565,7 +4568,7 @@ export default function App() {
                   {selectedCaptionIds.includes(caption.id) && <span className="caption-selection-frame" aria-hidden="true">
                     <i className="top-left" /><i className="top-right" /><i className="bottom-left" /><i className="bottom-right" />
                   </span>}
-                  {caption.text}
+                  {style.textCase === "upper" ? caption.text.toUpperCase() : caption.text}
                   {selectedCaptionId === caption.id && <button
                     type="button"
                     className="caption-font-size-handle"

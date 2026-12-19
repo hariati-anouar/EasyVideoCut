@@ -529,8 +529,45 @@ test("adds new built-in styles to older projects without overwriting customized 
   assert.equal(parsed.captionStyles.length, CAPTION_STYLE_PRESETS.length);
   assert.equal(parsed.captionStyles.find((style) => style.id === "classic")?.fontSize, 51);
   assert.equal(parsed.captionStyles.find((style) => style.id === "classic")?.color, "#ffcc55");
-  assert.ok(parsed.captionStyles.some((style) => style.id === "neon-cyan"));
-  assert.ok(parsed.captionStyles.some((style) => style.id === "lavender-glow"));
+  assert.ok(parsed.captionStyles.some((style) => style.id === "concat-box"));
+  assert.ok(parsed.captionStyles.some((style) => style.id === "concat-subtle"));
+});
+
+test("replaces the previous unwanted style pack when opening a project", () => {
+  const project = createEmptyProject("Replace previous styles", "replace-previous-styles");
+  project.tracks.push({ id: "caption-1", name: "Captions 1", kind: "caption" });
+  const retiredIds = [
+    "creator-pop", "neon-cyan", "yellow-punch", "streamer-purple", "clean-white",
+    "cinema-gold", "retro-terminal", "rose-pink", "sky-blue", "mint-card",
+    "orange-impact", "lavender-glow",
+  ];
+  project.captionStyles.push(...retiredIds.map((id) => ({
+    id,
+    name: id,
+    fontFamily: "Arial",
+    fontSize: 36,
+    color: "#ffffff",
+    backgroundColor: "#000000",
+    backgroundOpacity: 0,
+    outlineColor: "#000000",
+    outlineWidth: 1,
+    bold: true,
+    italic: false,
+    alignment: "center" as const,
+    positionY: 88,
+  })));
+  project.captions = [{
+    id: "cue-1", trackId: "caption-1", start: 0, end: 2,
+    text: "Migrated caption", styleId: "streamer-purple",
+  }];
+  project.defaultCaptionStyleId = "yellow-punch";
+
+  const parsed = parseProjectDocument(serializeProjectDocument(project));
+  assert.equal(parsed.captions[0].styleId, "concat-box");
+  assert.equal(parsed.defaultCaptionStyleId, "concat-flash");
+  assert.ok(!parsed.captionStyles.some((style) => retiredIds.includes(style.id)));
+  assert.ok(parsed.captionStyles.some((style) => style.id === "concat-box"));
+  assert.ok(parsed.captionStyles.some((style) => style.id === "concat-flash"));
 });
 
 test("replaces an unknown caption style reference with the project's default style", () => {

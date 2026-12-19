@@ -30,8 +30,8 @@ test("caption style lookup falls back to the classic preset", () => {
   assert.equal(getCaptionStyle([], "missing").id, "classic");
 });
 
-test("provides a varied built-in caption style library with unique valid presets", () => {
-  assert.ok(CAPTION_STYLE_PRESETS.length >= 16);
+test("provides Concat-inspired caption presets with stable unique IDs", () => {
+  assert.ok(CAPTION_STYLE_PRESETS.length >= 9);
   assert.equal(new Set(CAPTION_STYLE_PRESETS.map((style) => style.id)).size, CAPTION_STYLE_PRESETS.length);
 
   for (const style of CAPTION_STYLE_PRESETS) {
@@ -44,15 +44,17 @@ test("provides a varied built-in caption style library with unique valid presets
     assert.ok(style.backgroundOpacity >= 0 && style.backgroundOpacity <= 1);
     assert.ok(style.outlineWidth >= 0 && style.outlineWidth <= 12);
     assert.ok(style.positionY >= 5 && style.positionY <= 95);
+    if (style.textCase !== undefined) assert.ok(["original", "upper"].includes(style.textCase));
   }
 
   for (const id of [
-    "creator-pop", "neon-cyan", "yellow-punch", "streamer-purple",
-    "clean-white", "cinema-gold", "retro-terminal", "rose-pink",
-    "sky-blue", "mint-card", "orange-impact", "lavender-glow",
+    "classic", "concat-box", "concat-flash", "concat-highlight",
+    "concat-karaoke", "concat-pop", "concat-subtle",
   ]) {
-    assert.ok(CAPTION_STYLE_PRESETS.some((style) => style.id === id), `missing preset: ${id}`);
+    assert.ok(CAPTION_STYLE_PRESETS.some((style) => style.id === id), `missing style family: ${id}`);
   }
+  assert.equal(CAPTION_STYLE_PRESETS.find((style) => style.id === "concat-flash")?.textCase, "upper");
+  assert.equal(CAPTION_STYLE_PRESETS.find((style) => style.id === "concat-pop")?.textCase, "upper");
 });
 
 test("active captions respect cue boundaries and hidden tracks", () => {

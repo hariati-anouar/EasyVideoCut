@@ -196,18 +196,44 @@ export function parseProjectDocument(serialized: string): ProjectDocument {
   }
   if (value.transitions === undefined) value.transitions = [];
   if (value.captions === undefined) value.captions = [];
+  const replacedStyleIds: Record<string, string> = {
+    "creator-pop": "concat-pop",
+    "neon-cyan": "concat-highlight",
+    "yellow-punch": "concat-flash",
+    "streamer-purple": "concat-box",
+    "clean-white": "classic",
+    "cinema-gold": "concat-subtle",
+    "retro-terminal": "concat-subtle",
+    "rose-pink": "concat-pop",
+    "sky-blue": "concat-highlight",
+    "mint-card": "concat-karaoke",
+    "orange-impact": "concat-flash",
+    "lavender-glow": "concat-box",
+  };
+  const replacedStyleIdsSet = new Set(Object.keys(replacedStyleIds));
+  if (typeof value.defaultCaptionStyleId === "string" && replacedStyleIdsSet.has(value.defaultCaptionStyleId)) {
+    value.defaultCaptionStyleId = replacedStyleIds[value.defaultCaptionStyleId];
+  }
   if (value.captionStyles === undefined || (Array.isArray(value.captionStyles) && value.captionStyles.length === 0)) {
     value.captionStyles = CAPTION_STYLE_PRESETS.map((style) => ({ ...style }));
   } else if (Array.isArray(value.captionStyles)) {
-    const existingStyleIds = new Set(
-      value.captionStyles.filter(isCaptionStyle).map((style) => style.id),
+    const keptStyles = value.captionStyles.filter((style) =>
+      isCaptionStyle(style) && !replacedStyleIdsSet.has(style.id),
     );
+    const existingStyleIds = new Set(keptStyles.map((style) => style.id));
     value.captionStyles = [
-      ...value.captionStyles,
+      ...keptStyles,
       ...CAPTION_STYLE_PRESETS
         .filter((style) => !existingStyleIds.has(style.id))
         .map((style) => ({ ...style })),
     ];
+  }
+  if (Array.isArray(value.captions)) {
+    value.captions = value.captions.map((caption) => {
+      if (!isRecord(caption) || typeof caption.styleId !== "string") return caption;
+      const replacement = replacedStyleIds[caption.styleId];
+      return replacement ? { ...caption, styleId: replacement } : caption;
+    });
   }
   const parsedStyleIds = new Set(
     Array.isArray(value.captionStyles)
@@ -427,7 +453,10 @@ function isCaptionStyle(value: unknown): value is CaptionStyle {
     typeof value.bold === "boolean" &&
     typeof value.italic === "boolean" &&
     (value.alignment === "left" || value.alignment === "center" || value.alignment === "right") &&
-    typeof value.positionY === "number" && Number.isFinite(value.positionY) && value.positionY >= 5 && value.positionY <= 95
+    typeof value.positionY === "number" && Number.isFinite(value.positionY) && value.positionY >= 5 && value.positionY <= 95 &&
+    (value.description === undefined || typeof value.description === "string") &&
+    (value.sample === undefined || typeof value.sample === "string") &&
+    (value.textCase === undefined || value.textCase === "original" || value.textCase === "upper")
   );
 }
 

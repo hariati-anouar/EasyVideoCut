@@ -239,11 +239,15 @@ export default function CaptionsWorkspace(props: Props) {
                   fontSize: `${Math.max(10, Math.min(17, style.fontSize / 2.5))}px`,
                   fontWeight: style.bold ? 700 : 400,
                   fontStyle: style.italic ? "italic" : "normal",
+                  textTransform: style.textCase === "upper" ? "uppercase" : "none",
                   backgroundColor: style.backgroundOpacity > 0 ? style.backgroundColor : "transparent",
                   textShadow: style.outlineWidth > 0 ? `-1px -1px 0 ${style.outlineColor},1px 1px 0 ${style.outlineColor},1px -1px 0 ${style.outlineColor},-1px 1px 0 ${style.outlineColor}` : "none",
                 }}
-              >Your captions</span>
-              <span className="caption-style-name">{style.name}</span>
+              >{style.sample ?? "Your captions"}</span>
+              <span className="caption-style-copy">
+                <strong className="caption-style-name">{style.name}</strong>
+                <small>{style.description ?? "Your custom caption style"}</small>
+              </span>
               {props.defaultStyleId === style.id && <span className="caption-style-check">✓</span>}
             </button>
           ))}
@@ -258,6 +262,16 @@ export default function CaptionsWorkspace(props: Props) {
               <input type="range" min="8" max="160" step="1" value={selectedStyle.fontSize} onChange={(event) => props.onUpdateStyle(selectedStyle.id, { fontSize: Number(event.target.value) })} />
               <input type="number" min="8" max="160" step="1" value={selectedStyle.fontSize} aria-label="Font size in pixels" onChange={(event) => props.onUpdateStyle(selectedStyle.id, { fontSize: Math.max(8, Math.min(160, Number(event.target.value) || 8)) })} />
             </div>
+          </label>
+          <label className="caption-style-range">
+            <span>Letter case</span>
+            <select
+              value={selectedStyle.textCase ?? "original"}
+              onChange={(event) => props.onUpdateStyle(selectedStyle.id, { textCase: event.target.value as "original" | "upper" })}
+            >
+              <option value="original">Original</option>
+              <option value="upper">UPPERCASE</option>
+            </select>
           </label>
           <label className="caption-style-range">
             <span>Background <strong>{Math.round(selectedStyle.backgroundOpacity * 100)}%</strong></span>
