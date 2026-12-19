@@ -69,6 +69,11 @@ async fn load_subtitle_file(path: String) -> Result<String, String> {
         .map_err(|error| format!("Subtitle load task failed: {error}"))?
 }
 
+#[tauri::command]
+fn exit_application(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub fn run_transcription_worker_if_requested() {
     if std::env::args_os().nth(1).is_some_and(|argument| {
@@ -100,6 +105,7 @@ pub fn run() {
             load_project_file,
             save_subtitle_file,
             load_subtitle_file,
+            exit_application,
             transcription::get_transcription_models,
             transcription::set_active_transcription_model,
             transcription::delete_transcription_model,
@@ -118,7 +124,8 @@ pub fn run() {
         save_project_file,
         load_project_file,
         save_subtitle_file,
-        load_subtitle_file
+        load_subtitle_file,
+        exit_application
     ]);
 
     builder

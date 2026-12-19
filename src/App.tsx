@@ -656,7 +656,12 @@ export default function App() {
 
     void currentWindow.onCloseRequested((event) => {
       if (showHomeRef.current) {
-        // On the welcome screen, allow Tauri's native close request to close the app normally.
+        // The welcome screen's native X must terminate the whole desktop application.
+        // Use the Rust AppHandle exit path rather than relying on WebView window destruction.
+        event.preventDefault();
+        void invoke("exit_application").catch((error) => {
+          setMessage("Could not exit EasyVideoCut: " + String(error));
+        });
         return;
       }
 
