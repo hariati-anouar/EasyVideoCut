@@ -98,11 +98,22 @@ import {
   type CaptionStyle,
 } from "./core/captions";
 import TransitionsWorkspace from "./components/TransitionsWorkspace";
+import LibraryViewToggle, { type LibraryViewMode } from "./components/LibraryViewToggle";
 import CaptionsWorkspace, {
   type CaptionModelOption,
   type CaptionPanelSection,
   type CaptionProgress,
 } from "./components/CaptionsWorkspace";
+
+const LIBRARY_VIEW_MODE_STORAGE_KEY = "easyvideocut-library-view-mode";
+
+function readLibraryViewMode(): LibraryViewMode {
+  try {
+    return window.localStorage.getItem(LIBRARY_VIEW_MODE_STORAGE_KEY) === "list" ? "list" : "grid";
+  } catch {
+    return "grid";
+  }
+}
 
 type MediaItem = ProjectMedia & {
   url: string;
@@ -532,6 +543,7 @@ export default function App() {
   const [selectedCaptionIds, setSelectedCaptionIds] = useState<string[]>([]);
   const [styleEditingScope, setStyleEditingScope] = useState<"all" | "selected">("all");
   const [workspaceTab, setWorkspaceTab] = useState<"media" | "captions" | "transitions">("media");
+  const [libraryViewMode, setLibraryViewMode] = useState<LibraryViewMode>(readLibraryViewMode);
   const [transitionDuration, setTransitionDuration] = useState(DEFAULT_TRANSITION_DURATION_SECONDS);
   const [transitionWarmth, setTransitionWarmth] = useState(70);
   const [selectedTransitionId, setSelectedTransitionId] = useState<string | null>(null);
@@ -600,6 +612,14 @@ export default function App() {
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(LIBRARY_VIEW_MODE_STORAGE_KEY, libraryViewMode);
+    } catch {
+      // Keep the current-session preference if storage is unavailable.
+    }
+  }, [libraryViewMode]);
 
   useEffect(() => {
     function syncPreviewFullscreen() {
@@ -3909,32 +3929,35 @@ export default function App() {
               <div className="section-heading">MEDIA LIBRARY</div>
               <span className="media-library-subtitle">{media.length} items · Click to add to timeline</span>
             </div>
-            <span className="media-count">{media.length}</span>
+            <div className="media-library-header-actions">
+              <span className="media-count">{media.length}</span>
+              <LibraryViewToggle mode={libraryViewMode} onChange={setLibraryViewMode} />
+            </div>
           </div>
-          <div className="media-library-list">
+          <div className={`media-library-list ${libraryViewMode}`}>
             {media.length ? media.map((item) => (
-              <div className="media-card" key={item.id}>
+              <div className={`media-card ${libraryViewMode}`} key={item.id}>
                 <button
                   type="button"
-                  className="media-card-open"
+                  className={`media-card-open ${libraryViewMode}`}
                   onClick={() => addExistingMediaToTimeline(item)}
                   title={`Click to add another ${item.kind} clip to the timeline`}
                 >
-                  <span className={`media-thumb media-thumb-${item.kind}`}>
+                  <span className={`media-thumb media-thumb-${item.kind} ${libraryViewMode}`}>
                     {item.kind === "image" ? <img src={item.url} alt="" loading="lazy" draggable={false} />
                       : item.kind === "video" && item.thumbnailUrl ? <img src={item.thumbnailUrl} alt="" loading="lazy" draggable={false} />
                       : item.kind === "audio" ? <svg viewBox="0 0 40 28" aria-hidden="true"><path d="M2 14h2m3-6v12m4-16v20m4-13v6m4-10v14m4-18v22m4-13v6m4-9v12m4-7v2m3-5v8" /></svg>
                       : <span className="media-thumb-fallback">{mediaIcon(item.kind)}</span>}
                     {item.kind === "video" && item.thumbnailUrl && <span className="media-thumb-play">▶</span>}
                   </span>
-                  <span className="media-info">
+                  <span className={`media-info ${libraryViewMode}`}>
                     <span className="media-name" title={item.fileName}>{item.fileName}</span>
                     <small>{item.kind === "image" ? "IMAGE" : item.kind === "audio" ? "AUDIO" : "VIDEO"}</small>
                   </span>
                 </button>
                 <button
                   type="button"
-                  className="media-remove"
+                  className={`media-remove ${libraryViewMode}`}
                   onClick={() => deleteMediaSource(item.id)}
                   title={`Remove ${item.fileName} from the Media Library`}
                   aria-label={`Remove ${item.fileName}`}
@@ -4015,6 +4038,8 @@ export default function App() {
             onUpdate={updateSelectedTimelineTransition}
             onRemove={deleteTimelineTransition}
             onPresetPointerDown={beginTransitionPresetDrag}
+            viewMode={libraryViewMode}
+            onViewModeChange={setLibraryViewMode}
           />
         )}
         <div

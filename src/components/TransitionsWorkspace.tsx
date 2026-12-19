@@ -1,4 +1,5 @@
 import type { PointerEvent as ReactPointerEvent } from "react";
+import LibraryViewToggle, { type LibraryViewMode } from "./LibraryViewToggle";
 import type { ClipTransitionType, TimelineClip, TimelineTransition } from "../core/timeline.ts";
 type TransitionMedia = { id: string; fileName: string };
 type Preset = { type: ClipTransitionType; name: string; description: string; symbol: string; defaultDuration: number };
@@ -8,6 +9,8 @@ type Props = {
   onDurationChange: (value: number) => void; onWarmthChange: (value: number) => void; onSelect: (id: string) => void;
   onPreview: (id: string) => void; onUpdate: () => void; onRemove: (id: string) => void;
   onPresetPointerDown: (event: ReactPointerEvent<HTMLButtonElement>, type: ClipTransitionType, durationSeconds: number) => void;
+  viewMode: LibraryViewMode;
+  onViewModeChange: (mode: LibraryViewMode) => void;
 };
 const PRESETS: Preset[] = [
   {type:"dip-black",name:"Fade Through Black",description:"Fade the current shot to full black, then reveal the next shot.",symbol:"◐",defaultDuration:1.2},
@@ -32,7 +35,7 @@ const TRANSITION_NAMES: Record<ClipTransitionType, string> = {
 };
 const nameOf = (type: ClipTransitionType) => TRANSITION_NAMES[type];
 export default function TransitionsWorkspace({
-  clips,transitions,media,selectedTransitionId,durationSeconds,warmth,onDurationChange,onWarmthChange,onSelect,onPreview,onUpdate,onRemove,onPresetPointerDown,
+  clips,transitions,media,selectedTransitionId,durationSeconds,warmth,onDurationChange,onWarmthChange,onSelect,onPreview,onUpdate,onRemove,onPresetPointerDown,viewMode,onViewModeChange,
 }: Props) {
   const items = transitions.map((transition) => {
     const from=clips.find(c=>c.id===transition.fromClipId),to=clips.find(c=>c.id===transition.toClipId);
@@ -42,10 +45,12 @@ export default function TransitionsWorkspace({
   const selected=items.find(item=>item.id===selectedTransitionId);
   return <aside className="sidebar transitions-sidebar">
     <div className="media-library-heading"><div><div className="section-heading">TRANSITIONS</div>
-      <span className="media-library-subtitle">Drag a transition onto a video cut</span></div><span className="media-count">{items.length}</span></div>
+      <span className="media-library-subtitle">Drag a transition onto a video cut</span></div>
+      <div className="media-library-header-actions"><span className="media-count">{items.length}</span>
+        <LibraryViewToggle mode={viewMode} onChange={onViewModeChange} /></div></div>
     <div className="transition-library-heading"><span className="inspector-label">BASIC</span><span className="transition-drag-hint">DRAG TO TIMELINE</span></div>
-    <div className="transition-preset-list">{PRESETS.map(preset=><button key={preset.type} type="button"
-      className="transition-preset" draggable={false}
+    <div className={`transition-preset-list ${viewMode}`}>{PRESETS.map(preset=><button key={preset.type} type="button"
+      className={`transition-preset ${viewMode}`} draggable={false}
       onPointerDown={event=>onPresetPointerDown(event,preset.type,preset.defaultDuration)}
       onClick={()=>onDurationChange(preset.defaultDuration)} title={`Drag ${preset.name} to a cut`}>
       <span className="transition-preset-preview" aria-hidden="true">{preset.symbol}</span>
@@ -67,8 +72,8 @@ export default function TransitionsWorkspace({
       </div>
     </div>}
     <div className="transition-applied-section"><div className="inspector-label">APPLIED TRANSITIONS</div>
-      {items.length?<div className="transition-applied-list">{items.map(item=><button key={item.id} type="button"
-        className={item.id===selectedTransitionId?"transition-applied-item selected":"transition-applied-item"} onClick={()=>onSelect(item.id)}>
+      {items.length?<div className={`transition-applied-list ${viewMode}`}>{items.map(item=><button key={item.id} type="button"
+        className={`transition-applied-item ${viewMode}${item.id===selectedTransitionId?" selected":""}`} onClick={()=>onSelect(item.id)}>
         <span className="transition-applied-copy"><strong>{nameOf(item.type)}</strong><span>{item.fromName} → {item.toName}</span>
           <small>{item.durationSeconds.toFixed(2)} seconds</small></span><span className="transition-applied-open">Edit</span>
       </button>)}</div>:<div className="transition-empty">No transitions yet. Drag a transition preset onto a video track to add it at the nearest clip cut.</div>}
