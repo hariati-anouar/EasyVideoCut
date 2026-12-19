@@ -30,6 +30,31 @@ test("caption style lookup falls back to the classic preset", () => {
   assert.equal(getCaptionStyle([], "missing").id, "classic");
 });
 
+test("provides a varied built-in caption style library with unique valid presets", () => {
+  assert.ok(CAPTION_STYLE_PRESETS.length >= 16);
+  assert.equal(new Set(CAPTION_STYLE_PRESETS.map((style) => style.id)).size, CAPTION_STYLE_PRESETS.length);
+
+  for (const style of CAPTION_STYLE_PRESETS) {
+    assert.ok(style.name.trim().length > 0);
+    assert.ok(style.fontFamily.trim().length > 0);
+    assert.ok(style.fontSize >= 8 && style.fontSize <= 160);
+    assert.match(style.color, /^#[0-9a-f]{6}$/i);
+    assert.match(style.backgroundColor, /^#[0-9a-f]{6}$/i);
+    assert.match(style.outlineColor, /^#[0-9a-f]{6}$/i);
+    assert.ok(style.backgroundOpacity >= 0 && style.backgroundOpacity <= 1);
+    assert.ok(style.outlineWidth >= 0 && style.outlineWidth <= 12);
+    assert.ok(style.positionY >= 5 && style.positionY <= 95);
+  }
+
+  for (const id of [
+    "creator-pop", "neon-cyan", "yellow-punch", "streamer-purple",
+    "clean-white", "cinema-gold", "retro-terminal", "rose-pink",
+    "sky-blue", "mint-card", "orange-impact", "lavender-glow",
+  ]) {
+    assert.ok(CAPTION_STYLE_PRESETS.some((style) => style.id === id), `missing preset: ${id}`);
+  }
+});
+
 test("active captions respect cue boundaries and hidden tracks", () => {
   const cues = [
     { id: "a", trackId: "one", start: 2, end: 4, text: "A", styleId: "classic" },

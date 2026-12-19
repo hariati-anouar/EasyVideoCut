@@ -836,3 +836,46 @@
 .clip-block.has-thumbnails .clip-thumbnail-strip{opacity:1}
 .clip-block .clip-thumbnail-strip img{filter:none;image-rendering:auto}
 .clip-block .clip-thumbnail-tint{background:linear-gradient(90deg,rgba(8,10,15,.34),rgba(8,10,15,.08) 54%,rgba(8,10,15,.3))}
+
+
+/* Expanded caption style gallery */
+.caption-style-list{
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  align-content:start;
+  gap:8px;
+  overflow:visible;
+  padding:1px 1px 14px;
+}
+.caption-style-card{
+  display:flex;
+  flex-direction:column;
+  align-items:stretch;
+  justify-content:center;
+  gap:7px;
+  min-width:0;
+  min-height:78px;
+  padding:9px;
+  text-align:left;
+}
+.caption-style-card:hover{transform:translateY(-1px)}
+.caption-style-preview{
+  display:grid;
+  place-items:center;
+  box-sizing:border-box;
+  width:100%;
+  max-width:100%;
+  min-height:40px;
+  padding:7px 8px;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.caption-style-name{
+  align-self:flex-start;
+  max-width:100%;
+  margin:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.caption-style-check{top:5px;right:6px}

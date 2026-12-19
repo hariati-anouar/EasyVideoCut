@@ -198,6 +198,16 @@ export function parseProjectDocument(serialized: string): ProjectDocument {
   if (value.captions === undefined) value.captions = [];
   if (value.captionStyles === undefined || (Array.isArray(value.captionStyles) && value.captionStyles.length === 0)) {
     value.captionStyles = CAPTION_STYLE_PRESETS.map((style) => ({ ...style }));
+  } else if (Array.isArray(value.captionStyles)) {
+    const existingStyleIds = new Set(
+      value.captionStyles.filter(isCaptionStyle).map((style) => style.id),
+    );
+    value.captionStyles = [
+      ...value.captionStyles,
+      ...CAPTION_STYLE_PRESETS
+        .filter((style) => !existingStyleIds.has(style.id))
+        .map((style) => ({ ...style })),
+    ];
   }
   const parsedStyleIds = new Set(
     Array.isArray(value.captionStyles)

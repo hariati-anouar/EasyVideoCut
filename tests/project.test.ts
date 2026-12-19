@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { CAPTION_STYLE_PRESETS } from "../src/core/captions.ts";
 import {
   createEmptyProject,
   parseProjectDocument,
@@ -511,7 +512,25 @@ test("migrates older project files that have no caption fields", () => {
   const parsed = parseProjectDocument(JSON.stringify(legacy));
   assert.deepEqual(parsed.captions, []);
   assert.equal(parsed.defaultCaptionStyleId, "classic");
-  assert.deepEqual(parsed.captionStyles.map((style) => style.id), ["classic", "bold", "minimal", "highlight"]);
+  assert.deepEqual(parsed.captionStyles.map((style) => style.id), CAPTION_STYLE_PRESETS.map((style) => style.id));
+});
+
+test("adds new built-in styles to older projects without overwriting customized presets", () => {
+  const project = createEmptyProject("Older style library", "older-style-library");
+  project.captionStyles = project.captionStyles.filter((style) =>
+    ["classic", "bold", "minimal", "highlight"].includes(style.id),
+  );
+  const classic = project.captionStyles.find((style) => style.id === "classic");
+  assert.ok(classic);
+  classic.fontSize = 51;
+  classic.color = "#ffcc55";
+
+  const parsed = parseProjectDocument(serializeProjectDocument(project));
+  assert.equal(parsed.captionStyles.length, CAPTION_STYLE_PRESETS.length);
+  assert.equal(parsed.captionStyles.find((style) => style.id === "classic")?.fontSize, 51);
+  assert.equal(parsed.captionStyles.find((style) => style.id === "classic")?.color, "#ffcc55");
+  assert.ok(parsed.captionStyles.some((style) => style.id === "neon-cyan"));
+  assert.ok(parsed.captionStyles.some((style) => style.id === "lavender-glow"));
 });
 
 test("replaces an unknown caption style reference with the project's default style", () => {
