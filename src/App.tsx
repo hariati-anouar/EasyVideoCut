@@ -466,15 +466,17 @@ function createVideoThumbnail(url: string, targetTimeSeconds?: number): Promise<
       if (!video.videoWidth || !video.videoHeight) return finish(null);
       try {
         const canvas = document.createElement("canvas");
-        canvas.width = 160;
-        canvas.height = 90;
+        canvas.width = 480;
+        canvas.height = 270;
         const context = canvas.getContext("2d");
         if (!context) return finish(null);
+        context.imageSmoothingEnabled = true;
+        context.imageSmoothingQuality = "high";
         const scale = Math.max(canvas.width / video.videoWidth, canvas.height / video.videoHeight);
         const width = video.videoWidth * scale;
         const height = video.videoHeight * scale;
         context.drawImage(video, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
-        finish(canvas.toDataURL("image/jpeg", 0.76));
+        finish(canvas.toDataURL("image/jpeg", 0.9));
       } catch {
         finish(null);
       }
@@ -503,7 +505,7 @@ function createVideoThumbnail(url: string, targetTimeSeconds?: number): Promise<
 }
 
 function createVideoThumbnailStrip(url: string, durationSeconds: number): Promise<string[]> {
-  const sampleTimes = [0.12, 0.5, 0.88].map((ratio) =>
+  const sampleTimes = Array.from({ length: 5 }, (_, index) => (index + 0.5) / 5).map((ratio) =>
     Math.max(0, Math.min(Math.max(0, durationSeconds - 0.05), durationSeconds * ratio)),
   );
   return Promise.all(sampleTimes.map((time) => createVideoThumbnail(url, time)))
@@ -548,6 +550,7 @@ export default function App() {
   const videoRefs = useRef(new Map<string, HTMLVideoElement>());
   const audioRefs = useRef(new Map<string, HTMLAudioElement>());
   const audioVolumeHistoryActiveRef = useRef(false);
+  const audioVolumeDragRef = useRef<{ clipId: string; pointerId: number } | null>(null);
   const heldTransitionClipIdsRef = useRef(new Set<string>());
   const undoStackRef = useRef<TimelineHistorySnapshot[]>([]);
   const redoStackRef = useRef<TimelineHistorySnapshot[]>([]);
@@ -621,6 +624,8 @@ export default function App() {
   const [projectCreatedAt, setProjectCreatedAt] = useState<string | null>(null);
   const [projectPath, setProjectPath] = useState<string | null>(null);
   const [showHome, setShowHome] = useState(true);
+  const showHomeRef = useRef(true);
+  showHomeRef.current = showHome;
   const [hasActiveProject, setHasActiveProject] = useState(false);
   const [recentProjects, setRecentProjects] = useState<RecentProject[]>(() => readRecentProjects());
   const [transcriptionModels, setTranscriptionModels] = useState<CaptionModelOption[]>([]);
@@ -640,9 +645,20 @@ export default function App() {
     if (!isTauri()) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
+    const currentWindow = getCurrentWindow();
 
-    void getCurrentWindow().onCloseRequested((event) => {
-      if (showHome) return;
+    void currentWindow.onCloseRequested((event) => {
+      if (showHomeRef.current) {
+        // Explicitly destroy the native window from the welcome screen.
+        // This avoids leaving the app open when the native close request is intercepted.
+        event.preventDefault();
+        void currentWindow.destroy().catch((error) => {
+          setMessage("Could not close EasyVideoCut: " + String(error));
+        });
+        return;
+      }
+
+      // While editing, the first X returns to Recent Projects.
       event.preventDefault();
       setPlaying(false);
       if (document.fullscreenElement) {
@@ -661,7 +677,7 @@ export default function App() {
       disposed = true;
       unlisten?.();
     };
-  }, [showHome]);
+  }, []);
 
   useEffect(() => {
     try {
@@ -1585,6 +1601,59 @@ export default function App() {
     if (!audioVolumeHistoryActiveRef.current) return;
     audioVolumeHistoryActiveRef.current = false;
     syncHistoryState();
+  }
+
+  function setClipAudioVolumeFromPointer(
+    clipId: string,
+    event: ReactPointerEvent<HTMLSpanElement>,
+  ) {
+    const clipElement = event.currentTarget.closest(".clip-block");
+    if (!(clipElement instanceof HTMLElement)) return;
+    const bounds = clipElement.getBoundingClientRect();
+    const usableTop = 12;
+    const usableBottom = Math.max(usableTop + 1, bounds.height - 8);
+    const vertical = Math.max(0, Math.min(1,
+      (event.clientY - bounds.top - usableTop) / (usableBottom - usableTop),
+    ));
+    const volume = Math.max(0, Math.min(200, Math.round((1 - vertical) * 200)));
+    syncClips(clipsRef.current.map((clip) =>
+      clip.id === clipId ? { ...clip, audioVolume: volume } : clip,
+    ));
+  }
+
+  function beginClipAudioVolumeDrag(
+    event: ReactPointerEvent<HTMLSpanElement>,
+    clip: TimelineClip,
+  ) {
+    event.preventDefault();
+    event.stopPropagation();
+    audioVolumeDragRef.current = { clipId: clip.id, pointerId: event.pointerId };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setSelectedClipId(clip.id);
+    setSelectedClipIds([clip.id]);
+    setSelectedCaptionId(null);
+    setSelectedCaptionIds([]);
+    setSelectedTransitionId(null);
+    beginAudioVolumeAdjustment();
+    setClipAudioVolumeFromPointer(clip.id, event);
+  }
+
+  function moveClipAudioVolumeDrag(event: ReactPointerEvent<HTMLSpanElement>) {
+    const drag = audioVolumeDragRef.current;
+    event.stopPropagation();
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    setClipAudioVolumeFromPointer(drag.clipId, event);
+  }
+
+  function finishClipAudioVolumeDrag(event: ReactPointerEvent<HTMLSpanElement>) {
+    event.stopPropagation();
+    const drag = audioVolumeDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    audioVolumeDragRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    finishAudioVolumeAdjustment();
   }
 
   function toggleSelectedClipAudioMute() {
@@ -5052,8 +5121,8 @@ export default function App() {
                     setSelectedTransitionId(null);
                     setTimelineContextMenu({
                       clipId: clip.id,
-                      left: Math.max(8, Math.min(event.clientX, window.innerWidth - 200)),
-                      top: Math.max(8, Math.min(event.clientY, window.innerHeight - 72)),
+                      left: Math.max(8, Math.min(event.clientX, window.innerWidth - 248)),
+                      top: Math.max(8, Math.min(event.clientY, window.innerHeight - 116)),
                     });
                   }}
                   title={`${item.fileName} · drag vertically to create a track, horizontally to move; Ctrl/⌘-click to multi-select · ${formatTime(clipDuration)}`}
@@ -5067,6 +5136,21 @@ export default function App() {
                     />)}
                   </span>}
                   {hasClipThumbnails && <span className="clip-thumbnail-tint" aria-hidden="true" />}
+                  {(clipKind === "video" || clipKind === "audio") && <span
+                    className="clip-volume-line"
+                    role="slider"
+                    aria-label="Drag to adjust this clip's audio volume"
+                    aria-valuemin={0}
+                    aria-valuemax={200}
+                    aria-valuenow={Math.round(clip.audioVolume ?? 100)}
+                    title={`Drag vertically to adjust volume: ${Math.round(clip.audioVolume ?? 100)}%`}
+                    style={{ top: `${12 + ((200 - Math.max(0, Math.min(200, clip.audioVolume ?? 100))) / 200) * 18}px` }}
+                    onPointerDown={(event) => beginClipAudioVolumeDrag(event, clip)}
+                    onPointerMove={moveClipAudioVolumeDrag}
+                    onPointerUp={finishClipAudioVolumeDrag}
+                    onPointerCancel={finishClipAudioVolumeDrag}
+                    onClick={(event) => event.stopPropagation()}
+                  />}
                   <span className="clip-film">{mediaIcon(clipKind)}</span>
                   <span className="clip-label">{item.fileName}</span>
                   {(clipKind === "video" || clipKind === "audio") && <span

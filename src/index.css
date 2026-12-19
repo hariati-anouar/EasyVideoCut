@@ -810,3 +810,29 @@
 .clip-audio-actions .project-action{flex:1;min-width:0;margin:0;padding:8px 9px;font-size:10px}
 
 .clip-audio-inspector .range-control input[type="range"]{accent-color:#8c7bff}
+
+
+/* Stable viewport anchoring for the clip context menu */
+.timeline-context-menu-backdrop{position:fixed;inset:0;z-index:9000;background:transparent;pointer-events:auto}
+.timeline-context-menu{position:absolute;z-index:9001;left:0;top:0;width:232px;max-width:calc(100vw - 16px);padding:8px;border:1px solid #48445f;border-radius:9px;background:#20222c;box-shadow:0 12px 34px #000a,0 0 0 1px #ffffff08;display:flex;flex-direction:column;gap:5px;color:#eeeefa}
+.timeline-context-menu-heading{padding:4px 7px 5px;color:#85899b;font-size:8px;font-weight:800;letter-spacing:1.3px}
+.timeline-context-menu button{display:grid;grid-template-columns:26px minmax(0,1fr);grid-template-rows:auto auto;align-items:center;gap:2px 8px;width:100%;min-height:48px;padding:8px;border:1px solid transparent;border-radius:6px;background:transparent;color:#eeeefa;text-align:left}
+.timeline-context-menu button:hover:not(:disabled){background:#302d43;border-color:#514b78}
+.timeline-context-menu button>span{grid-row:1 / span 2;display:grid;place-items:center;width:25px;height:25px;border-radius:6px;background:#39334f;color:#c7bbff;font-size:16px}
+.timeline-context-menu button strong{font-size:11px;font-weight:700}
+.timeline-context-menu button small{color:#969bad;font-size:9px}
+.timeline-context-menu button:disabled{opacity:.55}
+
+/* Audio gain line: drag vertically within a clip to set 0–200% volume */
+.clip-block.has-audio-volume{align-items:flex-start;padding-top:4px}
+.clip-block .clip-volume-line{position:absolute;left:0;right:0;height:14px;z-index:3;transform:translateY(-50%);cursor:ns-resize;touch-action:none;background:transparent}
+.clip-block .clip-volume-line::before{content:"";position:absolute;left:0;right:0;top:6px;height:2px;background:rgba(248,248,255,.88);box-shadow:0 0 3px #000,0 0 6px #ffffff55}
+.clip-block .clip-volume-line::after{content:"";position:absolute;left:13px;top:2px;width:9px;height:9px;border:1px solid #fff;border-radius:50%;background:#8d83ff;box-shadow:0 1px 4px #000b}
+.clip-block .clip-volume-line:hover::before{height:3px;background:#fff;box-shadow:0 0 7px #fff9}
+.clip-block .clip-volume-line:hover::after{background:#b3aaff;transform:scale(1.2)}
+.clip-block .clip-film,.clip-block .clip-label,.clip-block .clip-audio-indicator,.clip-block small{z-index:4}
+.clip-block .clip-label{margin-top:0;align-self:flex-start}
+.clip-block .clip-audio-indicator{margin-top:0}
+.clip-block.has-thumbnails .clip-thumbnail-strip{opacity:1}
+.clip-block .clip-thumbnail-strip img{filter:none;image-rendering:auto}
+.clip-block .clip-thumbnail-tint{background:linear-gradient(90deg,rgba(8,10,15,.34),rgba(8,10,15,.08) 54%,rgba(8,10,15,.3))}
