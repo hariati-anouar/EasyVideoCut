@@ -771,7 +771,7 @@
 
 /* One-row subtitle toolbar with horizontal overflow on narrow panels */
 .caption-subtitle-toolbar{display:flex;flex:0 0 auto;align-items:center;gap:6px;min-width:0;margin-bottom:11px;padding:2px 1px 8px;overflow-x:auto;overflow-y:hidden;white-space:nowrap;scrollbar-width:thin;scrollbar-color:#454a59 transparent}
-.caption-subtitle-toolbar-title{display:flex;flex:1 0 102px;flex-direction:column;gap:3px;min-width:102px}
+.caption-subtitle-toolbar-title{display:flex;flex:0 0 auto;flex-direction:row;align-items:baseline;gap:6px;min-width:max-content}
 .caption-subtitle-toolbar-title strong{color:#e6e8f0;font-size:10px;font-weight:700;line-height:1.25}
 .caption-subtitle-toolbar-title small{color:#818a99;font-size:8px;line-height:1.25;white-space:nowrap}
 .caption-toolbar-count{display:grid;place-items:center;flex:0 0 25px;width:25px;height:27px;padding:0;border:1px solid #3a4050;border-radius:6px;background:#20242e;color:#c3c8d4;font-size:9px;font-weight:700;font-variant-numeric:tabular-nums}
