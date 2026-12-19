@@ -13,6 +13,7 @@ import { CAPTION_STYLE_PRESETS, DEFAULT_CAPTION_STYLE_ID } from "./captions.ts";
 import type { CaptionCue, CaptionStyle } from "./captions.ts";
 import { MAX_CROP_ZOOM } from "./crop.ts";
 import type { CropTransform } from "./crop.ts";
+import { isClipEffect, MAX_CLIP_EFFECTS_PER_CLIP } from "./effects.ts";
 import type {
   AudioFormat,
   ExportFormat,
@@ -481,7 +482,12 @@ function isTimelineClip(value: unknown): value is TimelineClip {
     (value.audioEnabled === undefined || typeof value.audioEnabled === "boolean") &&
     (value.transitionOut === undefined || isClipTransition(value.transitionOut)) &&
     (value.crop === undefined || isCropTransform(value.crop)) &&
-    (value.overlay === undefined || isImageOverlayTransform(value.overlay))
+    (value.overlay === undefined || isImageOverlayTransform(value.overlay)) &&
+    (value.effects === undefined || (
+      Array.isArray(value.effects) &&
+      value.effects.length <= MAX_CLIP_EFFECTS_PER_CLIP &&
+      value.effects.every(isClipEffect)
+    ))
   );
 }
 function isImageOverlayTransform(value: unknown): value is { scale: number; positionX: number; positionY: number } {

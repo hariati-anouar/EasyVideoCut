@@ -1,4 +1,5 @@
 import type { CropTransform } from "./crop.ts";
+import type { ClipEffect } from "./effects.ts";
 import { MIN_CAPTION_DURATION_SECONDS, type CaptionCue } from "./captions.ts";
 
 export interface ImageOverlayTransform {
@@ -58,6 +59,8 @@ export interface TimelineClip {
   transitionOut?: ClipTransition;
   crop?: CropTransform;
   overlay?: ImageOverlayTransform;
+  /** Visual effects applied to this clip in preview and video export. */
+  effects?: ClipEffect[];
 }
 
 export type ClipTransitionType =

@@ -71,6 +71,15 @@ pub struct SegmentExport {
     pub overlay_offset_x: f64,
     #[serde(default)]
     pub overlay_offset_y: f64,
+    #[serde(default)]
+    pub effects: Vec<EffectExport>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EffectExport {
+    pub effect_type: String,
+    pub intensity: f64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -97,6 +106,22 @@ pub struct CaptionStyleExport {
     pub italic: bool,
     pub alignment: String,
     pub position_y: f64,
+}
+
+fn validate_clip_effects(effects: &[EffectExport]) -> Result<(), String> {
+    if effects.len() > MAX_CLIP_EFFECTS_PER_CLIP {
+        return Err(format!("A clip cannot contain more than {MAX_CLIP_EFFECTS_PER_CLIP} effects."));
+    }
+    for effect in effects {
+        if !matches!(
+            effect.effect_type.as_str(),
+            "brightness" | "contrast" | "saturation" | "blur" |
+            "grayscale" | "sepia" | "warmth" | "cool"
+        ) || !effect.intensity.is_finite() || !(0.0..=100.0).contains(&effect.intensity) {
+            return Err("A clip effect has an unsupported type or intensity.".to_string());
+        }
+    }
+    Ok(())
 }
 
 fn default_video_track_kind() -> String {
@@ -145,6 +170,7 @@ const MAX_MEDIA_ITEMS: usize = 100;
 const MAX_TIMELINE_CLIPS: usize = 500;
 const MAX_CAPTION_CUES: usize = 10_000;
 const MAX_CAPTION_STYLES: usize = 256;
+const MAX_CLIP_EFFECTS_PER_CLIP: usize = 8;
 
 pub fn save_project_file(path: &str, contents: &str) -> Result<(), String> {
     if contents.len() > MAX_PROJECT_FILE_BYTES {
@@ -838,6 +864,7 @@ fn validate_request(request: &ExportRequest) -> Result<(), String> {
         {
             return Err("Image overlay size, position, or free offset is outside the supported range.".to_string());
         }
+        validate_clip_effects(&clip.effects)?;
         if clip.video_enabled && request.media.iter().any(|source| source.id == clip.media_id && source.kind != "audio") {
             has_visual = true;
         }
@@ -1427,6 +1454,48 @@ fn push_rotation_filter(filters: &mut Vec<String>, rotation_degrees: u16) {
     }
 }
 
+fn build_clip_effect_filters(effects: &[EffectExport]) -> Vec<String> {
+    let mut filters = Vec::new();
+    for effect in effects {
+        let amount = effect.intensity.clamp(0.0, 100.0) / 100.0;
+        if amount <= 0.0 { continue; }
+        let filter = match effect.effect_type.as_str() {
+            "brightness" => Some(format!("eq=brightness={:.4}", amount * 0.35)),
+            "contrast" => Some(format!("eq=contrast={:.4}", 1.0 + amount * 0.8)),
+            "saturation" => Some(format!("eq=saturation={:.4}", 1.0 + amount * 2.0)),
+            "blur" => {
+                let radius = amount * 8.0;
+                Some(format!("boxblur=lr={radius:.2}:lp=1:cr={radius:.2}:cp=1"))
+            }
+            "grayscale" => Some(format!("hue=s={:.4}", 1.0 - amount)),
+            "sepia" => {
+                let mix = amount;
+                Some(format!(
+                    "colorchannelmixer=rr={:.4}:rg={:.4}:rb={:.4}:gr={:.4}:gg={:.4}:gb={:.4}:br={:.4}:bg={:.4}:bb={:.4}",
+                    1.0 - 0.607 * mix, 0.769 * mix, 0.189 * mix,
+                    0.349 * mix, 1.0 - 0.314 * mix, 0.168 * mix,
+                    0.272 * mix, 0.534 * mix, 1.0 - 0.869 * mix
+                ))
+            }
+            "warmth" => Some(format!(
+                "colorbalance=rs={:.4}:gs=0:bs={:.4}:rm={:.4}:gm=0:bm={:.4}:rh={:.4}:gh=0:bh={:.4}:pl=1",
+                amount * 0.18, -amount * 0.18,
+                amount * 0.12, -amount * 0.12,
+                amount * 0.08, -amount * 0.08
+            )),
+            "cool" => Some(format!(
+                "colorbalance=rs={:.4}:gs=0:bs={:.4}:rm={:.4}:gm=0:bm={:.4}:rh={:.4}:gh=0:bh={:.4}:pl=1",
+                -amount * 0.16, amount * 0.18,
+                -amount * 0.11, amount * 0.14,
+                -amount * 0.07, amount * 0.10
+            )),
+            _ => None,
+        };
+        if let Some(filter) = filter { filters.push(filter); }
+    }
+    filters
+}
+
 fn build_video_filter(segment: &SegmentExport, width: u32, height: u32) -> String {
     let zoom = match segment.fit_mode {
         CropFitMode::Fit => segment.zoom.min(1.0),
@@ -1466,6 +1535,7 @@ fn build_video_filter(segment: &SegmentExport, width: u32, height: u32) -> Strin
     }
 
     filters.push("setsar=1".to_string());
+    filters.extend(build_clip_effect_filters(&segment.effects));
     filters.join(",")
 }
 
@@ -1475,8 +1545,10 @@ fn build_image_overlay_filter(segment: &SegmentExport, width: u32, height: u32) 
     let mut filters = Vec::new();
     push_rotation_filter(&mut filters, segment.rotation_degrees);
     filters.push(format!(
-        "scale=w={box_width}:h={box_height}:force_original_aspect_ratio=decrease,pad={box_width}:{box_height}:(ow-iw)/2:(oh-ih)/2:color=black@0,format=rgba"
+        "scale=w={box_width}:h={box_height}:force_original_aspect_ratio=decrease,pad={box_width}:{box_height}:(ow-iw)/2:(oh-ih)/2:color=black@0"
     ));
+    filters.extend(build_clip_effect_filters(&segment.effects));
+    filters.push("format=rgba".to_string());
     filters.join(",")
 }
 
@@ -1557,6 +1629,8 @@ mod tests {
             overlay_position_y: 50.0,
             overlay_offset_x: 0.0,
             overlay_offset_y: 0.0,
+
+            effects: Vec::new(),
         }
     }
 
@@ -2025,7 +2099,46 @@ mod rotation_filter_tests {
             overlay_position_y: 50.0,
             overlay_offset_x: 0.0,
             overlay_offset_y: 0.0,
+
+            effects: Vec::new(),
         }
+    }
+
+    #[test]
+    fn appends_all_supported_effect_filters_to_video_clips() {
+        let mut value = segment();
+        value.effects = vec![
+            EffectExport { effect_type: "brightness".to_string(), intensity: 40.0 },
+            EffectExport { effect_type: "grayscale".to_string(), intensity: 100.0 },
+            EffectExport { effect_type: "warmth".to_string(), intensity: 45.0 },
+        ];
+        let filter = build_video_filter(&value, 1920, 1080);
+        assert!(filter.contains("eq=brightness=0.1400"));
+        assert!(filter.contains("hue=s=0.0000"));
+        assert!(filter.contains("colorbalance=rs=0.0810"));
+    }
+
+    #[test]
+    fn adds_effects_to_transparent_image_overlays() {
+        let mut value = segment();
+        value.effects = vec![EffectExport { effect_type: "sepia".to_string(), intensity: 65.0 }];
+        let filter = build_image_overlay_filter(&value, 1920, 1080);
+        assert!(filter.contains("colorchannelmixer=rr="));
+        assert!(filter.ends_with("format=rgba"));
+    }
+
+    #[test]
+    fn accepts_valid_effects_and_rejects_invalid_effects() {
+        let good = vec![EffectExport { effect_type: "blur".to_string(), intensity: 35.0 }];
+        assert!(validate_clip_effects(&good).is_ok());
+        let bad_type = vec![EffectExport { effect_type: "arbitrary".to_string(), intensity: 35.0 }];
+        assert!(validate_clip_effects(&bad_type).is_err());
+        let bad_intensity = vec![EffectExport { effect_type: "blur".to_string(), intensity: 150.0 }];
+        assert!(validate_clip_effects(&bad_intensity).is_err());
+        let too_many = (0..=MAX_CLIP_EFFECTS_PER_CLIP)
+            .map(|_| EffectExport { effect_type: "blur".to_string(), intensity: 20.0 })
+            .collect::<Vec<_>>();
+        assert!(validate_clip_effects(&too_many).is_err());
     }
 
     #[test]
@@ -2055,6 +2168,8 @@ mod rotation_filter_tests {
             overlay_position_y: 50.0,
             overlay_offset_x: 0.0,
             overlay_offset_y: 0.0,
+
+            effects: Vec::new(),
         };
         let filter = build_video_filter(&value, 1920, 1080);
         assert!(filter.starts_with("transpose=clock,scale="));
@@ -2089,6 +2204,8 @@ mod rotation_filter_tests {
             overlay_position_y: 50.0,
             overlay_offset_x: 0.0,
             overlay_offset_y: 0.0,
+
+            effects: Vec::new(),
         };
         let filter = build_video_filter(&value, 1920, 1080);
         assert!(filter.contains("scale=w=960:h=540:force_original_aspect_ratio=decrease"));
@@ -2138,6 +2255,8 @@ mod rotation_filter_tests {
             overlay_position_y: 50.0,
             overlay_offset_x: 0.0,
             overlay_offset_y: 0.0,
+
+            effects: Vec::new(),
         };
         let filter = build_image_overlay_filter(&value, 1920, 1080);
         assert!(filter.starts_with("hflip,vflip,scale="));
@@ -2183,6 +2302,8 @@ mod xfade_transition_tests {
             overlay_position_y: 50.0,
             overlay_offset_x: 0.0,
             overlay_offset_y: 0.0,
+
+            effects: Vec::new(),
         }
     }
 

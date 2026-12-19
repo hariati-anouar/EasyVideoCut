@@ -98,6 +98,12 @@ import {
   type CaptionStyle,
 } from "./core/captions";
 import TransitionsWorkspace from "./components/TransitionsWorkspace";
+import EffectsWorkspace from "./components/EffectsWorkspace";
+import {
+  CLIP_EFFECT_PRESETS,
+  getClipEffectsCssFilter,
+  type ClipEffectType,
+} from "./core/effects";
 import LibraryViewToggle, { type LibraryViewMode } from "./components/LibraryViewToggle";
 import CaptionsWorkspace, {
   type CaptionModelOption,
@@ -542,7 +548,7 @@ export default function App() {
   const [selectedCaptionId, setSelectedCaptionId] = useState<string | null>(null);
   const [selectedCaptionIds, setSelectedCaptionIds] = useState<string[]>([]);
   const [styleEditingScope, setStyleEditingScope] = useState<"all" | "selected">("all");
-  const [workspaceTab, setWorkspaceTab] = useState<"media" | "captions" | "transitions">("media");
+  const [workspaceTab, setWorkspaceTab] = useState<"media" | "captions" | "transitions" | "effects">("media");
   const [libraryViewMode, setLibraryViewMode] = useState<LibraryViewMode>(readLibraryViewMode);
   const [transitionDuration, setTransitionDuration] = useState(DEFAULT_TRANSITION_DURATION_SECONDS);
   const [transitionWarmth, setTransitionWarmth] = useState(70);
@@ -674,6 +680,14 @@ export default function App() {
   const selectedMedia = selectedClip ? media.find((item) => item.id === selectedClip.mediaId) ?? null : null;
   const selectedClipKind = selectedClip ? getTimelineClipKind(selectedClip, selectedMedia ?? undefined) : null;
   const crop = selectedClip?.crop ?? DEFAULT_CROP_TRANSFORM;
+  const selectedEffectTargetIds = selectedClipIds.length ? selectedClipIds : selectedClipId ? [selectedClipId] : [];
+  const selectedEffectTargets = clips.filter((clip) => {
+    if (!selectedEffectTargetIds.includes(clip.id)) return false;
+    const source = media.find((item) => item.id === clip.mediaId);
+    const track = tracks.find((item) => item.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
+    return source !== undefined && source.kind !== "audio" && track?.kind !== "audio";
+  });
+  const selectedClipEffects = selectedClip?.effects ?? [];
   const orderedTracks = useMemo(() => orderTracksForTimelineLayers(tracks), [tracks]);
   const timelineTracks = useMemo(() => {
     const preview = clipDragPreview?.newTrack
@@ -1447,6 +1461,60 @@ export default function App() {
         },
       };
     }));
+  }
+
+  function applyClipEffect(type: ClipEffectType) {
+    const targetIds = new Set(selectedEffectTargetIds);
+    if (!targetIds.size) {
+      setMessage("Select a video or image clip before applying an effect.");
+      return;
+    }
+    const preset = CLIP_EFFECT_PRESETS.find((item) => item.type === type);
+    if (!preset) return;
+    const effectId = makeId();
+    let applied = 0;
+    const next = clipsRef.current.map((clip) => {
+      if (!targetIds.has(clip.id)) return clip;
+      const source = mediaRef.current.find((item) => item.id === clip.mediaId);
+      const track = tracksRef.current.find((item) => item.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
+      if (!source || source.kind === "audio" || track?.kind === "audio") return clip;
+      const effects = clip.effects ?? [];
+      if (effects.some((effect) => effect.type === type) || effects.length >= 8) return clip;
+      applied += 1;
+      return {
+        ...clip,
+        effects: [...effects, { id: effectId, type, intensity: preset.defaultIntensity }],
+      };
+    });
+    if (!applied) {
+      setMessage("That effect is already applied, or the selected clip has reached its effect limit.");
+      return;
+    }
+    commitClips(next);
+    setMessage(`Applied ${preset.name} to ${applied} clip${applied === 1 ? "" : "s"}.`);
+  }
+
+  function updateClipEffect(effectId: string, intensity: number) {
+    const targetIds = new Set(selectedEffectTargetIds);
+    const safeIntensity = Math.max(0, Math.min(100, Math.round(intensity)));
+    commitClips(clipsRef.current.map((clip) => {
+      if (!targetIds.has(clip.id) || !clip.effects?.some((effect) => effect.id === effectId)) return clip;
+      return {
+        ...clip,
+        effects: clip.effects.map((effect) => effect.id === effectId
+          ? { ...effect, intensity: safeIntensity }
+          : effect),
+      };
+    }));
+  }
+
+  function removeClipEffect(effectId: string) {
+    const targetIds = new Set(selectedEffectTargetIds);
+    commitClips(clipsRef.current.map((clip) => {
+      if (!targetIds.has(clip.id) || !clip.effects?.some((effect) => effect.id === effectId)) return clip;
+      return { ...clip, effects: clip.effects.filter((effect) => effect.id !== effectId) };
+    }));
+    setMessage("Effect removed.");
   }
 
   function extractSelectedAudio() {
@@ -3735,6 +3803,10 @@ export default function App() {
               overlayPositionY: clip.overlay?.positionY ?? DEFAULT_IMAGE_OVERLAY.positionY,
               overlayOffsetX: clip.overlay?.offsetX ?? 0,
               overlayOffsetY: clip.overlay?.offsetY ?? 0,
+              effects: (clip.effects ?? []).map((effect) => ({
+                effectType: effect.type,
+                intensity: effect.intensity,
+              })),
               id: clip.id,
               transitionToClipId: transitionsRef.current.find((item) => item.fromClipId === clip.id)?.toClipId ?? null,
               transitionType: transitionsRef.current.find((item) => item.fromClipId === clip.id)?.type ?? null,
@@ -3902,8 +3974,13 @@ export default function App() {
           >
             <span className="workspace-tab-icon">⇄</span> Transitions
           </button>
-          <button type="button" className="workspace-tab" disabled title="Effects are planned for a future update">
-            <span className="workspace-tab-icon">✧</span> Effects <small>Soon</small>
+          <button
+            type="button"
+            className={workspaceTab === "effects" ? "workspace-tab active" : "workspace-tab"}
+            aria-current={workspaceTab === "effects" ? "page" : undefined}
+            onClick={() => setWorkspaceTab("effects")}
+          >
+            <span className="workspace-tab-icon">✧</span> Effects
           </button>
         </nav>
         <div className="project-name">
@@ -4023,7 +4100,7 @@ export default function App() {
             onDeleteStyle={deleteCaptionStyle}
             onUpdateStyle={updateCaptionStyle}
           />
-        ) : (
+        ) : workspaceTab === "transitions" ? (
           <TransitionsWorkspace
             clips={clips}
             transitions={transitions}
@@ -4041,12 +4118,24 @@ export default function App() {
             viewMode={libraryViewMode}
             onViewModeChange={setLibraryViewMode}
           />
+        ) : (
+          <EffectsWorkspace
+            viewMode={libraryViewMode}
+            onViewModeChange={setLibraryViewMode}
+            selectedClipName={selectedMedia?.fileName ?? null}
+            selectedClipCount={selectedEffectTargets.length}
+            canApply={selectedEffectTargets.length > 0}
+            effects={selectedClipEffects}
+            onApply={applyClipEffect}
+            onUpdate={updateClipEffect}
+            onRemove={removeClipEffect}
+          />
         )}
         <div
           className="panel-resize-handle"
           role="separator"
           aria-orientation="vertical"
-          aria-label={workspaceTab === "media" ? "Resize Media Library panel" : workspaceTab === "captions" ? "Resize Text panel" : "Resize Transitions panel"}
+          aria-label={workspaceTab === "media" ? "Resize Media Library panel" : workspaceTab === "captions" ? "Resize Text panel" : workspaceTab === "transitions" ? "Resize Transitions panel" : "Resize Effects panel"}
           aria-valuemin={155}
           aria-valuemax={480}
           aria-valuenow={mediaPanelWidth}
@@ -4118,6 +4207,7 @@ export default function App() {
                       height: `${overlay.scale * 100}%`,
                       objectFit: "contain",
                       objectPosition: "center",
+                      filter: getClipEffectsCssFilter(clip.effects),
                       transform: transitionLayerStyle.transform ?? getCropCssTransform(clipCrop),
                       clipPath: transitionLayerStyle.clipPath,
                       maskImage: transitionLayerStyle.maskImage,
@@ -4144,6 +4234,7 @@ export default function App() {
                      display: isTrackVisible(clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) ? undefined : "none",
                     objectFit: clipCrop.fitMode === "fit" ? "contain" : "cover",
                     objectPosition: getCropObjectPosition(clipCrop),
+                    filter: getClipEffectsCssFilter(clip.effects),
                     transform: transitionLayerStyle.transform ?? getCropCssTransform(clipCrop),
                     clipPath: transitionLayerStyle.clipPath,
                       maskImage: transitionLayerStyle.maskImage,
