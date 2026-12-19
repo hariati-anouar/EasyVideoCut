@@ -98,12 +98,18 @@ export default function CaptionsWorkspace(props: Props) {
 
       <div className="caption-panel-scroll">
       {props.section === "captions" && <>
-        <div className="caption-panel-toolbar">
-          <div><strong>Subtitle list</strong><small>Timed text on your timeline</small></div>
+        <div className="caption-panel-toolbar caption-subtitle-toolbar">
+          <div className="caption-toolbar-heading">
+            <div>
+              <strong>Subtitle track</strong>
+              <small>{sortedCaptions.length === 1 ? "1 subtitle" : `${sortedCaptions.length} subtitles`} · Select one to edit its text and timing</small>
+            </div>
+            <span className="caption-toolbar-count">{sortedCaptions.length}</span>
+          </div>
+          <button type="button" className="caption-add-button caption-add-button-wide" onClick={props.onAddCaption}>＋ Add subtitle</button>
           <div className="caption-list-actions">
-            <button type="button" className="caption-small-action" onClick={props.onImportSrt} disabled={!props.isDesktop}>Import SRT</button>
-            <button type="button" className="caption-small-action" onClick={props.onExportSrt} disabled={!props.isDesktop || !props.canExportSrt}>Export SRT</button>
-            <button type="button" className="caption-add-button" onClick={props.onAddCaption}>＋ Add subtitle</button>
+            <button type="button" className="caption-import-export-button" onClick={props.onImportSrt} disabled={!props.isDesktop}>Import SRT</button>
+            <button type="button" className="caption-import-export-button" onClick={props.onExportSrt} disabled={!props.isDesktop || !props.canExportSrt}>Export SRT</button>
           </div>
         </div>
         <div className="caption-cue-list">
@@ -125,12 +131,12 @@ export default function CaptionsWorkspace(props: Props) {
             <div className="caption-empty-state">
               <span className="caption-empty-icon">T</span>
               <strong>No subtitles yet</strong>
-              <span>Add a subtitle at the playhead or generate captions from a selected video/audio clip.</span>
+              <span>Add a subtitle, import an SRT file, or generate captions from a video or audio clip.</span>
               <button type="button" onClick={props.onAddCaption}>Add your first subtitle</button>
             </div>
           )}
         </div>
-        <div className="caption-panel-footnote">Drag a box across the timeline or Ctrl/⌘-click to select multiple subtitles. Selected subtitles can be styled together.</div>
+        <div className="caption-panel-footnote">Select a subtitle to edit it in the Inspector. Ctrl/⌘-click or drag a box on the timeline to select several subtitles and style them together.</div>
       </>}
 
       {props.section === "auto" && <>

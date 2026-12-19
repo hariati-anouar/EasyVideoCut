@@ -545,6 +545,7 @@ export default function App() {
   const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [selectedClipIds, setSelectedClipIds] = useState<string[]>([]);
+  const [timelineContextMenu, setTimelineContextMenu] = useState<{ clipId: string; left: number; top: number } | null>(null);
   const [selectedCaptionId, setSelectedCaptionId] = useState<string | null>(null);
   const [selectedCaptionIds, setSelectedCaptionIds] = useState<string[]>([]);
   const [styleEditingScope, setStyleEditingScope] = useState<"all" | "selected">("all");
@@ -1311,36 +1312,16 @@ export default function App() {
   async function addMediaSource(fileName: string, url: string, path: string | null, kind: MediaKind, restoredId?: string) {
     try {
       const item = await probeMedia(fileName, url, path, kind, restoredId);
-      const trackKind = trackKindForMedia(kind);
-      const track = getOrCreateTrack(trackKind);
-      const trackId = track.id;
-      const trackEnd = getTrackDuration(clipsRef.current, trackId);
-      const timelineStart = kind === "video" ? trackEnd : playhead;
-      const sourceEnd = kind === "image" ? 5 : item.durationSeconds;
-      const clip: TimelineClip = {
-        id: makeId(),
-        mediaId: item.id,
-        trackId,
-        sourceStart: 0,
-        sourceEnd,
-        timelineStart,
-        crop: DEFAULT_CROP_TRANSFORM,
-        overlay: kind === "image" ? { ...DEFAULT_IMAGE_OVERLAY } : undefined,
-      };
       syncMedia([...mediaRef.current, item]);
+
       if (kind === "video") {
         void createVideoThumbnail(url).then((thumbnailUrl) => {
           if (!thumbnailUrl || !mediaRef.current.some((source) => source.id === item.id)) return;
           syncMedia(mediaRef.current.map((source) => source.id === item.id
             ? { ...source, thumbnailUrl }
             : source));
-        });
+      });
       }
-      commitClips([...clipsRef.current, clip]);
-      setSelectedClipId(clip.id);
-    setSelectedTransitionId(null);
-      setSelectedClipIds([clip.id]);
-      setMessage(`${fileName} added to ${track.name}.`);
 
       if (kind === "video" && mediaRef.current.filter((source) => source.kind === "video").length === 1) {
         const supported = isSupportedOriginalResolution(item.width, item.height);
@@ -1349,6 +1330,8 @@ export default function App() {
           resolution: supported ? "original" : "1080p",
         }));
       }
+
+      setMessage(`${fileName} imported to the Media Library. Select it to add it to the timeline.`);
     } catch (error) {
       if (url.startsWith("blob:")) URL.revokeObjectURL(url);
       setMessage(error instanceof Error ? error.message : "Could not import this media file.");
@@ -1358,7 +1341,7 @@ export default function App() {
   function addExistingMediaToTimeline(item: MediaItem) {
     const kind = trackKindForMedia(item.kind ?? "video");
     const track = getOrCreateTrack(kind);
-    const timelineStart = kind === "video" ? getTrackDuration(clipsRef.current, track.id) : playhead;
+    const timelineStart = getTrackDuration(clipsRef.current, track.id);
     const clip: TimelineClip = {
       id: makeId(),
       mediaId: item.id,
@@ -1517,31 +1500,42 @@ export default function App() {
     setMessage("Effect removed.");
   }
 
-  function extractSelectedAudio() {
-    if (!selectedClip || selectedClipKind !== "video") return;
-    if (selectedClip.audioEnabled === false) {
+  function extractAudioFromTimelineClip(clipId: string) {
+    const sourceClip = clipsRef.current.find((clip) => clip.id === clipId);
+    const sourceMedia = sourceClip
+      ? mediaRef.current.find((item) => item.id === sourceClip.mediaId)
+      : undefined;
+    if (!sourceClip || !sourceMedia || getTimelineClipKind(sourceClip, sourceMedia) !== "video") return;
+    if (sourceClip.audioEnabled === false) {
       setMessage("Audio has already been separated from this video clip.");
       return;
     }
 
     const audioTrack = getOrCreateTrack("audio");
-
     const audioClipId = makeId();
     try {
       const nextClips = extractAudioFromClip(
         clipsRef.current,
-        selectedClip.id,
+        sourceClip.id,
         audioTrack.id,
         audioClipId,
       );
       commitClips(nextClips);
       setSelectedClipId(audioClipId);
-      setPlayhead(selectedClip.timelineStart);
+      setSelectedClipIds([audioClipId]);
+      setSelectedCaptionId(null);
+      setSelectedCaptionIds([]);
+      setSelectedTransitionId(null);
+      setPlayhead(sourceClip.timelineStart);
       setPlaying(false);
       setMessage(`Audio extracted to ${audioTrack.name}; the video clip is now muted.`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not extract audio from this clip.");
     }
+  }
+
+  function extractSelectedAudio() {
+    if (selectedClip) extractAudioFromTimelineClip(selectedClip.id);
   }
 
   function undoTimeline() {
@@ -3886,6 +3880,47 @@ export default function App() {
 
   return (
     <main className="app-shell">
+      {timelineContextMenu && (() => {
+        const contextClip = clips.find((clip) => clip.id === timelineContextMenu.clipId);
+        const contextMedia = contextClip
+          ? media.find((item) => item.id === contextClip.mediaId)
+          : undefined;
+        if (!contextClip || !contextMedia || getTimelineClipKind(contextClip, contextMedia) !== "video") return null;
+        const canExtractAudio = contextClip.audioEnabled !== false;
+        return <div
+          className="timeline-context-menu-backdrop"
+          onPointerDown={() => setTimelineContextMenu(null)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") setTimelineContextMenu(null);
+          }}
+        >
+          <div
+            className="timeline-context-menu"
+            role="menu"
+            style={{ left: `${timelineContextMenu.left}px`, top: `${timelineContextMenu.top}px` }}
+            onPointerDown={(event) => event.stopPropagation()}
+            onContextMenu={(event) => event.preventDefault()}
+          >
+            <span className="timeline-context-menu-heading">CLIP ACTIONS</span>
+            <button
+              type="button"
+              role="menuitem"
+              disabled={!canExtractAudio}
+              onClick={() => {
+                const clipId = timelineContextMenu.clipId;
+                setTimelineContextMenu(null);
+                extractAudioFromTimelineClip(clipId);
+              }}
+            >
+              <span>♫</span>
+              <strong>Extract audio</strong>
+              {canExtractAudio
+                ? <small>Separate sound onto an audio track</small>
+                : <small>Audio already extracted</small>}
+            </button>
+          </div>
+        </div>;
+      })()}
       {transitionPresetDragVisual && (
         <div className="transition-drag-ghost" aria-hidden="true" style={{
           left: `${transitionPresetDragVisual.x + 16}px`,
@@ -4286,7 +4321,7 @@ export default function App() {
                 />;
               }) : <div className="preview-empty">
                 <div className="preview-icon">▶</div><strong>Your preview</strong>
-                <span>Import video, images, or audio to see them here</span>
+                <span>Choose a video, image, or audio item in Media to add it to your timeline.</span>
                 <button onClick={() => void chooseMedia()}>Import media</button>
               </div>}
               {activeLightLeakTransition && lightLeakOpacity > 0 && <div
@@ -4824,6 +4859,23 @@ export default function App() {
                       setSelectedClipId(nextIds.at(-1) ?? null);
                       setMessage(`${nextIds.length} clips selected.`);
                     }
+                  }}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    if (clipKind !== "video") {
+                      setTimelineContextMenu(null);
+                      return;
+                    }
+                    setSelectedClipId(clip.id);
+                    setSelectedClipIds([clip.id]);
+                    setSelectedCaptionId(null);
+                    setSelectedCaptionIds([]);
+                    setSelectedTransitionId(null);
+                    setTimelineContextMenu({
+                      clipId: clip.id,
+                      left: Math.max(8, Math.min(event.clientX, window.innerWidth - 200)),
+                      top: Math.max(8, Math.min(event.clientY, window.innerHeight - 72)),
+                    });
                   }}
                   title={`${item.fileName} · drag vertically to create a track, horizontally to move; Ctrl/⌘-click to multi-select · ${formatTime(clipDuration)}`}
                 >

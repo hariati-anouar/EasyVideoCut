@@ -767,3 +767,37 @@
 .effect-control-card .range-control{margin:9px 0 0}
 .effects-empty-state{margin-top:9px;padding:12px;border:1px dashed #3a3e4b;border-radius:8px;color:#858c9b;font-size:9px;line-height:1.6}
 .effects-footnote{margin:9px 2px 5px;color:#777f90;font-size:8px;line-height:1.55}
+
+
+/* Clearer subtitle-list controls and spacing */
+.caption-subtitle-toolbar{display:flex;flex:0 0 auto;flex-direction:column;align-items:stretch;gap:9px;margin-bottom:12px}
+.caption-toolbar-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
+.caption-toolbar-heading>div{display:flex;flex-direction:column;gap:4px;min-width:0}
+.caption-toolbar-heading strong{color:#e7e8ef;font-size:11px}
+.caption-toolbar-heading small{color:#858d9c;font-size:9px;line-height:1.45}
+.caption-toolbar-count{display:grid;place-items:center;flex:0 0 auto;min-width:30px;height:28px;padding:0 8px;border:1px solid #45405f;border-radius:7px;background:#29263a;color:#c9c1ff;font-size:10px;font-weight:700;font-variant-numeric:tabular-nums}
+.caption-add-button-wide{width:100%;min-height:35px;padding:9px 10px;font-size:10px}
+.caption-list-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;width:100%}
+.caption-import-export-button{min-width:0;border:1px solid #363c49;border-radius:7px;background:#20242d;color:#b8bfcc;padding:8px 6px;font-size:9px;font-weight:600;transition:background .15s,border-color .15s,color .15s}
+.caption-import-export-button:hover:not(:disabled){border-color:#625b8e;background:#2a2939;color:#e4e0ff}
+.caption-import-export-button:disabled{opacity:.42;cursor:not-allowed}
+.caption-cue-list{gap:7px}
+.caption-cue-item{min-height:62px;gap:10px;padding:10px;border-radius:9px}
+.caption-cue-index{align-self:flex-start;margin-top:1px}
+.caption-cue-copy{gap:7px}
+.caption-cue-copy strong{font-size:10px;line-height:1.5}
+.caption-cue-copy small{align-self:flex-start;padding:3px 6px;border:1px solid #303543;border-radius:5px;background:#191d26;color:#a3aaba;font-size:9px;line-height:1.2}
+.caption-cue-arrow{align-self:center;margin-left:2px;font-size:18px}
+.caption-empty-state{margin:2px 0;padding:28px 13px;border:1px dashed #3b4050;border-radius:10px;background:#1c2029}
+.caption-empty-state span{max-width:235px;font-size:9px;line-height:1.6}
+
+/* Video-clip right-click actions */
+.timeline-context-menu-backdrop{position:fixed;inset:0;z-index:10000;background:transparent}
+.timeline-context-menu{position:fixed;z-index:10001;min-width:194px;padding:7px;border:1px solid #454b5c;border-radius:10px;background:#222630;color:#e7e9f0;box-shadow:0 14px 38px #0009;backdrop-filter:blur(14px)}
+.timeline-context-menu-heading{display:block;padding:5px 8px 7px;color:#858e9f;font-size:8px;font-weight:700;letter-spacing:1px}
+.timeline-context-menu button{display:flex;align-items:center;gap:9px;width:100%;min-height:42px;padding:8px;border:0;border-radius:7px;background:transparent;color:#e7e9f0;text-align:left}
+.timeline-context-menu button:hover:not(:disabled){background:#343247}
+.timeline-context-menu button:disabled{opacity:.55;cursor:not-allowed}
+.timeline-context-menu button>span{display:grid;place-items:center;flex:0 0 27px;width:27px;height:27px;border-radius:7px;background:#302d48;color:#c9c0ff;font-size:15px}
+.timeline-context-menu button strong{flex:1;font-size:10px;font-weight:650}
+.timeline-context-menu button small{position:absolute;margin-top:33px;margin-left:36px;color:#858e9f;font-size:8px;pointer-events:none}
