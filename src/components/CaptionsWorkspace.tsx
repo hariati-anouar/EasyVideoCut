@@ -98,23 +98,17 @@ export default function CaptionsWorkspace(props: Props) {
 
       <div className="caption-panel-scroll">
       {props.section === "captions" && <>
-        <div className="caption-panel-toolbar caption-subtitle-toolbar">
-          <div className="caption-subtitle-toolbar-top">
-            <div className="caption-subtitle-toolbar-title">
-              <strong>Subtitle list</strong>
-              <small>Review and edit timed text</small>
-            </div>
-            <div className="caption-subtitle-toolbar-right">
-              <span className="caption-toolbar-count">{sortedCaptions.length}</span>
-              <button type="button" className="caption-add-button caption-add-compact" onClick={props.onAddCaption}>＋ Add</button>
-            </div>
+        <div className="caption-panel-toolbar caption-subtitle-toolbar" aria-label="Subtitle list actions">
+          <div className="caption-subtitle-toolbar-title">
+            <strong>Subtitle list</strong>
+            <small>Review and edit timed text</small>
           </div>
-          <div className="caption-subtitle-file-actions">
-            <button type="button" className="caption-file-action" onClick={props.onImportSrt} disabled={!props.isDesktop}><span>↥</span> Import SRT</button>
-            <button type="button" className="caption-file-action" onClick={props.onExportSrt} disabled={!props.isDesktop || !props.canExportSrt}><span>↧</span> Export SRT</button>
-          </div>
+          <span className="caption-toolbar-count" aria-label={`${sortedCaptions.length} subtitles`}>{sortedCaptions.length}</span>
+          <button type="button" className="caption-add-button caption-add-compact" onClick={props.onAddCaption}>＋ Add</button>
+          <button type="button" className="caption-file-action" onClick={props.onImportSrt} disabled={!props.isDesktop}><span>↥</span> Import SRT</button>
+          <button type="button" className="caption-file-action" onClick={props.onExportSrt} disabled={!props.isDesktop || !props.canExportSrt}><span>↧</span> Export SRT</button>
         </div>
-        <div className="caption-cue-list">
+        <div className={sortedCaptions.length ? "caption-cue-list" : "caption-cue-list caption-cue-list-empty"}>
           {sortedCaptions.length ? sortedCaptions.map((caption, index) => (
             <button
               type="button"
