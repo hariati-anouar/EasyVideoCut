@@ -483,7 +483,7 @@ function isTimelineClip(value: unknown): value is TimelineClip {
     (value.audioMuted === undefined || typeof value.audioMuted === "boolean") &&
     (value.audioVolume === undefined || (
       typeof value.audioVolume === "number" && Number.isFinite(value.audioVolume) &&
-      value.audioVolume >= 0 && value.audioVolume <= 100
+      value.audioVolume >= 0 && value.audioVolume <= 200
     )) &&
     (value.transitionOut === undefined || isClipTransition(value.transitionOut)) &&
     (value.crop === undefined || isCropTransform(value.crop)) &&

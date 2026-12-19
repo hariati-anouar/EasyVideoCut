@@ -1572,7 +1572,7 @@ export default function App() {
     const ids = new Set(selectedClipIds.length ? selectedClipIds : selectedClipId ? [selectedClipId] : []);
     if (!ids.size) return;
     if (!audioVolumeHistoryActiveRef.current) beginAudioVolumeAdjustment();
-    const safeVolume = Math.max(0, Math.min(100, Math.round(volume)));
+    const safeVolume = Math.max(0, Math.min(200, Math.round(volume)));
     syncClips(clipsRef.current.map((clip) => {
       if (!ids.has(clip.id)) return clip;
       const source = mediaRef.current.find((item) => item.id === clip.mediaId);
@@ -4394,6 +4394,7 @@ export default function App() {
                   onLoadedData={() => markVisualClipReady(clip.id, true)}
                   onError={() => markVisualClipReady(clip.id, false)}
                   onLoadedMetadata={(event) => {
+                    event.currentTarget.volume = Math.max(0, Math.min(1, (clip.audioVolume ?? 100) / 100));
                     const activeTransitions = transitionTimelinePreview ?? transitionsRef.current;
                     const activeTransition = getTimelineTransitionPreviewState(activeTransitions, clip.id, playhead);
                     const isUpcoming = playhead < clip.timelineStart - 0.001 && activeTransition === null;
@@ -4712,11 +4713,12 @@ export default function App() {
                     <input
                       type="range"
                       min="0"
-                      max="100"
+                      max="200"
                       step="1"
                       value={selectedClip.audioVolume ?? 100}
                       onPointerDown={beginAudioVolumeAdjustment}
                       onPointerUp={finishAudioVolumeAdjustment}
+                      onPointerCancel={finishAudioVolumeAdjustment}
                       onKeyUp={finishAudioVolumeAdjustment}
                       onBlur={finishAudioVolumeAdjustment}
                       onChange={(event) => updateSelectedClipAudioVolume(Number(event.target.value))}
@@ -4735,7 +4737,7 @@ export default function App() {
                       onClick={extractSelectedAudio}
                     >Extract audio</button>}
                   </div>
-                  <p className="control-hint">Volume and mute are saved with the project and included in preview and export.</p>
+                  <p className="control-hint">Adjust from silence to 200% gain (2× the original level). These settings are saved and included in preview and export.</p>
                 </>}
             </div>}
             {selectedClipKind === "video" && <div className="inspector-section">
@@ -5068,10 +5070,10 @@ export default function App() {
                   <span className="clip-film">{mediaIcon(clipKind)}</span>
                   <span className="clip-label">{item.fileName}</span>
                   {(clipKind === "video" || clipKind === "audio") && <span
-                    className={`clip-audio-indicator ${clip.audioMuted === true || clip.audioEnabled === false ? "muted" : ""}`}
-                    title={clip.audioMuted === true || clip.audioEnabled === false ? "Clip audio muted" : `Clip volume: ${Math.round(clip.audioVolume ?? 100)}%`}
-                    aria-label={clip.audioMuted === true || clip.audioEnabled === false ? "Clip audio muted" : "Clip audio enabled"}
-                  >{clip.audioMuted === true || clip.audioEnabled === false ? "⊘" : "♫"}</span>}
+                    className={`clip-audio-indicator ${clip.audioMuted === true || clip.audioEnabled === false || (clip.audioVolume ?? 100) === 0 ? "muted" : ""}`}
+                    title={clip.audioMuted === true || clip.audioEnabled === false || (clip.audioVolume ?? 100) === 0 ? "Clip audio muted" : `Clip volume: ${Math.round(clip.audioVolume ?? 100)}%`}
+                    aria-label={clip.audioMuted === true || clip.audioEnabled === false || (clip.audioVolume ?? 100) === 0 ? "Clip audio muted" : "Clip audio enabled"}
+                  >{clip.audioMuted === true || clip.audioEnabled === false || (clip.audioVolume ?? 100) === 0 ? "⊘" : "♫"}</span>}
                   <small>{formatTime(clipDuration)}</small>
                   <span className="clip-resize-handle left"
                   title="Drag to trim or extend the clip start" role="slider" aria-label="Clip start"

@@ -843,8 +843,8 @@ fn validate_request(request: &ExportRequest) -> Result<(), String> {
         {
             return Err("Every timeline clip must have valid source and timeline time ranges.".to_string());
         }
-        if !clip.audio_volume.is_finite() || !(0.0..=100.0).contains(&clip.audio_volume) {
-            return Err("Clip audio volume must be between 0 and 100 percent.".to_string());
+        if !clip.audio_volume.is_finite() || !(0.0..=200.0).contains(&clip.audio_volume) {
+            return Err("Clip audio volume must be between 0 and 200 percent.".to_string());
         }
         if !clip.zoom.is_finite() || !(0.25..=10.0).contains(&clip.zoom) {
             return Err("Frame resize must be between 25% and 1000%.".to_string());
