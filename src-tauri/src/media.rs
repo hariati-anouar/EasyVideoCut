@@ -1902,7 +1902,7 @@ mod tests {
 
 
     #[test]
-    fn adds_a_full_frame_fade_through-black_between-adjacent-clips() {
+    fn adds_a_full_frame_fade_through_black_between_adjacent_clips() {
         let mut first = segment();
         first.id = "first".to_string();
         first.source_start = 0.0;
