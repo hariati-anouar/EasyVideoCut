@@ -2329,6 +2329,7 @@ mod rotation_filter_tests {
         assert!(filter.contains(",hflip,setsar=1"));
     }
 
+    #[test]
     fn applies_clockwise_rotation_before_video_scaling() {
         let mut value = SegmentExport {
             id: "test-clip".to_string(),
@@ -2431,6 +2432,7 @@ mod rotation_filter_tests {
         assert!(filter.ends_with(",hflip,format=rgba"));
     }
 
+    #[test]
     fn applies_rotation_to_transparent_image_overlays() {
         let mut value = SegmentExport {
             id: "test-clip".to_string(),
