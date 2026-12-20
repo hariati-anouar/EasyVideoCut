@@ -87,6 +87,9 @@ async function installDesktopBridge(page) {
       }
     };
 
+    // Match the flag used by @tauri-apps/api/core.isTauri() so UI
+    // code takes the same native-dialog path as the desktop application.
+    window.isTauri = true;
     window.__TAURI_INTERNALS__ = {
       invoke,
       transformCallback(callback) {
