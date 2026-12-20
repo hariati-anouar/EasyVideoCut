@@ -962,7 +962,7 @@ export default function App() {
   function resizeTimelineFromPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
     const drag = timelineResizeRef.current;
     if (!drag) return;
-    const maxHeight = Math.max(190, window.innerHeight - 66 - 34 - 230);
+    const maxHeight = Math.max(190, window.innerHeight - 88 - 34 - 14 - 230);
     const nextHeight = Math.max(180, Math.min(maxHeight, drag.startHeight + drag.startY - event.clientY));
     setTimelinePanelHeight(nextHeight);
   }
@@ -976,7 +976,7 @@ export default function App() {
 
   function handleTimelineResizeKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     const step = event.shiftKey ? 60 : 24;
-    const maxHeight = Math.max(190, window.innerHeight - 66 - 34 - 230);
+    const maxHeight = Math.max(190, window.innerHeight - 88 - 34 - 14 - 230);
     if (event.key === "ArrowUp") {
       event.preventDefault();
       setTimelinePanelHeight((height) => Math.min(maxHeight, height + step));
@@ -4575,41 +4575,57 @@ export default function App() {
         </section>
       ) : (
       <>
-      <header className="topbar">
-        <button type="button" className="brand brand-home" onClick={() => { setPlaying(false); setShowHome(true); }} title="Back to start screen"><span className="brand-mark"><span /></span>EasyVideoCut</button>
-        <nav className="workspace-nav" aria-label="Workspace tools">
-          <button type="button" className={workspaceTab === "media" ? "workspace-tab active" : "workspace-tab"} aria-current={workspaceTab === "media" ? "page" : undefined} onClick={() => setWorkspaceTab("media")}>
-            <span className="workspace-tab-icon">▧</span> Media
-          </button>
-          <button type="button" className={workspaceTab === "captions" ? "workspace-tab active" : "workspace-tab"} aria-current={workspaceTab === "captions" ? "page" : undefined} onClick={() => setWorkspaceTab("captions")}>
-            <span className="workspace-tab-icon">◷</span> Captions
-          </button>
+      <header className="topbar topbar-layered">
+        <div className="topbar-brand-row">
           <button
             type="button"
-            className={workspaceTab === "transitions" ? "workspace-tab active" : "workspace-tab"}
-            aria-current={workspaceTab === "transitions" ? "page" : undefined}
-            onClick={() => setWorkspaceTab("transitions")}
+            className="brand brand-home brand-compact"
+            onClick={() => { setPlaying(false); setShowHome(true); }}
+            title="Back to start screen"
           >
-            <span className="workspace-tab-icon">⇄</span> Transitions
+            <span className="brand-mark"><span /></span>
+            <span>EasyVideoCut</span>
           </button>
-          <button
-            type="button"
-            className={workspaceTab === "effects" ? "workspace-tab active" : "workspace-tab"}
-            aria-current={workspaceTab === "effects" ? "page" : undefined}
-            onClick={() => setWorkspaceTab("effects")}
-          >
-            <span className="workspace-tab-icon">✧</span> Effects
-          </button>
-        </nav>
-        <div className="project-name">
-          <input aria-label="Project name" value={projectName} onChange={(event) => setProjectName(event.target.value)} />
-          <span className="save-state">{projectPath ? "Saved project" : "Unsaved project"}</span>
+          <span className="brand-rail-label">VIDEO EDITING STUDIO</span>
+          <div className="topbar-project-actions">
+            <div className="project-name">
+              <input aria-label="Project name" value={projectName} onChange={(event) => setProjectName(event.target.value)} />
+              <span className="save-state">{projectPath ? "Saved project" : "Unsaved project"}</span>
+            </div>
+            <button className="project-action" onClick={() => void openProject()} disabled={!isTauri()} title="Open project (Ctrl+O)">Open</button>
+            <button className="project-action" onClick={() => void saveProject()} disabled={!isTauri()} title="Save project (Ctrl+S)">Save</button>
+            <button className="export-button" onClick={() => setExportDialogOpen(true)} disabled={!clips.length || !mediaTools.ready || exporting}>
+              {exporting ? "Exporting…" : "Export"}
+            </button>
+          </div>
         </div>
-        <button className="project-action" onClick={() => void openProject()} disabled={!isTauri()} title="Open project (Ctrl+O)">Open</button>
-        <button className="project-action" onClick={() => void saveProject()} disabled={!isTauri()} title="Save project (Ctrl+S)">Save</button>
-        <button className="export-button" onClick={() => setExportDialogOpen(true)} disabled={!clips.length || !mediaTools.ready || exporting}>
-          {exporting ? "Exporting…" : "Export"}
-        </button>
+        <div className="topbar-menu-row">
+          <nav className="workspace-nav" aria-label="Workspace tools">
+            <button type="button" className={workspaceTab === "media" ? "workspace-tab active" : "workspace-tab"} aria-current={workspaceTab === "media" ? "page" : undefined} onClick={() => setWorkspaceTab("media")}>
+              <span className="workspace-tab-icon">▧</span> Media
+            </button>
+            <button type="button" className={workspaceTab === "captions" ? "workspace-tab active" : "workspace-tab"} aria-current={workspaceTab === "captions" ? "page" : undefined} onClick={() => setWorkspaceTab("captions")}>
+              <span className="workspace-tab-icon">◷</span> Captions
+            </button>
+            <button
+              type="button"
+              className={workspaceTab === "transitions" ? "workspace-tab active" : "workspace-tab"}
+              aria-current={workspaceTab === "transitions" ? "page" : undefined}
+              onClick={() => setWorkspaceTab("transitions")}
+            >
+              <span className="workspace-tab-icon">⇄</span> Transitions
+            </button>
+            <button
+              type="button"
+              className={workspaceTab === "effects" ? "workspace-tab active" : "workspace-tab"}
+              aria-current={workspaceTab === "effects" ? "page" : undefined}
+              onClick={() => setWorkspaceTab("effects")}
+            >
+              <span className="workspace-tab-icon">✧</span> Effects
+            </button>
+          </nav>
+          <span className="topbar-menu-caption">EDITING WORKSPACE</span>
+        </div>
       </header>
 
       <div
@@ -5342,7 +5358,7 @@ export default function App() {
         aria-orientation="horizontal"
         aria-label="Resize timeline area"
         aria-valuemin={180}
-        aria-valuemax={Math.max(190, window.innerHeight - 338)}
+        aria-valuemax={Math.max(190, window.innerHeight - 366)}
         aria-valuenow={timelinePanelHeight}
         title="Drag up to expand the timeline, or down to expand the preview"
         tabIndex={0}

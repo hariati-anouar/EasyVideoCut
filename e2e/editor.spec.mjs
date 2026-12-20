@@ -211,6 +211,31 @@ async function addLightLeakAtCut(page) {
   await expect(page.locator(".timeline-transition-block")).toHaveCount(1);
 }
 
+test("the editor has a layered studio header and a refined, keyboard-accessible timeline divider", async ({ page }) => {
+  await startEditorWithTwoVideos(page);
+
+  const brandRow = page.locator(".topbar-brand-row");
+  const menuRow = page.locator(".topbar-menu-row");
+  await expect(brandRow).toBeVisible();
+  await expect(menuRow).toBeVisible();
+  const brandBounds = await brandRow.boundingBox();
+  const menuBounds = await menuRow.boundingBox();
+  expect(brandBounds).not.toBeNull();
+  expect(menuBounds).not.toBeNull();
+  expect(brandBounds.height).toBeLessThan(menuBounds.height);
+
+  const divider = page.locator(".workspace-resize-handle");
+  const dividerBounds = await divider.boundingBox();
+  expect(dividerBounds).not.toBeNull();
+  expect(dividerBounds.height).toBeGreaterThanOrEqual(12);
+  const timeline = page.locator(".timeline-panel");
+  const heightBefore = await timeline.evaluate((element) => element.getBoundingClientRect().height);
+  await divider.focus();
+  await page.keyboard.press("ArrowUp");
+  await expect.poll(() => timeline.evaluate((element) => element.getBoundingClientRect().height))
+    .toBeGreaterThan(heightBefore);
+});
+
 test("the timeline supports real pointer splitting, trimming, and clip movement", async ({ page }) => {
   await startEditorWithTwoVideos(page);
 
