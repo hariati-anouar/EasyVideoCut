@@ -966,8 +966,8 @@ fn validate_request(request: &ExportRequest) -> Result<(), String> {
         if !clip.zoom.is_finite() || !(0.25..=10.0).contains(&clip.zoom) {
             return Err("Frame resize must be between 25% and 1000%.".to_string());
         }
-        if ![0, 90, 180, 270].contains(&clip.rotation_degrees) {
-            return Err("Rotation must be 0, 90, 180, or 270 degrees.".to_string());
+        if clip.rotation_degrees > 359 {
+            return Err("Rotation must be between 0 and 359 degrees.".to_string());
         }
         if !clip.position_x.is_finite()
             || !clip.position_y.is_finite()
@@ -1582,12 +1582,13 @@ fn build_filter_graph(
 fn push_rotation_filter(filters: &mut Vec<String>, rotation_degrees: u16) {
     match rotation_degrees {
         90 => filters.push("transpose=clock".to_string()),
-        180 => {
-            filters.push("hflip".to_string());
-            filters.push("vflip".to_string());
-        }
+        180 => { filters.push("hflip".to_string()); filters.push("vflip".to_string()); }
         270 => filters.push("transpose=cclock".to_string()),
-        _ => {}
+        0 => {}
+        degrees => {
+            let radians = f64::from(degrees).to_radians();
+            filters.push(format!("rotate={radians:.6}:ow=rotw({radians:.6}):oh=roth({radians:.6}):c=black@0.0"));
+        }
     }
 }
 

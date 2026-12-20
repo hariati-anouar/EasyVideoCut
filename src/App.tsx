@@ -225,9 +225,12 @@ type PreviewTransformDraft = {
 type PreviewTransformDrag = {
   clipId: string;
   mediaKind: MediaKind;
-  mode: "move" | "resize";
+  mode: "move" | "resize" | "rotate";
   startX: number;
   startY: number;
+  startAngle: number;
+  centerX: number;
+  centerY: number;
   frameWidth: number;
   frameHeight: number;
   initialCrop: CropTransform;
@@ -3086,12 +3089,19 @@ export default function App() {
     event.stopPropagation();
     const initialCrop = normalizeCropTransform(clip.crop ?? DEFAULT_CROP_TRANSFORM);
     const initialOverlay = { ...(clip.overlay ?? DEFAULT_IMAGE_OVERLAY) };
+    const targetBounds = event.currentTarget.parentElement?.getBoundingClientRect() ?? frame.getBoundingClientRect();
+    const centerX = targetBounds.left + targetBounds.width / 2;
+    const centerY = targetBounds.top + targetBounds.height / 2;
+    const startAngle = Math.atan2(event.clientY - centerY, event.clientX - centerX) * 180 / Math.PI;
     previewDragRef.current = {
       clipId: clip.id,
       mediaKind,
       mode,
       startX: event.clientX,
       startY: event.clientY,
+      startAngle,
+      centerX,
+      centerY,
       frameWidth: frame.getBoundingClientRect().width,
       frameHeight: frame.getBoundingClientRect().height,
       initialCrop,
@@ -3119,6 +3129,15 @@ export default function App() {
     const deltaY = event.clientY - drag.startY;
     if (!drag.moved && Math.abs(deltaX) < 2 && Math.abs(deltaY) < 2) return;
     drag.moved = true;
+    if (drag.mode === "rotate") {
+      const currentAngle = Math.atan2(event.clientY - drag.centerY, event.clientX - drag.centerX) * 180 / Math.PI;
+      let deltaAngle = currentAngle - drag.startAngle;
+      if (deltaAngle > 180) deltaAngle -= 360;
+      if (deltaAngle < -180) deltaAngle += 360;
+      const rotation = Math.round((drag.initialCrop.rotation + deltaAngle) * 10) / 10;
+      setPreviewTransformDraft({ clipId: clip.id, crop: normalizeCropTransform({ ...drag.initialCrop, rotation }), overlay: drag.initialOverlay, guides: { x: false, y: false } });
+      return;
+    }
     if (drag.mode === "resize") {
       if (drag.mediaKind === "image") {
         const scale = Math.min(MAX_IMAGE_OVERLAY_SCALE, Math.max(MIN_IMAGE_OVERLAY_SCALE, drag.initialOverlay.scale + (deltaX + deltaY) / (2 * drag.frameWidth)));
@@ -5033,7 +5052,7 @@ export default function App() {
                 </div>;
               })}
               {selectedPreviewClip && selectedClipKind === "image" && <div
-                className="preview-selection image-selection"
+                className={`preview-selection image-selection ${transformTab === "crop" ? "crop-active" : ""}`}
                 style={{
                   zIndex: 1000,
                   left: `${selectedImagePosition.left}%`,
@@ -5053,9 +5072,14 @@ export default function App() {
                   onPointerUp={(event) => finishPreviewTransform(event, selectedPreviewClip)}
                   onPointerCancel={(event) => finishPreviewTransform(event, selectedPreviewClip)}
                 />
+                <button className="preview-rotate-handle" type="button" aria-label="Rotate selected image freely" title="Drag to rotate freely"
+                  onPointerDown={(event) => beginPreviewTransform(event, selectedPreviewClip, "rotate")}
+                  onPointerMove={(event) => movePreviewTransform(event, selectedPreviewClip)}
+                  onPointerUp={(event) => finishPreviewTransform(event, selectedPreviewClip)}
+                  onPointerCancel={(event) => finishPreviewTransform(event, selectedPreviewClip)}>↻</button>
               </div>}
               {selectedPreviewClip && selectedClipKind === "video" && <div
-                className="preview-selection video-selection"
+                className={`preview-selection video-selection ${transformTab === "crop" ? "crop-active" : ""}`}
                 style={{ zIndex: 1000, transform: getCropCssTransform(selectedPreviewCrop) }}
               >
                 <button
@@ -5068,6 +5092,11 @@ export default function App() {
                   onPointerUp={(event) => finishPreviewTransform(event, selectedPreviewClip)}
                   onPointerCancel={(event) => finishPreviewTransform(event, selectedPreviewClip)}
                 />
+                <button className="preview-rotate-handle" type="button" aria-label="Rotate selected video freely" title="Drag to rotate freely"
+                  onPointerDown={(event) => beginPreviewTransform(event, selectedPreviewClip, "rotate")}
+                  onPointerMove={(event) => movePreviewTransform(event, selectedPreviewClip)}
+                  onPointerUp={(event) => finishPreviewTransform(event, selectedPreviewClip)}
+                  onPointerCancel={(event) => finishPreviewTransform(event, selectedPreviewClip)}>↻</button>
               </div>}
               {selectedPreviewClip && previewTransformDraft?.clipId === selectedPreviewClip.id &&
                 (previewTransformDraft.guides.x || previewTransformDraft.guides.y) && <div className="preview-center-guides" aria-hidden="true">
@@ -5413,6 +5442,9 @@ export default function App() {
               <button type="button" onClick={trimStart} disabled={!selectedClip && !selectedCaption} title="Trim selected clip or caption start to the playhead" aria-label="Trim start">◧</button>
               <button type="button" onClick={splitAtPlayhead} disabled={!selectedClip && !selectedCaption} title="Split selected clip or caption at the playhead" aria-label="Split">✂</button>
               <button type="button" onClick={trimEnd} disabled={!selectedClip && !selectedCaption} title="Trim selected clip or caption end to the playhead" aria-label="Trim end">◨</button>
+              <span className="toolbar-separator" aria-hidden="true" />
+              <button type="button" className={transformTab === "crop" ? "transform-action tool-action active" : "transform-action tool-action"} onClick={() => { setTransformTab("crop"); setWorkspaceTab("media"); }} disabled={!selectedEffectTargets.length} title="Crop selected video or image" aria-label="Crop selected clip">Crop</button>
+              <button type="button" className={transformTab === "resize" ? "transform-action tool-action active" : "transform-action tool-action"} onClick={() => { setTransformTab("resize"); if (selectedCaptionId) { setWorkspaceTab("captions"); setCaptionSection("styles"); } else { setWorkspaceTab("media"); } }} disabled={!selectedEffectTargets.length && !selectedCaptionId} title="Resize selected video, image, or subtitle" aria-label="Resize selected item">Resize</button>
               <span className="toolbar-separator" aria-hidden="true" />
               <button
                 type="button"

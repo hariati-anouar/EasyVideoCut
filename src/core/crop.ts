@@ -1,6 +1,6 @@
 export type CropFitMode = "fit" | "fill";
 
-export type RotationDegrees = 0 | 90 | 180 | 270;
+export type RotationDegrees = number;
 
 export interface CropTransform {
   fitMode: CropFitMode;
@@ -35,9 +35,8 @@ export function normalizeCropTransform(
   const positionY = Number.isFinite(value.positionY)
     ? value.positionY!
     : DEFAULT_CROP_TRANSFORM.positionY;
-  const rotation = [0, 90, 180, 270].includes(value.rotation ?? 0)
-    ? (value.rotation ?? 0) as RotationDegrees
-    : 0;
+  const rawRotation = Number.isFinite(value.rotation) ? value.rotation! : 0;
+  const rotation = Math.round((((rawRotation % 360) + 360) % 360) * 100) / 100;
   const mirrorHorizontal = value.mirrorHorizontal === true;
 
   return {
