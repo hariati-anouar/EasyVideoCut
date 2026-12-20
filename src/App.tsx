@@ -5947,7 +5947,7 @@ export default function App() {
                 </div>}
               </div>
               <div
-                className={`track-content track-${track.kind} ${isPendingTrack ? "track-content-pending" : ""} ${rowClips.length > 0 && rowCaptions.length > 0 ? "track-content-mixed" : ""}`}
+                className={`track-content track-${track.kind} ${isPendingTrack ? "track-content-pending" : ""} ${displayClips.length > 0 && rowCaptions.length > 0 ? "track-content-mixed" : ""}`}
                 data-track-id={track.id}
                 style={{ width: `${timelineCanvasWidth}px` }}
                 onClick={(event) => {
@@ -6015,12 +6015,12 @@ export default function App() {
                 {displayClips.map((clip) => {
                 const item = media.find((source) => source.id === clip.mediaId);
                 if (!item) return null;
-                const resizedClip = clipResizePreview?.clips.find((preview) => preview.id === clip.id) ?? clip;
+                const isCompoundDisplay = clip.compoundDisplay === true;
+                const resizedClip = isCompoundDisplay ? clip : clipResizePreview?.clips.find((preview) => preview.id === clip.id) ?? clip;
                 const timelineStart = resizedClip.timelineStart;
                 const left = timelineTimeToPixels(timelineStart, timelinePixelsPerSecond);
                 const clipDuration = getClipDuration(resizedClip);
                 const width = timelineTimeToPixels(clipDuration, timelinePixelsPerSecond);
-                const isCompoundDisplay = clip.compoundDisplay === true;
                 const clipKind = isCompoundDisplay ? "video" : getTimelineClipKind(clip, item);
                 const clipThumbnails = clipKind === "image"
                   ? [item.url]
