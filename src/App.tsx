@@ -2618,7 +2618,7 @@ export default function App() {
 
   function beginClipResize(
     event: ReactPointerEvent<HTMLSpanElement>,
-    clip: TimelineClip,
+    clip: TimelineDisplayClip,
     edge: "start" | "end",
   ) {
     if (event.button !== 0) return;
