@@ -5214,7 +5214,7 @@ export default function App() {
                   onPointerDown={(event) => beginPreviewTransform(event, selectedPreviewClip, "rotate")}
                   onPointerMove={(event) => movePreviewTransform(event, selectedPreviewClip)}
                   onPointerUp={(event) => finishPreviewTransform(event, selectedPreviewClip)}
-                  onPointerCancel={(event) => finishPreviewTransform(event, selectedPreviewClip)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5" /><path d="M20 12a8 8 0 1 0 1.2 5" /></svg></button>
+                  onPointerCancel={(event) => finishPreviewTransform(event, selectedPreviewClip)}>↻</button>
               </div>}
               {selectedPreviewClip && selectedClipKind === "video" && <div
                 className={`preview-selection video-selection ${transformTab === "crop" ? "crop-selecting" : ""}`}
@@ -5234,7 +5234,7 @@ export default function App() {
                   onPointerDown={(event) => beginPreviewTransform(event, selectedPreviewClip, "rotate")}
                   onPointerMove={(event) => movePreviewTransform(event, selectedPreviewClip)}
                   onPointerUp={(event) => finishPreviewTransform(event, selectedPreviewClip)}
-                  onPointerCancel={(event) => finishPreviewTransform(event, selectedPreviewClip)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5" /><path d="M20 12a8 8 0 1 0 1.2 5" /></svg></button>
+                  onPointerCancel={(event) => finishPreviewTransform(event, selectedPreviewClip)}>↻</button>
               </div>}
               {selectedPreviewClip && previewTransformDraft?.clipId === selectedPreviewClip.id &&
                 (previewTransformDraft.guides.x || previewTransformDraft.guides.y) && <div className="preview-center-guides" aria-hidden="true">
@@ -5623,9 +5623,8 @@ export default function App() {
                 aria-pressed={transformTab === "crop"}
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M5 8V5a1 1 0 0 1 1-1h3M15 4h3a1 1 0 0 1 1 1v3" />
-                  <path d="M19 16v3a1 1 0 0 1-1 1h-3M9 20H6a1 1 0 0 1-1-1v-3" />
-                  <path d="M8 8h8v8H8z" />
+                  <path d="M6 2v14a2 2 0 0 0 2 2h14" />
+                  <path d="M18 22V8a2 2 0 0 0-2-2H2" />
                 </svg>
               </button>
               <button
@@ -5643,7 +5642,10 @@ export default function App() {
                 aria-pressed={transformTab === "resize"}
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M8 3H3v5M3 3l7 7M16 21h5v-5m0 5-7-7" />
+                  <path d="M15 3h6v6" />
+                  <path d="m21 3-7 7" />
+                  <path d="m3 21 7-7" />
+                  <path d="M9 21H3v-6" />
                 </svg>
               </button>
               <span className="toolbar-separator" aria-hidden="true" />
@@ -5658,8 +5660,8 @@ export default function App() {
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M12 3v18" />
-                  <path d="M9 7H4v10h5zM15 7h5v10h-5z" />
-                  <path d="M2.5 12h5m-2-2 2 2-2 2M21.5 12h-5m2-2-2 2 2 2" />
+                  <path d="M4 6v12l7-6z" />
+                  <path d="M20 6v12l-7-6z" />
                 </svg>
               </button>
               <button
@@ -5671,8 +5673,8 @@ export default function App() {
                 aria-label="Rotate selected clips 90 degrees clockwise"
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M20 7v5h-5" />
-                  <path d="M20 12a8 8 0 1 0 1.2 5" />
+                  <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+                  <path d="M21 3v5h-5" />
                 </svg>
               </button>
               <button
