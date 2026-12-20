@@ -962,7 +962,7 @@ export default function App() {
   function resizeTimelineFromPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
     const drag = timelineResizeRef.current;
     if (!drag) return;
-    const maxHeight = Math.max(190, window.innerHeight - 88 - 34 - 14 - 230);
+    const maxHeight = Math.max(190, window.innerHeight - (window.innerHeight <= 700 ? 78 : 88) - 34 - 8 - 230);
     const nextHeight = Math.max(180, Math.min(maxHeight, drag.startHeight + drag.startY - event.clientY));
     setTimelinePanelHeight(nextHeight);
   }
@@ -976,7 +976,7 @@ export default function App() {
 
   function handleTimelineResizeKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     const step = event.shiftKey ? 60 : 24;
-    const maxHeight = Math.max(190, window.innerHeight - 88 - 34 - 14 - 230);
+    const maxHeight = Math.max(190, window.innerHeight - (window.innerHeight <= 700 ? 78 : 88) - 34 - 8 - 230);
     if (event.key === "ArrowUp") {
       event.preventDefault();
       setTimelinePanelHeight((height) => Math.min(maxHeight, height + step));
@@ -4602,10 +4602,10 @@ export default function App() {
         <div className="topbar-menu-row">
           <nav className="workspace-nav" aria-label="Workspace tools">
             <button type="button" className={workspaceTab === "media" ? "workspace-tab active" : "workspace-tab"} aria-current={workspaceTab === "media" ? "page" : undefined} onClick={() => setWorkspaceTab("media")}>
-              <span className="workspace-tab-icon">▧</span> Media
+              <span className="workspace-tab-icon" aria-hidden="true">▧</span> Media
             </button>
             <button type="button" className={workspaceTab === "captions" ? "workspace-tab active" : "workspace-tab"} aria-current={workspaceTab === "captions" ? "page" : undefined} onClick={() => setWorkspaceTab("captions")}>
-              <span className="workspace-tab-icon">◷</span> Captions
+              <span className="workspace-tab-icon" aria-hidden="true">◷</span> Captions
             </button>
             <button
               type="button"
@@ -4613,7 +4613,7 @@ export default function App() {
               aria-current={workspaceTab === "transitions" ? "page" : undefined}
               onClick={() => setWorkspaceTab("transitions")}
             >
-              <span className="workspace-tab-icon">⇄</span> Transitions
+              <span className="workspace-tab-icon" aria-hidden="true">⇄</span> Transitions
             </button>
             <button
               type="button"
@@ -4621,7 +4621,7 @@ export default function App() {
               aria-current={workspaceTab === "effects" ? "page" : undefined}
               onClick={() => setWorkspaceTab("effects")}
             >
-              <span className="workspace-tab-icon">✧</span> Effects
+              <span className="workspace-tab-icon" aria-hidden="true">✧</span> Effects
             </button>
           </nav>
           <span className="topbar-menu-caption">EDITING WORKSPACE</span>
@@ -5358,7 +5358,7 @@ export default function App() {
         aria-orientation="horizontal"
         aria-label="Resize timeline area"
         aria-valuemin={180}
-        aria-valuemax={Math.max(190, window.innerHeight - 366)}
+        aria-valuemax={Math.max(190, window.innerHeight - (window.innerHeight <= 700 ? 78 : 88) - 34 - 8 - 230)}
         aria-valuenow={timelinePanelHeight}
         title="Drag up to expand the timeline, or down to expand the preview"
         tabIndex={0}

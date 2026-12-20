@@ -227,7 +227,7 @@ test("the editor has a layered studio header and a refined, keyboard-accessible 
   const divider = page.locator(".workspace-resize-handle");
   const dividerBounds = await divider.boundingBox();
   expect(dividerBounds).not.toBeNull();
-  expect(dividerBounds.height).toBeGreaterThanOrEqual(12);
+  expect(dividerBounds.height).toBe(8);
   const timeline = page.locator(".timeline-panel");
   const heightBefore = await timeline.evaluate((element) => element.getBoundingClientRect().height);
   await divider.focus();
