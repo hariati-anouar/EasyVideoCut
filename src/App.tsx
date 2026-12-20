@@ -293,6 +293,32 @@ function colorWithOpacity(color: string, opacity: number): string {
   return `rgba(${red}, ${green}, ${blue}, ${Math.max(0, Math.min(1, opacity))})`;
 }
 
+function getWaveformBarColor(peak: number, kind: "audio" | "video"): string {
+  const base = kind === "audio" ? [188, 244, 218] : [225, 215, 255];
+  const stops = [
+    { at: 0.52, color: base },
+    { at: 0.70, color: [248, 211, 108] },
+    { at: 0.86, color: [255, 150, 76] },
+    { at: 1, color: [255, 76, 91] },
+  ];
+  const level = Math.max(0, Math.min(1, peak));
+  let lower = { at: 0, color: base };
+  let upper = stops[stops.length - 1];
+  for (const stop of stops) {
+    if (level <= stop.at) {
+      upper = stop;
+      break;
+    }
+    lower = stop;
+  }
+  const progress = upper.at === lower.at ? 1 : Math.max(0, Math.min(1, (level - lower.at) / (upper.at - lower.at)));
+  const channels = lower.color.map((value, index) =>
+    Math.round(value + (upper.color[index] - value) * progress)
+  );
+  return `rgb(${channels[0]}, ${channels[1]}, ${channels[2]})`;
+}
+
+
 function wrapCaptionTextForExport(
   text: string,
   style: CaptionStyle,
@@ -931,7 +957,7 @@ export default function App() {
         (source.kind !== "audio" && source.kind !== "video")
       ) continue;
       waveformRequestsRef.current.add(source.id);
-      void invoke<number[]>("get_audio_waveform", { path: source.path, bars: 480 })
+      void invoke<number[]>("get_audio_waveform", { path: source.path, bars: 960 })
         .then((waveformPeaks) => {
           if (!mediaRef.current.some((item) => item.id === source.id)) return;
           syncMedia(mediaRef.current.map((item) =>
@@ -5864,7 +5890,7 @@ export default function App() {
                 const waveformStart = Math.min(sourceWaveform.length, Math.floor((resizedClip.sourceStart / sourceDuration) * sourceWaveform.length));
                 const waveformEnd = Math.min(sourceWaveform.length, Math.max(waveformStart, Math.ceil((resizedClip.sourceEnd / sourceDuration) * sourceWaveform.length)));
                 const visibleWaveform = sourceWaveform.slice(waveformStart, waveformEnd);
-                const waveformBarLimit = Math.max(12, Math.min(220, Math.floor(width / 2)));
+                const waveformBarLimit = Math.max(12, Math.min(520, Math.floor(width / 1.45)));
                 const waveformStride = Math.max(1, Math.ceil(visibleWaveform.length / waveformBarLimit));
                 const waveformBars = Array.from(
                   { length: Math.ceil(visibleWaveform.length / waveformStride) },
@@ -5924,10 +5950,20 @@ export default function App() {
                   </span>}
                   {hasClipThumbnails && <span className="clip-thumbnail-tint" aria-hidden="true" />}
                   {waveformBars.length > 0 && <span className="clip-waveform" style={{ top: `${waveformTop}px` }} aria-hidden="true">
-                    {waveformBars.map((peak, index) => <i
-                      key={`${clip.id}-wave-${index}`}
-                      style={{ height: `${Math.max(0, Math.min(waveformHeight, peak * waveformHeight))}px` }}
-                    />)}
+                    {waveformBars.map((peak, index) => {
+                      const barColor = getWaveformBarColor(peak, clipKind === "audio" ? "audio" : "video");
+                      const barHeight = peak > 0.004
+                        ? Math.max(1.2, Math.min(waveformHeight, Math.pow(peak, 0.82) * waveformHeight))
+                        : 0;
+                      return <i
+                        key={`${clip.id}-wave-${index}`}
+                        style={{
+                          height: `${barHeight}px`,
+                          backgroundColor: barColor,
+                          boxShadow: `0 0 2px ${barColor}55`,
+                        }}
+                      />;
+                    })}
                   </span>}
                   {(clipKind === "audio" || (clipKind === "video" && clip.audioEnabled !== false)) && <span
                     className="clip-volume-line"
