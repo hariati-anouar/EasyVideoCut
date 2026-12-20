@@ -828,6 +828,8 @@
 .timeline-context-menu button small{color:#969bad;font-size:9px}
 .timeline-context-menu button:disabled{opacity:.55}
 
+.clip-block.compound-member:not(.selected){outline:1px solid rgba(194,177,255,.46);outline-offset:-2px}
+
 /* Source-normalised waveform bars expand below the draggable gain line. */
 .clip-block .clip-waveform{
   position:absolute;left:6px;right:6px;top:18px;bottom:0;z-index:2;

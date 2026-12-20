@@ -49,6 +49,8 @@ export function snapImageOverlayOffsetToCenter(
 export interface TimelineClip {
   id: string;
   mediaId: string;
+  /** Shared ID for clips that act as one compound timeline group. */
+  compoundId?: string;
   sourceStart: number;
   sourceEnd: number;
   timelineStart: number;
@@ -71,6 +73,59 @@ export interface TimelineClip {
   overlay?: ImageOverlayTransform;
   /** Visual effects applied to this clip in preview and video export. */
   effects?: ClipEffect[];
+}
+
+/**
+ * Return every clip ID that belongs to a selected compound group, while keeping
+ * unrelated selected clips in their existing order.
+ */
+export function expandCompoundClipIds(
+  clips: readonly TimelineClip[],
+  clipIds: readonly string[],
+): string[] {
+  const selectedIds = new Set(clipIds);
+  const selectedCompoundIds = new Set(
+    clips
+      .filter((clip) => selectedIds.has(clip.id) && clip.compoundId)
+      .map((clip) => clip.compoundId as string),
+  );
+  return clips
+    .filter((clip) => selectedIds.has(clip.id) || (clip.compoundId !== undefined && selectedCompoundIds.has(clip.compoundId)))
+    .map((clip) => clip.id);
+}
+
+/** Put selected clips into one compound group without changing their timing or tracks. */
+export function compoundTimelineClips(
+  clips: readonly TimelineClip[],
+  clipIds: readonly string[],
+  compoundId: string,
+): TimelineClip[] {
+  const groupId = compoundId.trim();
+  if (!groupId) throw new RangeError("A compound clip needs a valid group ID.");
+  const selectedIds = new Set(expandCompoundClipIds(clips, clipIds));
+  if (selectedIds.size < 2) throw new RangeError("Select at least two clips to create a compound clip.");
+  return clips.map((clip) => selectedIds.has(clip.id)
+    ? { ...clip, compoundId: groupId }
+    : { ...clip });
+}
+
+/** Remove compound grouping from the selected compound groups, preserving every clip. */
+export function uncompoundTimelineClips(
+  clips: readonly TimelineClip[],
+  clipIds: readonly string[],
+): TimelineClip[] {
+  const selectedIds = new Set(expandCompoundClipIds(clips, clipIds));
+  const selectedCompoundIds = new Set(
+    clips
+      .filter((clip) => selectedIds.has(clip.id) && clip.compoundId)
+      .map((clip) => clip.compoundId as string),
+  );
+  return clips.map((clip) => {
+    if (!clip.compoundId || !selectedCompoundIds.has(clip.compoundId)) return { ...clip };
+    const copy = { ...clip };
+    delete copy.compoundId;
+    return copy;
+  });
 }
 
 export type ClipTransitionType =

@@ -522,6 +522,7 @@ function isTimelineClip(value: unknown): value is TimelineClip {
     Number.isFinite(value.timelineStart) &&
     value.timelineStart >= 0 &&
     (value.trackId === undefined || typeof value.trackId === "string") &&
+    (value.compoundId === undefined || (typeof value.compoundId === "string" && value.compoundId.trim().length > 0)) &&
     (value.audioEnabled === undefined || typeof value.audioEnabled === "boolean") &&
     (value.audioMuted === undefined || typeof value.audioMuted === "boolean") &&
     (value.audioVolume === undefined || (

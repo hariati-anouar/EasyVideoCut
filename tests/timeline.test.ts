@@ -15,6 +15,9 @@ import {
   moveClipsTogether,
   moveClipsTogetherPreservingTracks,
   extractAudioFromClip,
+  expandCompoundClipIds,
+  compoundTimelineClips,
+  uncompoundTimelineClips,
   getImageOverlayPositionPercent,
   snapImageOverlayOffsetToCenter,
   DEFAULT_IMAGE_OVERLAY,
@@ -69,6 +72,29 @@ const sampleClip: TimelineClip = {
   sourceEnd: 12,
   timelineStart: 0,
 };
+
+test("compound clips preserve their timeline layout and can be uncompounded", () => {
+  const second = { ...sampleClip, id: "clip-2", trackId: "audio-1", timelineStart: 14 };
+  const unrelated = { ...sampleClip, id: "clip-3", trackId: "video-1", timelineStart: 30 };
+  const initial = [sampleClip, second, unrelated];
+
+  const compounded = compoundTimelineClips(initial, ["clip-1", "clip-2"], "compound-1");
+  assert.equal(compounded[0]?.compoundId, "compound-1");
+  assert.equal(compounded[1]?.compoundId, "compound-1");
+  assert.equal(compounded[2]?.compoundId, undefined);
+  assert.deepEqual(expandCompoundClipIds(compounded, ["clip-2"]), ["clip-1", "clip-2"]);
+  assert.equal(compounded[0]?.timelineStart, 0);
+  assert.equal(compounded[1]?.timelineStart, 14);
+  assert.equal(compounded[1]?.trackId, "audio-1");
+
+  const separated = uncompoundTimelineClips(compounded, ["clip-1"]);
+  assert.equal(separated[0]?.compoundId, undefined);
+  assert.equal(separated[1]?.compoundId, undefined);
+  assert.equal(separated[2]?.compoundId, undefined);
+  assert.equal(separated[0]?.timelineStart, 0);
+  assert.equal(separated[1]?.timelineStart, 14);
+  assert.equal(separated[1]?.trackId, "audio-1");
+});
 
 
 test("creates a dip-to-black transition between two adjacent clips", () => {

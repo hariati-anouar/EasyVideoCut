@@ -35,6 +35,9 @@ import {
   MIN_IMAGE_OVERLAY_SCALE,
   MAX_IMAGE_OVERLAY_SCALE,
   extractAudioFromClip,
+  expandCompoundClipIds,
+  compoundTimelineClips,
+  uncompoundTimelineClips,
   getAdjacentClipPairAtTime,
   createTimelineTransition,
   getTimelineTransitionPreviewState,
@@ -623,7 +626,7 @@ export default function App() {
   const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [selectedClipIds, setSelectedClipIds] = useState<string[]>([]);
-  const [timelineContextMenu, setTimelineContextMenu] = useState<{ clipId: string; left: number; top: number } | null>(null);
+  const [timelineContextMenu, setTimelineContextMenu] = useState<{ clipId: string; clipIds: string[]; left: number; top: number } | null>(null);
   const [selectedCaptionId, setSelectedCaptionId] = useState<string | null>(null);
   const [selectedCaptionIds, setSelectedCaptionIds] = useState<string[]>([]);
   const [captionFontSizeInput, setCaptionFontSizeInput] = useState("30");
@@ -1241,7 +1244,17 @@ export default function App() {
     setMessage(`${track.name} deleted.`);
   }
   function syncClips(next: TimelineClip[]) {
-    const normalized = next.map((clip) => {
+    const compoundCounts = new Map<string, number>();
+    for (const clip of next) {
+      if (clip.compoundId) compoundCounts.set(clip.compoundId, (compoundCounts.get(clip.compoundId) ?? 0) + 1);
+    }
+    const withoutSingletonGroups = next.map((clip) => {
+      if (!clip.compoundId || (compoundCounts.get(clip.compoundId) ?? 0) > 1) return clip;
+      const copy = { ...clip };
+      delete copy.compoundId;
+      return copy;
+    });
+    const normalized = withoutSingletonGroups.map((clip) => {
       if (!clip.transitionOut) return clip;
       const copy = { ...clip };
       delete copy.transitionOut;
@@ -1905,6 +1918,44 @@ export default function App() {
     if (selectedClip) extractAudioFromTimelineClip(selectedClip.id);
   }
 
+  function compoundSelectedTimelineClips(clipIds: readonly string[]) {
+    const expandedIds = expandCompoundClipIds(clipsRef.current, clipIds);
+    if (expandedIds.length < 2) {
+      setMessage("Select at least two timeline clips before creating a compound clip.");
+      return;
+    }
+    try {
+      const next = compoundTimelineClips(clipsRef.current, expandedIds, makeId());
+      commitClips(next);
+      setSelectedClipIds(expandedIds);
+      setSelectedClipId(expandedIds.at(-1) ?? null);
+      setSelectedCaptionId(null);
+      setSelectedCaptionIds([]);
+      setSelectedTransitionId(null);
+      setMessage(`Compound clip created from ${expandedIds.length} clips. Their original tracks and timing were preserved.`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not create the compound clip.");
+    }
+  }
+
+  function uncompoundSelectedTimelineClips(clipIds: readonly string[]) {
+    const expandedIds = expandCompoundClipIds(clipsRef.current, clipIds);
+    const selectedCompoundIds = new Set(
+      clipsRef.current
+        .filter((clip) => expandedIds.includes(clip.id) && clip.compoundId)
+        .map((clip) => clip.compoundId as string),
+    );
+    if (!selectedCompoundIds.size) return;
+    const groupClipIds = clipsRef.current
+      .filter((clip) => clip.compoundId && selectedCompoundIds.has(clip.compoundId))
+      .map((clip) => clip.id);
+    const next = uncompoundTimelineClips(clipsRef.current, groupClipIds);
+    commitClips(next);
+    setSelectedClipIds(groupClipIds);
+    setSelectedClipId(groupClipIds.at(-1) ?? null);
+    setMessage(`Compound clip separated into ${groupClipIds.length} original clips. Their tracks and timing were preserved.`);
+  }
+
   function undoTimeline() {
     const previous = undoStackRef.current.pop();
     if (!previous) return;
@@ -2476,9 +2527,10 @@ export default function App() {
         .filter(intersectsMarquee)
         .map((element) => element.dataset.captionId)
         .filter((id): id is string => Boolean(id));
-      const primaryClipId = selectedClipIdsInBox.at(-1) ?? null;
+      const compoundAwareClipIds = expandCompoundClipIds(clipsRef.current, selectedClipIdsInBox);
+      const primaryClipId = compoundAwareClipIds.at(-1) ?? null;
       const primaryCaptionId = selectedCaptionIdsInBox.at(-1) ?? null;
-      setSelectedClipIds(selectedClipIdsInBox);
+      setSelectedClipIds(compoundAwareClipIds);
       setSelectedClipId(primaryClipId);
       setSelectedCaptionIds(selectedCaptionIdsInBox);
       setSelectedCaptionId(primaryCaptionId);
@@ -2489,8 +2541,8 @@ export default function App() {
         setCaptionSection("captions");
         if (styleEditingScope === "selected") isolateCaptionStylesForSelection(selectedCaptionIdsInBox);
       }
-      setMessage(selectedClipIdsInBox.length || selectedCaptionIdsInBox.length
-        ? `${selectedClipIdsInBox.length} clips and ${selectedCaptionIdsInBox.length} subtitles selected.`
+      setMessage(compoundAwareClipIds.length || selectedCaptionIdsInBox.length
+        ? `${compoundAwareClipIds.length} clips and ${selectedCaptionIdsInBox.length} subtitles selected.`
         : "Selection cleared.");
       suppressTimelineClickRef.current = true;
       window.setTimeout(() => { suppressTimelineClickRef.current = false; }, 0);
@@ -2546,7 +2598,8 @@ export default function App() {
 
     // Keep the current multi-selection when its resize handle is used.
     // Otherwise begin a new single-clip selection.
-    const selectedIds = selectedClipIds.includes(clip.id) ? selectedClipIds : [clip.id];
+    const selectedBaseIds = selectedClipIds.includes(clip.id) ? selectedClipIds : [clip.id];
+    const selectedIds = expandCompoundClipIds(clipsRef.current, selectedBaseIds);
     const selectedClips = clipsRef.current.filter((item) => selectedIds.includes(item.id));
     const initialClips = selectedClips.some((item) => item.id === clip.id) ? selectedClips : [clip];
     const clipIds = initialClips.map((item) => item.id);
@@ -2941,7 +2994,8 @@ export default function App() {
     event.currentTarget.setPointerCapture(event.pointerId);
 
     const keepGroup = selectedClipIds.includes(clip.id);
-    const clipIds = keepGroup ? selectedClipIds : [clip.id];
+    const selectedBaseIds = keepGroup ? selectedClipIds : [clip.id];
+    const clipIds = expandCompoundClipIds(clipsRef.current, selectedBaseIds);
     const initialClips = clipsRef.current.filter((item) => clipIds.includes(item.id));
     const groupClips = initialClips.length ? initialClips : [clip];
     const captionIds = keepGroup ? selectedCaptionIds : [];
@@ -4664,8 +4718,18 @@ export default function App() {
         const contextMedia = contextClip
           ? media.find((item) => item.id === contextClip.mediaId)
           : undefined;
-        if (!contextClip || !contextMedia || getTimelineClipKind(contextClip, contextMedia) !== "video") return null;
-        const canExtractAudio = contextClip.audioEnabled !== false;
+        if (!contextClip) return null;
+        const contextClipIds = expandCompoundClipIds(clips, timelineContextMenu.clipIds);
+        const contextClips = clips.filter((clip) => contextClipIds.includes(clip.id));
+        const firstCompoundId = contextClips[0]?.compoundId;
+        const isOneCompoundGroup = Boolean(firstCompoundId) &&
+          contextClips.length > 1 &&
+          contextClips.every((clip) => clip.compoundId === firstCompoundId);
+        const canCompound = contextClips.length > 1 && !isOneCompoundGroup;
+        const canUncompound = isOneCompoundGroup;
+        const isVideoClip = Boolean(contextMedia && getTimelineClipKind(contextClip, contextMedia) === "video");
+        const canExtractAudio = isVideoClip && contextClip.audioEnabled !== false;
+        if (!canCompound && !canUncompound && !isVideoClip) return null;
         return <div
           className="timeline-context-menu-backdrop"
           onPointerDown={() => setTimelineContextMenu(null)}
@@ -4681,7 +4745,33 @@ export default function App() {
             onContextMenu={(event) => event.preventDefault()}
           >
             <span className="timeline-context-menu-heading">CLIP ACTIONS</span>
-            <button
+            {canCompound && <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const clipIds = timelineContextMenu.clipIds;
+                setTimelineContextMenu(null);
+                compoundSelectedTimelineClips(clipIds);
+              }}
+            >
+              <span>▧</span>
+              <strong>Compound Clip</strong>
+              <small>Group {contextClipIds.length} selected clips together</small>
+            </button>}
+            {canUncompound && <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const clipIds = timelineContextMenu.clipIds;
+                setTimelineContextMenu(null);
+                uncompoundSelectedTimelineClips(clipIds);
+              }}
+            >
+              <span>▤</span>
+              <strong>Uncompound Clip</strong>
+              <small>Separate the compound group into its original clips</small>
+            </button>}
+            {isVideoClip && <button
               type="button"
               role="menuitem"
               disabled={!canExtractAudio}
@@ -4696,7 +4786,7 @@ export default function App() {
               {canExtractAudio
                 ? <small>Separate sound onto an audio track</small>
                 : <small>Audio already extracted</small>}
-            </button>
+            </button>}
           </div>
         </div>;
       })()}
@@ -5898,7 +5988,7 @@ export default function App() {
                   key={clip.id}
                   data-clip-id={clip.id}
                   type="button"
-                  className={`clip-block clip-${clipKind} ${hasClipThumbnails ? "has-thumbnails" : ""} ${(clipKind === "audio" || (clipKind === "video" && clip.audioEnabled !== false)) ? "has-audio-volume" : ""} ${selectedClipIds.includes(clip.id) || selectedClipId === clip.id ? "selected" : ""} ${draggedClipId === clip.id || clipDragPreview?.clipIds.includes(clip.id) ? "dragging" : ""}`}
+                  className={`clip-block clip-${clipKind} ${hasClipThumbnails ? "has-thumbnails" : ""} ${(clipKind === "audio" || (clipKind === "video" && clip.audioEnabled !== false)) ? "has-audio-volume" : ""} ${clip.compoundId ? "compound-member" : ""} ${selectedClipIds.includes(clip.id) || selectedClipId === clip.id ? "selected" : ""} ${draggedClipId === clip.id || clipDragPreview?.clipIds.includes(clip.id) ? "dragging" : ""}`}
                   style={{ left: `${left}px`, width: `${Math.max(width, 7)}px` }}
                   onPointerDown={(event) => beginClipDrag(event, clip)}
                   onPointerMove={(event) => moveClipDragPointer(event, clip)}
@@ -5907,9 +5997,10 @@ export default function App() {
                   onClick={(event) => {
                     event.stopPropagation();
                     if (event.ctrlKey || event.metaKey || event.shiftKey) {
+                      const clickedGroupIds = new Set(expandCompoundClipIds(clipsRef.current, [clip.id]));
                       const nextIds = selectedClipIds.includes(clip.id)
-                        ? selectedClipIds.filter((id) => id !== clip.id)
-                        : [...selectedClipIds, clip.id];
+                        ? selectedClipIds.filter((id) => !clickedGroupIds.has(id))
+                        : expandCompoundClipIds(clipsRef.current, [...selectedClipIds, ...clickedGroupIds]);
                       setSelectedClipIds(nextIds);
                       setSelectedClipId(nextIds.at(-1) ?? null);
                       setMessage(`${nextIds.length} clips selected.`);
@@ -5917,22 +6008,21 @@ export default function App() {
                   }}
                   onContextMenu={(event) => {
                     event.preventDefault();
-                    if (clipKind !== "video") {
-                      setTimelineContextMenu(null);
-                      return;
-                    }
+                    const baseClipIds = selectedClipIds.includes(clip.id) ? selectedClipIds : [clip.id];
+                    const contextClipIds = expandCompoundClipIds(clipsRef.current, baseClipIds);
                     setSelectedClipId(clip.id);
-                    setSelectedClipIds([clip.id]);
+                    setSelectedClipIds(contextClipIds);
                     setSelectedCaptionId(null);
                     setSelectedCaptionIds([]);
                     setSelectedTransitionId(null);
                     setTimelineContextMenu({
                       clipId: clip.id,
+                      clipIds: contextClipIds,
                       left: Math.max(8, Math.min(event.clientX, window.innerWidth - 248)),
-                      top: Math.max(8, Math.min(event.clientY, window.innerHeight - 116)),
+                      top: Math.max(8, Math.min(event.clientY, window.innerHeight - 228)),
                     });
                   }}
-                  title={`${item.fileName} · drag vertically to create a track, horizontally to move; Ctrl/⌘-click to multi-select · ${formatTime(clipDuration)}`}
+                  title={`${item.fileName}${clip.compoundId ? " · Compound clip group — click any member to select the whole group" : ""} · drag vertically to create a track, horizontally to move; Ctrl/⌘-click to multi-select · ${formatTime(clipDuration)}`}
                 >
                   {hasClipThumbnails && <span className="clip-thumbnail-strip" aria-hidden="true">
                     {clipThumbnails.map((thumbnail, index) => <img
