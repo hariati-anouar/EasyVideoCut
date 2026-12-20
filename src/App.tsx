@@ -68,6 +68,12 @@ import {
   type TrackKind,
 } from "./core/project";
 import {
+  getPathDirectory,
+  getPathFileName,
+  getRelativeMediaPath,
+  resolveRelativeMediaPath,
+} from "./core/media-paths";
+import {
   DEFAULT_CROP_TRANSFORM,
   getCropCssTransform,
   getCropObjectPosition,
@@ -226,6 +232,14 @@ type PreviewTransformDrag = {
   initialCrop: CropTransform;
   initialOverlay: ImageOverlayTransform;
   moved: boolean;
+};
+type PendingProjectRelink = {
+  project: ProjectDocument;
+  projectPath: string;
+  resolvedPaths: Record<string, string>;
+  missingIds: string[];
+  busyMediaId: string | null;
+  error: string | null;
 };
 
 const ratios: AspectRatio[] = ["16:9", "9:16", "1:1", "4:5"];
@@ -636,6 +650,7 @@ export default function App() {
   const [projectId, setProjectId] = useState<string | null>(null);
   const [projectCreatedAt, setProjectCreatedAt] = useState<string | null>(null);
   const [projectPath, setProjectPath] = useState<string | null>(null);
+  const [pendingRelink, setPendingRelink] = useState<PendingProjectRelink | null>(null);
   const [showHome, setShowHome] = useState(true);
   const showHomeRef = useRef(true);
   showHomeRef.current = showHome;
@@ -1841,6 +1856,7 @@ export default function App() {
 
   function startNewProject() {
     if (!confirmProjectReplacement()) return;
+    setPendingRelink(null);
     for (const item of mediaRef.current) {
       if (item.url.startsWith("blob:")) URL.revokeObjectURL(item.url);
     }
@@ -1868,7 +1884,7 @@ export default function App() {
     setMessage("New project ready. Import video, images, or audio to start editing.");
   }
 
-  function buildProjectDocument(): ProjectDocument {
+  function buildProjectDocument(projectFilePath: string | null = projectPath): ProjectDocument {
     const now = new Date().toISOString();
     const project = createEmptyProject(projectName, projectId ?? undefined, projectCreatedAt ?? now);
     project.updatedAt = now;
@@ -1885,6 +1901,9 @@ export default function App() {
       durationSeconds: item.durationSeconds,
       kind: item.kind,
       sourcePath: item.path ?? undefined,
+      relativePath: item.path && projectFilePath
+        ? getRelativeMediaPath(projectFilePath, item.path)
+        : undefined,
     }));
     project.tracks = tracksRef.current;
     project.clips = clipsRef.current;
@@ -1912,7 +1931,7 @@ export default function App() {
       });
       if (!selectedPath) return;
       const path = selectedPath.toLowerCase().endsWith(".evc") ? selectedPath : selectedPath + ".evc";
-      const project = buildProjectDocument();
+      const project = buildProjectDocument(path);
       await invoke("save_project_file", { path, contents: serializeProjectDocument(project) });
       setProjectId(project.id);
       setProjectCreatedAt(project.createdAt);
@@ -1925,22 +1944,29 @@ export default function App() {
     }
   }
 
-  async function restoreProjectFromPath(selectedPath: string): Promise<boolean> {
+  async function restoreResolvedProject(
+    project: ProjectDocument,
+    selectedPath: string,
+    resolvedPaths: Record<string, string>,
+  ): Promise<boolean> {
     try {
-      const contents = await invoke<string>("load_project_file", { path: selectedPath });
-      const project = parseProjectDocument(contents);
       const restoredMedia = await Promise.all(project.media.map(async (source) => {
-        if (!source.sourcePath) throw new Error(`Missing original file path for ${source.fileName}.`);
+        const sourcePath = resolvedPaths[source.id] ?? source.sourcePath;
+        if (!sourcePath) throw new Error(`Missing original file path for ${source.fileName}.`);
         const kind = source.kind ?? "video";
-        const item = await probeMedia(
-          source.fileName,
-          convertFileSrc(source.sourcePath),
-          source.sourcePath,
-          kind,
-          source.id,
-        );
-        return { ...item, durationSeconds: source.durationSeconds };
+        const fileName = getPathFileName(sourcePath) || source.fileName;
+        const item = await probeMedia(fileName, convertFileSrc(sourcePath), sourcePath, kind, source.id);
+        const requiredSourceEnd = project.clips
+          .filter((clip) => clip.mediaId === source.id)
+          .reduce((maximum, clip) => Math.max(maximum, clip.sourceEnd), 0);
+        if (kind !== "image" && item.durationSeconds + 0.05 < requiredSourceEnd) {
+          throw new Error(
+            `"${fileName}" is shorter than the source range used by this project's clips. Choose the original full-length media file.`,
+          );
+        }
+        return item;
       }));
+
       const restoredTracks = [...(project.tracks.length ? project.tracks : initialTracks)];
       const restoredClips = project.clips.map((clip) => ({
         ...clip,
@@ -1950,6 +1976,7 @@ export default function App() {
       if (restoredClips.some((clip) => !mediaIds.has(clip.mediaId))) {
         throw new Error("The project references media files that could not be restored.");
       }
+
       resetProjectState(restoredMedia, restoredClips, project.transitions, restoredTracks, project.captions);
       setCaptionStyles(project.captionStyles);
       setDefaultCaptionStyleId(project.defaultCaptionStyleId);
@@ -1977,12 +2004,170 @@ export default function App() {
       });
       setHasActiveProject(true);
       setShowHome(false);
+      setPendingRelink(null);
       rememberRecentProject(selectedPath, project.name);
       setMessage("Project opened: " + project.name);
       return true;
     } catch (error) {
+      const detail = String(error);
+      setMessage("Could not restore project media: " + detail);
+      setPendingRelink((current) => current ? { ...current, error: detail, busyMediaId: null } : current);
+      return false;
+    }
+  }
+
+  async function restoreProjectFromPath(selectedPath: string): Promise<boolean> {
+    try {
+      const contents = await invoke<string>("load_project_file", { path: selectedPath });
+      const project = parseProjectDocument(contents);
+      const sourceCandidates = project.media.map((source) => {
+        const candidates = source.sourcePath ? [source.sourcePath] : [];
+        if (source.relativePath) {
+          const relativeCandidate = resolveRelativeMediaPath(selectedPath, source.relativePath);
+          if (relativeCandidate && !candidates.includes(relativeCandidate)) candidates.push(relativeCandidate);
+        }
+        return { id: source.id, candidates };
+      });
+      const pathsToCheck = sourceCandidates.flatMap((source) => source.candidates);
+      const existingPaths = pathsToCheck.length
+        ? await invoke<boolean[]>("check_media_paths", { paths: pathsToCheck })
+        : [];
+      if (existingPaths.length !== pathsToCheck.length) {
+        throw new Error("Could not verify the project's media paths. Please try opening the project again.");
+      }
+
+      const resolvedPaths: Record<string, string> = {};
+      const missingIds: string[] = [];
+      let pathIndex = 0;
+      for (const source of sourceCandidates) {
+        let resolvedPath: string | undefined;
+        for (let candidateIndex = 0; candidateIndex < source.candidates.length; candidateIndex += 1) {
+          const candidate = source.candidates[candidateIndex];
+          const exists = existingPaths[pathIndex];
+          pathIndex += 1;
+          if (!resolvedPath && exists && candidate) resolvedPath = candidate;
+        }
+        if (resolvedPath) resolvedPaths[source.id] = resolvedPath;
+        else missingIds.push(source.id);
+      }
+
+      if (missingIds.length) {
+        setPendingRelink({
+          project,
+          projectPath: selectedPath,
+          resolvedPaths,
+          missingIds,
+          busyMediaId: null,
+          error: null,
+        });
+        setMessage(`${missingIds.length} media file(s) are missing. Relink them to open the project.`);
+        return true;
+      }
+
+      return restoreResolvedProject(project, selectedPath, resolvedPaths);
+    } catch (error) {
       setMessage("Could not open project: " + String(error));
       return false;
+    }
+  }
+
+  async function chooseRelinkMediaFile(mediaId: string) {
+    const pending = pendingRelink;
+    if (!pending || pending.busyMediaId) return;
+    const source = pending.project.media.find((item) => item.id === mediaId);
+    if (!source) return;
+
+    setPendingRelink({ ...pending, busyMediaId: mediaId, error: null });
+    try {
+      const kind = source.kind ?? "video";
+      const extensions = kind === "image"
+        ? ["png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff"]
+        : kind === "audio"
+          ? ["mp3", "wav", "aac", "m4a", "ogg", "flac", "opus", "wma", "aiff"]
+          : ["mp4", "mov", "mkv", "webm", "avi", "m4v", "wmv", "mpg", "mpeg", "ts"];
+      const selection = await open({
+        multiple: false,
+        directory: false,
+        filters: [{ name: kind.toUpperCase() + " media", extensions }],
+      });
+      if (typeof selection !== "string") return;
+
+      const selectedExists = await invoke<boolean[]>("check_media_paths", { paths: [selection] });
+      if (!selectedExists[0]) throw new Error("The selected file could not be found.");
+      const selectedName = getPathFileName(selection);
+      if (mediaKindFromName(selectedName) !== kind) {
+        throw new Error(`Choose a ${kind} file for "${source.fileName}".`);
+      }
+
+      const nextPaths: Record<string, string> = { ...pending.resolvedPaths, [mediaId]: selection };
+      const usedPaths = new Set(Object.values(nextPaths).map((path) => path.toLowerCase()));
+      const remainingSources = pending.missingIds
+        .filter((id) => id !== mediaId && !nextPaths[id])
+        .map((id) => pending.project.media.find((item) => item.id === id))
+        .filter((item): item is ProjectMedia => Boolean(item));
+      let automaticallyLinked = 0;
+      const directory = getPathDirectory(selection);
+      if (directory && remainingSources.length) {
+        try {
+          const matches = await invoke<Array<string | null>>("find_media_files_in_directory", {
+            directory,
+            fileNames: remainingSources.map((item) => item.fileName),
+          });
+          for (let index = 0; index < remainingSources.length; index += 1) {
+            const candidate = matches[index];
+            const target = remainingSources[index];
+            if (!candidate || !target) continue;
+            if (usedPaths.has(candidate.toLowerCase())) continue;
+            if (mediaKindFromName(getPathFileName(candidate)) !== (target.kind ?? "video")) continue;
+            nextPaths[target.id] = candidate;
+            usedPaths.add(candidate.toLowerCase());
+            automaticallyLinked += 1;
+          }
+        } catch {
+          // Manual relinking remains available if the directory scan is unavailable.
+        }
+      }
+
+      setPendingRelink({ ...pending, resolvedPaths: nextPaths, busyMediaId: null, error: null });
+      const totalLinked = Object.keys(nextPaths).filter((id) => pending.missingIds.includes(id)).length;
+      setMessage(
+        automaticallyLinked
+          ? `Linked "${selectedName}" and automatically found ${automaticallyLinked} other file(s) in the same folder. ${totalLinked}/${pending.missingIds.length} missing files linked.`
+          : `Linked "${selectedName}". ${totalLinked}/${pending.missingIds.length} missing files linked.`,
+      );
+    } catch (error) {
+      setPendingRelink({ ...pending, busyMediaId: null, error: String(error) });
+    } finally {
+      setPendingRelink((current) => current ? { ...current, busyMediaId: null } : current);
+    }
+  }
+
+  async function finishPendingProjectRelink() {
+    const pending = pendingRelink;
+    if (!pending || pending.busyMediaId) return;
+    const unresolved = pending.missingIds.filter((id) => !pending.resolvedPaths[id]);
+    if (unresolved.length) {
+      setPendingRelink({ ...pending, error: `${unresolved.length} file(s) still need to be linked.` });
+      return;
+    }
+
+    setPendingRelink({ ...pending, busyMediaId: "finishing", error: null });
+    const updatedProject: ProjectDocument = {
+      ...pending.project,
+      media: pending.project.media.map((source) => {
+        const path = pending.resolvedPaths[source.id];
+        if (!path) return source;
+        return {
+          ...source,
+          fileName: getPathFileName(path) || source.fileName,
+          sourcePath: path,
+          relativePath: getRelativeMediaPath(pending.projectPath, path),
+        };
+      }),
+    };
+    const restored = await restoreResolvedProject(updatedProject, pending.projectPath, pending.resolvedPaths);
+    if (!restored) {
+      setPendingRelink((current) => current ? { ...current, busyMediaId: null } : current);
     }
   }
 
@@ -5489,6 +5674,58 @@ export default function App() {
         <span>Multi-layer editing</span>
       </footer>
 
+      {pendingRelink && <div className="modal-backdrop relink-backdrop" role="presentation">
+        <section className="relink-dialog" role="dialog" aria-modal="true" aria-labelledby="relink-title">
+          <div className="export-dialog-header">
+            <div><div className="inspector-label">PROJECT RECOVERY</div><h2 id="relink-title">Missing media files</h2></div>
+            <button className="modal-close" onClick={() => setPendingRelink(null)} aria-label="Close" disabled={Boolean(pendingRelink.busyMediaId)}>×</button>
+          </div>
+          <p className="relink-intro">
+            This project is safe. Its timeline, cuts, transitions, and settings are still intact.
+            Choose the new location for each missing source. EasyVideoCut will also look in that
+            same folder for other files with their original names.
+          </p>
+          <div className="relink-progress">
+            <strong>
+              {pendingRelink.missingIds.filter((id) => Boolean(pendingRelink.resolvedPaths[id])).length}
+              {" / "}
+              {pendingRelink.missingIds.length} files linked
+            </strong>
+            <span>{pendingRelink.missingIds.length - pendingRelink.missingIds.filter((id) => Boolean(pendingRelink.resolvedPaths[id])).length} remaining</span>
+          </div>
+          <div className="relink-file-list">
+            {pendingRelink.missingIds.map((id) => {
+              const source = pendingRelink.project.media.find((item) => item.id === id);
+              if (!source) return null;
+              const linkedPath = pendingRelink.resolvedPaths[id];
+              return <div className="relink-file-row" key={id}>
+                <div className="relink-file-info">
+                  <strong title={source.fileName}>{source.fileName}</strong>
+                  <span className={linkedPath ? "relink-file-state linked" : "relink-file-state"}>
+                    {linkedPath ? `Linked as ${getPathFileName(linkedPath)}` : `${(source.kind ?? "video").toUpperCase()} · Missing`}
+                  </span>
+                </div>
+                <button type="button" className="project-action relink-choose-button" onClick={() => void chooseRelinkMediaFile(id)} disabled={Boolean(pendingRelink.busyMediaId)}>
+                  {pendingRelink.busyMediaId === id ? "Checking…" : linkedPath ? "Change file" : "Choose file"}
+                </button>
+              </div>;
+            })}
+          </div>
+          {pendingRelink.error && <p className="relink-error" role="alert">{pendingRelink.error}</p>}
+          <p className="relink-note">Files are matched by their saved names in the selected folder. Renamed files can be selected manually.</p>
+          <div className="export-dialog-actions">
+            <button type="button" className="project-action" onClick={() => setPendingRelink(null)} disabled={Boolean(pendingRelink.busyMediaId)}>Cancel</button>
+            <button
+              type="button"
+              className="export-button"
+              onClick={() => void finishPendingProjectRelink()}
+              disabled={Boolean(pendingRelink.busyMediaId) || pendingRelink.missingIds.some((id) => !pendingRelink.resolvedPaths[id])}
+            >
+              {pendingRelink.busyMediaId === "finishing" ? "Opening project…" : "Relink Media"}
+            </button>
+          </div>
+        </section>
+      </div>}
       {exportDialogOpen && <div className="modal-backdrop" role="presentation">
         <section className="export-dialog" role="dialog" aria-modal="true" aria-labelledby="export-title">
           <div className="export-dialog-header">

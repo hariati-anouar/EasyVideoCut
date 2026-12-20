@@ -203,6 +203,47 @@ pub fn load_project_file(path: &str) -> Result<String, String> {
         .map_err(|error| format!("Could not read the project file as UTF-8: {error}"))
 }
 
+pub fn check_media_paths(paths: &[String]) -> Vec<bool> {
+    paths.iter().map(|path| Path::new(path).is_file()).collect()
+}
+
+/// Match expected media names against one selected directory. Ambiguous matches stay unresolved.
+pub fn find_media_files_in_directory(
+    directory: &str,
+    file_names: &[String],
+) -> Result<Vec<Option<String>>, String> {
+    let folder = PathBuf::from(directory)
+        .canonicalize()
+        .map_err(|error| format!("Could not access the selected media folder: {error}"))?;
+    if !folder.is_dir() {
+        return Err("The selected media location is not a folder.".to_string());
+    }
+
+    let mut matches_by_name: HashMap<String, Vec<PathBuf>> = HashMap::new();
+    for entry in fs::read_dir(&folder)
+        .map_err(|error| format!("Could not scan the selected media folder: {error}"))?
+    {
+        let entry = entry.map_err(|error| format!("Could not inspect a file in the media folder: {error}"))?;
+        if !entry.metadata().map(|metadata| metadata.is_file()).unwrap_or(false) {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        matches_by_name.entry(name).or_default().push(entry.path());
+    }
+
+    Ok(file_names.iter().map(|expected_name| {
+        let safe_name = Path::new(expected_name).file_name()?.to_str()?;
+        if safe_name != expected_name {
+            return None;
+        }
+        let candidates = matches_by_name.get(&safe_name.to_lowercase())?;
+        if candidates.len() != 1 {
+            return None;
+        }
+        candidates.first().map(|path| path.to_string_lossy().to_string())
+    }).collect())
+}
+
 const MAX_SUBTITLE_FILE_BYTES: usize = 5 * 1024 * 1024;
 
 pub fn save_subtitle_file(path: &str, contents: &str) -> Result<(), String> {

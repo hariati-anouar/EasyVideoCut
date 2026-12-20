@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { CAPTION_STYLE_PRESETS } from "../src/core/captions.ts";
 import {
+  getRelativeMediaPath,
+  resolveRelativeMediaPath,
+} from "../src/core/media-paths.ts";
+import {
   createEmptyProject,
   parseProjectDocument,
   serializeProjectDocument,
@@ -668,4 +672,15 @@ test("keeps the first-created video below a later-created image overlay", () => 
   const ordered = orderTracksForTimelineLayers(tracks);
   assert.equal(ordered[0].id, "later-image");
   assert.equal(ordered[1].id, "main-video");
+});
+
+
+test("stores and resolves media paths relative to the project folder", () => {
+  const projectPath = "C:\\Projects\\Studio\\edit.evc";
+  const mediaPath = "C:\\Projects\\Media\\scene.mp4";
+  const relativePath = getRelativeMediaPath(projectPath, mediaPath);
+
+  assert.equal(relativePath, "../Media/scene.mp4");
+  assert.equal(resolveRelativeMediaPath(projectPath, relativePath ?? ""), "C:/Projects/Media/scene.mp4");
+  assert.equal(getRelativeMediaPath(projectPath, "D:/Media/scene.mp4"), undefined);
 });

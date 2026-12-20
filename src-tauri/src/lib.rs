@@ -63,6 +63,23 @@ async fn load_project_file(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+fn check_media_paths(paths: Vec<String>) -> Vec<bool> {
+    media::check_media_paths(&paths)
+}
+
+#[tauri::command]
+async fn find_media_files_in_directory(
+    directory: String,
+    file_names: Vec<String>,
+) -> Result<Vec<Option<String>>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        media::find_media_files_in_directory(&directory, &file_names)
+    })
+    .await
+    .map_err(|error| format!("Media folder scan task failed: {error}"))?
+}
+
+#[tauri::command]
 async fn save_subtitle_file(path: String, contents: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || media::save_subtitle_file(&path, &contents))
         .await
@@ -111,6 +128,8 @@ pub fn run() {
             export_timeline,
             save_project_file,
             load_project_file,
+            check_media_paths,
+            find_media_files_in_directory,
             save_subtitle_file,
             load_subtitle_file,
             exit_application,
@@ -132,6 +151,8 @@ pub fn run() {
         export_timeline,
         save_project_file,
         load_project_file,
+        check_media_paths,
+        find_media_files_in_directory,
         save_subtitle_file,
         load_subtitle_file,
         exit_application
