@@ -4170,10 +4170,20 @@ export default function App() {
       pasteStart = Math.max(nextPasteStart, pasteStart + 0.02);
     }
 
+    const pastedCompoundIds = new Map<string, string>();
     const pastedClips = copied.clips.map(({ clip, trackKind }) => {
       const sourceTrackId = clip.trackId ?? DEFAULT_VIDEO_TRACK_ID;
+      let compoundId: string | undefined;
+      if (clip.compoundId) {
+        compoundId = pastedCompoundIds.get(clip.compoundId);
+        if (!compoundId) {
+          compoundId = makeId();
+          pastedCompoundIds.set(clip.compoundId, compoundId);
+        }
+      }
       return {
         ...clip,
+        ...(compoundId ? { compoundId } : {}),
         id: makeId(),
         trackId: targetTrackIds.get(`${trackKind}:${sourceTrackId}`)!,
         timelineStart: pasteStart + clip.timelineStart - sourceAnchor,
