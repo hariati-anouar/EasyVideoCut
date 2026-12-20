@@ -684,3 +684,36 @@ test("stores and resolves media paths relative to the project folder", () => {
   assert.equal(resolveRelativeMediaPath(projectPath, relativePath ?? ""), "C:/Projects/Media/scene.mp4");
   assert.equal(getRelativeMediaPath(projectPath, "D:/Media/scene.mp4"), undefined);
 });
+
+
+test("preserves horizontal mirror state in a saved project document", () => {
+  const project = createEmptyProject("Mirrored clip", "mirror-project");
+  project.media = [{ id: "media-1", fileName: "source.mp4", durationSeconds: 10, kind: "video" }];
+  project.clips = [{
+    id: "clip-1",
+    mediaId: "media-1",
+    sourceStart: 0,
+    sourceEnd: 5,
+    timelineStart: 0,
+    crop: { fitMode: "fit", zoom: 1, positionX: 50, positionY: 50, rotation: 90, mirrorHorizontal: true },
+  }];
+
+  const parsed = parseProjectDocument(serializeProjectDocument(project));
+  assert.equal(parsed.clips[0].crop?.mirrorHorizontal, true);
+  assert.equal(parsed.clips[0].crop?.rotation, 90);
+});
+
+test("rejects a non-boolean horizontal mirror value in saved projects", () => {
+  const project = createEmptyProject("Invalid mirror", "invalid-mirror-project");
+  const invalid = {
+    ...project,
+    media: [{ id: "media-1", fileName: "source.mp4", durationSeconds: 10 }],
+    clips: [{
+      id: "clip-1", mediaId: "media-1", sourceStart: 0,
+      sourceEnd: 5, timelineStart: 0,
+      crop: { fitMode: "fit", zoom: 1, positionX: 50, positionY: 50, mirrorHorizontal: "yes" },
+    }],
+  };
+
+  assert.throws(() => parseProjectDocument(JSON.stringify(invalid)), /missing required or valid fields/);
+});

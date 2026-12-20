@@ -781,6 +781,9 @@ export default function App() {
     return source !== undefined && source.kind !== "audio" && track?.kind !== "audio";
   });
   const selectedClipEffects = selectedClip?.effects ?? [];
+  const allSelectedVisualClipsMirrored = selectedEffectTargets.length > 0 && selectedEffectTargets.every((clip) =>
+    normalizeCropTransform(clip.crop ?? DEFAULT_CROP_TRANSFORM).mirrorHorizontal === true,
+  );
   const orderedTracks = useMemo(() => orderTracksForTimelineLayers(tracks), [tracks]);
   const timelineTracks = useMemo(() => {
     const preview = clipDragPreview?.newTrack
@@ -1570,6 +1573,38 @@ export default function App() {
     const current = crop.rotation ?? 0;
     const next = ((current + degrees + 360) % 360) as 0 | 90 | 180 | 270;
     updateCrop({ rotation: next });
+  }
+
+  function applySelectedTimelineTransform(action: "mirror" | "rotate") {
+    const targetIds = new Set(selectedEffectTargets.map((clip) => clip.id));
+    if (!targetIds.size) {
+      setMessage("Select a video or image clip on the timeline first.");
+      return;
+    }
+
+    const targets = clipsRef.current.filter((clip) => targetIds.has(clip.id));
+    const mirrorEnabled = action === "mirror"
+      ? !targets.every((clip) => normalizeCropTransform(clip.crop ?? DEFAULT_CROP_TRANSFORM).mirrorHorizontal)
+      : false;
+
+    const nextClips = clipsRef.current.map((clip) => {
+      if (!targetIds.has(clip.id)) return clip;
+      const current = normalizeCropTransform(clip.crop ?? DEFAULT_CROP_TRANSFORM);
+      const nextCrop: CropTransform = action === "mirror"
+        ? { ...current, mirrorHorizontal: mirrorEnabled }
+        : {
+            ...current,
+            rotation: ((current.rotation + 90) % 360) as 0 | 90 | 180 | 270,
+          };
+      return { ...clip, crop: normalizeCropTransform(nextCrop) };
+    });
+
+    commitClips(nextClips);
+    setMessage(action === "mirror"
+      ? (mirrorEnabled
+        ? `Mirrored ${targets.length} selected visual clip${targets.length === 1 ? "" : "s"} horizontally.`
+        : `Restored ${targets.length} selected visual clip${targets.length === 1 ? "" : "s"} to normal orientation.`)
+      : `Rotated ${targets.length} selected visual clip${targets.length === 1 ? "" : "s"} 90° clockwise.`);
   }
 
   function updateImageOverlay(patch: Partial<ImageOverlayTransform>) {
@@ -4373,6 +4408,7 @@ export default function App() {
               fitMode: clip.crop?.fitMode ?? "fit",
               zoom: clip.crop?.zoom ?? 1,
               rotationDegrees: clip.crop?.rotation ?? 0,
+              mirrorHorizontal: clip.crop?.mirrorHorizontal ?? false,
               positionX: clip.crop?.positionX ?? 50,
               positionY: clip.crop?.positionY ?? 50,
               overlayScale: clip.overlay?.scale ?? DEFAULT_IMAGE_OVERLAY.scale,
@@ -5377,6 +5413,35 @@ export default function App() {
               <button type="button" onClick={trimStart} disabled={!selectedClip && !selectedCaption} title="Trim selected clip or caption start to the playhead" aria-label="Trim start">◧</button>
               <button type="button" onClick={splitAtPlayhead} disabled={!selectedClip && !selectedCaption} title="Split selected clip or caption at the playhead" aria-label="Split">✂</button>
               <button type="button" onClick={trimEnd} disabled={!selectedClip && !selectedCaption} title="Trim selected clip or caption end to the playhead" aria-label="Trim end">◨</button>
+              <span className="toolbar-separator" aria-hidden="true" />
+              <button
+                type="button"
+                className={allSelectedVisualClipsMirrored ? "transform-action mirror-action active" : "transform-action mirror-action"}
+                onClick={() => applySelectedTimelineTransform("mirror")}
+                disabled={!selectedEffectTargets.length}
+                aria-pressed={allSelectedVisualClipsMirrored}
+                title={allSelectedVisualClipsMirrored ? "Restore selected clips from horizontal mirror" : "Mirror selected clips horizontally"}
+                aria-label="Mirror selected clips"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 3v18" />
+                  <path d="M4 7h6v10H4z" />
+                  <path d="M20 7h-6v10h6z" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className="transform-action rotate-action"
+                onClick={() => applySelectedTimelineTransform("rotate")}
+                disabled={!selectedEffectTargets.length}
+                title="Rotate selected clips 90° clockwise"
+                aria-label="Rotate selected clips 90 degrees clockwise"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M20 11a8 8 0 1 0 1.1 4.5" />
+                  <path d="M20 4v7h-7" />
+                </svg>
+              </button>
               <button
                 type="button"
                 className={snapEnabled ? "snap-toggle active" : "snap-toggle"}

@@ -563,7 +563,8 @@ function isCropTransform(value: unknown): value is CropTransform {
     typeof value.zoom === "number" && Number.isFinite(value.zoom) && value.zoom >= 0.25 && value.zoom <= MAX_CROP_ZOOM &&
     typeof value.positionX === "number" && Number.isFinite(value.positionX) && value.positionX >= 0 && value.positionX <= 100 &&
     typeof value.positionY === "number" && Number.isFinite(value.positionY) && value.positionY >= 0 && value.positionY <= 100 &&
-    (value.rotation === undefined || value.rotation === 0 || value.rotation === 90 || value.rotation === 180 || value.rotation === 270)
+    (value.rotation === undefined || value.rotation === 0 || value.rotation === 90 || value.rotation === 180 || value.rotation === 270) &&
+    (value.mirrorHorizontal === undefined || typeof value.mirrorHorizontal === "boolean")
   );
 }
 function createId(): string {

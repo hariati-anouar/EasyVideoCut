@@ -1821,3 +1821,40 @@
   .timeline-panel { max-height: calc(100vh - 350px); }
   .workspace-resize-handle { flex: 0 0 8px; height: 8px; min-height: 8px; }
 }
+
+
+/* Timeline transform tools: compact mirror and rotate controls. */
+.timeline-edit-actions .transform-action {
+  min-width: 30px;
+  width: 30px;
+  padding: 5px;
+  border-color: #454b60;
+  background: linear-gradient(180deg, #2b3041, #252938);
+  color: #c9cce0;
+}
+.timeline-edit-actions .transform-action svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.timeline-edit-actions .transform-action:hover:not(:disabled) {
+  border-color: #9186e0;
+  background: #35374d;
+  color: #f0edff;
+}
+.timeline-edit-actions .mirror-action.active {
+  border-color: #978bff;
+  background: linear-gradient(180deg, #48436e, #34314f);
+  color: #d9d3ff;
+  box-shadow: inset 0 1px 0 #ffffff12, 0 0 0 1px #8c80ff22;
+}
+.timeline-edit-actions .toolbar-separator {
+  height: 22px;
+  margin: 0 3px;
+  background: #3b4052;
+}

@@ -68,6 +68,8 @@ pub struct SegmentExport {
     pub fit_mode: CropFitMode,
     pub zoom: f64,
     pub rotation_degrees: u16,
+    #[serde(default)]
+    pub mirror_horizontal: bool,
     pub position_x: f64,
     pub position_y: f64,
     pub overlay_scale: f64,
@@ -1669,6 +1671,9 @@ fn build_video_filter(segment: &SegmentExport, width: u32, height: u32) -> Strin
         ));
     }
 
+    if segment.mirror_horizontal {
+        filters.push("hflip".to_string());
+    }
     filters.push("setsar=1".to_string());
     filters.extend(build_clip_effect_filters(&segment.effects));
     filters.join(",")
@@ -1682,6 +1687,9 @@ fn build_image_overlay_filter(segment: &SegmentExport, width: u32, height: u32) 
     filters.push(format!(
         "scale=w={box_width}:h={box_height}:force_original_aspect_ratio=decrease,pad={box_width}:{box_height}:(ow-iw)/2:(oh-ih)/2:color=black@0"
     ));
+    if segment.mirror_horizontal {
+        filters.push("hflip".to_string());
+    }
     filters.extend(build_clip_effect_filters(&segment.effects));
     filters.push("format=rgba".to_string());
     filters.join(",")
@@ -1760,6 +1768,7 @@ mod tests {
             fit_mode: CropFitMode::Fill,
             zoom: 1.0,
             rotation_degrees: 0,
+            mirror_horizontal: false,
             position_x: 50.0,
             position_y: 50.0,
             overlay_scale: 0.35,
@@ -2262,6 +2271,7 @@ mod rotation_filter_tests {
             fit_mode: CropFitMode::Fill,
             zoom: 1.0,
             rotation_degrees: 0,
+            mirror_horizontal: false,
             position_x: 50.0,
             position_y: 50.0,
             overlay_scale: 0.35,
@@ -2312,6 +2322,13 @@ mod rotation_filter_tests {
     }
 
     #[test]
+    fn applies_horizontal_mirroring_after_video_transform() {
+        let mut value = segment();
+        value.mirror_horizontal = true;
+        let filter = build_video_filter(&value, 1920, 1080);
+        assert!(filter.contains(",hflip,setsar=1"));
+    }
+
     fn applies_clockwise_rotation_before_video_scaling() {
         let mut value = SegmentExport {
             id: "test-clip".to_string(),
@@ -2334,6 +2351,7 @@ mod rotation_filter_tests {
             fit_mode: CropFitMode::Fit,
             zoom: 1.0,
             rotation_degrees: 90,
+            mirror_horizontal: false,
             position_x: 50.0,
             position_y: 50.0,
             overlay_scale: 0.35,
@@ -2373,6 +2391,7 @@ mod rotation_filter_tests {
             fit_mode: CropFitMode::Fit,
             zoom: 0.5,
             rotation_degrees: 0,
+            mirror_horizontal: false,
             position_x: 25.0,
             position_y: 75.0,
             overlay_scale: 0.35,
@@ -2405,6 +2424,13 @@ mod rotation_filter_tests {
     }
 
     #[test]
+    fn applies_horizontal_mirroring_to_transparent_image_overlays() {
+        let mut value = segment();
+        value.mirror_horizontal = true;
+        let filter = build_image_overlay_filter(&value, 1920, 1080);
+        assert!(filter.ends_with(",hflip,format=rgba"));
+    }
+
     fn applies_rotation_to_transparent_image_overlays() {
         let mut value = SegmentExport {
             id: "test-clip".to_string(),
@@ -2427,6 +2453,7 @@ mod rotation_filter_tests {
             fit_mode: CropFitMode::Fit,
             zoom: 1.0,
             rotation_degrees: 180,
+            mirror_horizontal: false,
             position_x: 50.0,
             position_y: 50.0,
             overlay_scale: 0.25,
@@ -2477,6 +2504,7 @@ mod xfade_transition_tests {
             fit_mode: CropFitMode::Fill,
             zoom: 1.0,
             rotation_degrees: 0,
+            mirror_horizontal: false,
             position_x: 50.0,
             position_y: 50.0,
             overlay_scale: 0.35,

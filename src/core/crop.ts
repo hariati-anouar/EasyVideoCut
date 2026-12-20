@@ -9,6 +9,8 @@ export interface CropTransform {
   positionY: number;
   /** Optional in saved v1 projects created before rotation was introduced. */
   rotation?: RotationDegrees;
+  /** Optional saved horizontal mirror state; older projects default to false. */
+  mirrorHorizontal?: boolean;
 }
 
 export const DEFAULT_CROP_TRANSFORM: CropTransform = {
@@ -17,6 +19,7 @@ export const DEFAULT_CROP_TRANSFORM: CropTransform = {
   positionX: 50,
   positionY: 50,
   rotation: 0,
+  mirrorHorizontal: false,
 };
 
 export const MIN_CROP_ZOOM = 0.25;
@@ -35,6 +38,7 @@ export function normalizeCropTransform(
   const rotation = [0, 90, 180, 270].includes(value.rotation ?? 0)
     ? (value.rotation ?? 0) as RotationDegrees
     : 0;
+  const mirrorHorizontal = value.mirrorHorizontal === true;
 
   return {
     fitMode: value.fitMode === "fill" ? "fill" : "fit",
@@ -42,6 +46,7 @@ export function normalizeCropTransform(
     positionX: clamp(positionX, 0, 100),
     positionY: clamp(positionY, 0, 100),
     rotation,
+    mirrorHorizontal,
   };
 }
 
@@ -59,6 +64,9 @@ export function getCropCssTransform(transform: CropTransform): string {
   if (Math.abs(translateX) > 0.0001 || Math.abs(translateY) > 0.0001) {
     parts.push(`translate(${(translateX * 100).toFixed(2)}%, ${(translateY * 100).toFixed(2)}%)`);
   }
+  // Place the mirror before rotation in the CSS list so it is applied after the
+  // clip rotation, matching FFmpeg's post-transform hflip during export.
+  if (normalized.mirrorHorizontal) parts.push("scaleX(-1)");
   if (normalized.rotation) parts.push(`rotate(${normalized.rotation}deg)`);
   parts.push(`scale(${normalized.zoom})`);
   return parts.join(" ");
@@ -71,7 +79,8 @@ export function isCropTransformDefault(transform: CropTransform): boolean {
     normalized.zoom === DEFAULT_CROP_TRANSFORM.zoom &&
     normalized.positionX === DEFAULT_CROP_TRANSFORM.positionX &&
     normalized.positionY === DEFAULT_CROP_TRANSFORM.positionY &&
-    normalized.rotation === DEFAULT_CROP_TRANSFORM.rotation
+    normalized.rotation === DEFAULT_CROP_TRANSFORM.rotation &&
+    normalized.mirrorHorizontal === DEFAULT_CROP_TRANSFORM.mirrorHorizontal
   );
 }
 

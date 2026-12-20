@@ -236,6 +236,33 @@ test("the editor has a layered studio header and a refined, keyboard-accessible 
     .toBeGreaterThan(heightBefore);
 });
 
+test("timeline Mirror and Rotate actions persist on the selected clip", async ({ page }) => {
+  await startEditorWithTwoVideos(page);
+
+  const clip = page.locator(".clip-block").first();
+  const clipId = await clip.getAttribute("data-clip-id");
+  expect(clipId).toBeTruthy();
+  await clip.click();
+
+  const mirrorButton = page.getByRole("button", { name: "Mirror selected clips" });
+  const rotateButton = page.getByRole("button", { name: "Rotate selected clips 90 degrees clockwise" });
+  await expect(mirrorButton).toBeEnabled();
+  await expect(rotateButton).toBeEnabled();
+
+  await mirrorButton.click();
+  await expect(mirrorButton).toHaveAttribute("aria-pressed", "true");
+  await rotateButton.click();
+
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.locator(".save-state")).toHaveText("Saved project");
+  const saved = await page.evaluate(() => JSON.parse(
+    window.__EVC_E2E__.getSavedProject("C:\\EVC-QA\\qa-project.evc"),
+  ));
+  const savedClip = saved.clips.find((item) => item.id === clipId);
+  expect(savedClip.crop.mirrorHorizontal).toBe(true);
+  expect(savedClip.crop.rotation).toBe(90);
+});
+
 test("the timeline supports real pointer splitting, trimming, and clip movement", async ({ page }) => {
   await startEditorWithTwoVideos(page);
 
@@ -356,7 +383,7 @@ test("a saved project reopens with its transition and can export with live progr
 
   await page.evaluate(() => window.__EVC_E2E__.releaseExport());
   await expect(progress).toHaveAttribute("aria-valuenow", "100");
-  await expect(page.getByText("Export complete")).toBeVisible();
+  await expect(page.locator(".export-progress-status")).toContainText("Export complete");
 
   const request = await page.evaluate(() => window.__EVC_E2E__.getExportRequest());
   expect(request.media).toHaveLength(2);

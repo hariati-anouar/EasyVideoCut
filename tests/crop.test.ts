@@ -77,3 +77,20 @@ test("snaps video frame centers to the canvas center within the pixel threshold"
   assert.equal(snapCropPositionToCenter(55, 2, 1000, 8), null);
   assert.equal(snapCropPositionToCenter(50.1, 10, 1000, 8), null);
 });
+
+
+test("mirrors the selected frame horizontally after rotation", () => {
+  assert.equal(
+    getCropCssTransform({ ...DEFAULT_CROP_TRANSFORM, mirrorHorizontal: true }),
+    "scaleX(-1) scale(1)",
+  );
+  assert.equal(
+    getCropCssTransform({ ...DEFAULT_CROP_TRANSFORM, rotation: 90, mirrorHorizontal: true }),
+    "scaleX(-1) rotate(90deg) scale(1)",
+  );
+  assert.equal(
+    normalizeCropTransform({ mirrorHorizontal: true }).mirrorHorizontal,
+    true,
+  );
+  assert.equal(isCropTransformDefault({ ...DEFAULT_CROP_TRANSFORM, mirrorHorizontal: true }), false);
+});
