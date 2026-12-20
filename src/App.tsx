@@ -1606,14 +1606,6 @@ export default function App() {
     });
   }
 
-  function setCropFitMode(mode: CropTransform["fitMode"]) {
-    if (mode === "fit") {
-      updateCrop({ fitMode: "fit", zoom: 1, positionX: 50, positionY: 50 });
-    } else {
-      updateCrop({ fitMode: "fill", zoom: Math.max(1, crop.zoom) });
-    }
-  }
-
   function rotateSelected(degrees: -90 | 90) {
     if (!selectedClip || selectedClipKind === "audio") return;
     const current = crop.rotation ?? 0;
