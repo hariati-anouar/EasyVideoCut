@@ -87,13 +87,16 @@ export function pruneEmptyTracks(
   ]);
   const keptAnchorKinds = new Set<TrackKind>();
 
-  return tracks.filter((track) => {
+  const retainedTracks = tracks.filter((track) => {
     if (!keptAnchorKinds.has(track.kind)) {
       keptAnchorKinds.add(track.kind);
       return true;
     }
     return occupiedTrackIds.has(track.id);
   });
+  return retainedTracks.length > 0
+    ? retainedTracks
+    : [{ id: "track-video-main", name: "Track 1", kind: "general" }];
 }
 
 

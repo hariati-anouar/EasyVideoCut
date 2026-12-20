@@ -326,6 +326,47 @@ pub fn ffmpeg_version() -> Result<String, String> {
     executable_version("ffmpeg")
 }
 
+pub fn audio_waveform(path: &str, bars: usize) -> Result<Vec<f32>, String> {
+    let input = PathBuf::from(path)
+        .canonicalize()
+        .map_err(|error| format!("Could not access media for waveform generation: {error}"))?;
+    if !input.is_file() {
+        return Err("The selected waveform source is not a file.".to_string());
+    }
+    if !input_has_audio(&input)? {
+        return Ok(Vec::new());
+    }
+
+    let mut command = Command::new("ffmpeg");
+    configure_hidden_console(&mut command);
+    let output = command
+        .args(["-v", "error", "-i"])
+        .arg(&input)
+        .args(["-map", "0:a:0", "-vn", "-ac", "1", "-ar", "1000", "-f", "s16le", "pipe:1"])
+        .output()
+        .map_err(|error| format!("FFmpeg could not generate the audio waveform: {error}"))?;
+    if !output.status.success() {
+        return Err("FFmpeg could not decode the audio waveform for this media file.".to_string());
+    }
+
+    let samples: Vec<i16> = output.stdout
+        .chunks_exact(2)
+        .map(|chunk| i16::from_le_bytes([chunk[0], chunk[1]]))
+        .collect();
+    if samples.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let requested_bars = bars.clamp(64, 1200);
+    let samples_per_bar = (samples.len() + requested_bars - 1) / requested_bars;
+    Ok(samples.chunks(samples_per_bar).map(|chunk| {
+        chunk.iter()
+            .map(|sample| sample.unsigned_abs())
+            .max()
+            .unwrap_or(0) as f32 / 32768.0
+    }).collect())
+}
+
 pub fn export_timeline<F>(
     request: ExportRequest,
     mut on_progress: F,

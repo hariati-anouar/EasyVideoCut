@@ -823,9 +823,22 @@
 .timeline-context-menu button small{color:#969bad;font-size:9px}
 .timeline-context-menu button:disabled{opacity:.55}
 
+/* Real audio waveform bars sit below the clip gain line. */
+.clip-block .clip-waveform{
+  position:absolute;left:6px;right:6px;bottom:3px;z-index:2;
+  display:flex;align-items:center;justify-content:space-between;gap:1px;
+  height:11px;overflow:hidden;pointer-events:none;opacity:.78;
+}
+.clip-block .clip-waveform i{
+  display:block;flex:1 1 0;min-width:1px;max-width:3px;
+  border-radius:1px;background:rgba(229,224,255,.92);
+}
+.clip-block.clip-audio .clip-waveform i{background:rgba(188,244,218,.92)}
+.clip-block.clip-video .clip-waveform i{background:rgba(225,215,255,.92)}
+
 /* Audio gain line: drag vertically within a clip to set 0–200% volume */
 .clip-block.has-audio-volume{align-items:flex-start;padding-top:4px}
-.clip-block .clip-volume-line{position:absolute;left:0;right:0;height:14px;z-index:3;transform:translateY(-50%);cursor:ns-resize;touch-action:none;background:transparent}
+.clip-block .clip-volume-line{position:absolute;left:0;right:0;height:14px;z-index:4;transform:translateY(-50%);cursor:ns-resize;touch-action:none;background:transparent}
 .clip-block .clip-volume-line::before{content:"";position:absolute;left:0;right:0;top:6px;height:2px;background:rgba(248,248,255,.88);box-shadow:0 0 3px #000,0 0 6px #ffffff55}
 .clip-block .clip-volume-line::after{content:"";position:absolute;left:13px;top:2px;width:9px;height:9px;border:1px solid #fff;border-radius:50%;background:#8d83ff;box-shadow:0 1px 4px #000b}
 .clip-block .clip-volume-line:hover::before{height:3px;background:#fff;box-shadow:0 0 7px #fff9}

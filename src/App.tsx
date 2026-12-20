@@ -129,6 +129,7 @@ type MediaItem = ProjectMedia & {
   height: number;
   thumbnailUrl?: string;
   thumbnailUrls?: string[];
+  waveformPeaks?: number[];
 };
 type ExportResponse = { outputPath: string; message: string };
 type ExportProgress = {
@@ -205,6 +206,7 @@ type CaptionResizeDrag = { captionId: string; edge: "start" | "end"; startX: num
 type CaptionFontSizeDrag = { startX: number; startY: number; styleIds: string[]; initialSizes: Record<string, number>; moved: boolean };
 type TimelineHistorySnapshot = { clips: TimelineClip[]; transitions: TimelineTransition[]; captions: CaptionCue[]; captionStyles: CaptionStyle[] };
 type TimelineTransitionDrag = { transitionId: string; mode: "move" | "resize"; edge?: "start" | "end"; startX: number; initial: TimelineTransition; next: TimelineTransition | null; moved: boolean; };
+type ClipClipboardEntry = { clip: TimelineClip; trackKind: TrackKind };
 type TransitionPresetDrag = { type: ClipTransitionType; durationSeconds: number; pointerId: number; startX: number; startY: number; moved: boolean; sourceElement: HTMLButtonElement; };
 type PreviewTransformDraft = {
   clipId: string;
@@ -561,6 +563,8 @@ export default function App() {
   const heldTransitionClipIdsRef = useRef(new Set<string>());
   const undoStackRef = useRef<TimelineHistorySnapshot[]>([]);
   const redoStackRef = useRef<TimelineHistorySnapshot[]>([]);
+  const clipboardClipsRef = useRef<ClipClipboardEntry[]>([]);
+  const waveformRequestsRef = useRef(new Set<string>());
   const [media, setMedia] = useState<MediaItem[]>([]);
   const [clips, setClips] = useState<TimelineClip[]>([]);
   const [transitions, setTransitions] = useState<TimelineTransition[]>([]);
@@ -574,6 +578,7 @@ export default function App() {
   const [timelineContextMenu, setTimelineContextMenu] = useState<{ clipId: string; left: number; top: number } | null>(null);
   const [selectedCaptionId, setSelectedCaptionId] = useState<string | null>(null);
   const [selectedCaptionIds, setSelectedCaptionIds] = useState<string[]>([]);
+  const [captionFontSizeInput, setCaptionFontSizeInput] = useState("30");
   const [styleEditingScope, setStyleEditingScope] = useState<"all" | "selected">("all");
   const [workspaceTab, setWorkspaceTab] = useState<"media" | "captions" | "transitions" | "effects">("media");
   const [libraryViewMode, setLibraryViewMode] = useState<LibraryViewMode>(readLibraryViewMode);
@@ -743,6 +748,9 @@ export default function App() {
   const selectedClip = clips.find((item) => item.id === selectedClipId) ?? null;
   const selectedCaption = captions.find((item) => item.id === selectedCaptionId) ?? null;
   const selectedCaptionStyle = selectedCaption ? getCaptionStyle(captionStyles, selectedCaption.styleId) : null;
+  useEffect(() => {
+    if (selectedCaptionStyle) setCaptionFontSizeInput(String(selectedCaptionStyle.fontSize));
+  }, [selectedCaptionStyle?.id, selectedCaptionStyle?.fontSize]);
   const selectedCaptionCount = selectedCaptionIds.length || (selectedCaption ? 1 : 0);
   const selectedMedia = selectedClip ? media.find((item) => item.id === selectedClip.mediaId) ?? null : null;
   const selectedClipKind = selectedClip ? getTimelineClipKind(selectedClip, selectedMedia ?? undefined) : null;
@@ -876,6 +884,33 @@ export default function App() {
       if (audio) audio.volume = volume;
     }
   }, [clips]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    for (const source of media) {
+      if (
+        !source.path ||
+        source.waveformPeaks !== undefined ||
+        waveformRequestsRef.current.has(source.id) ||
+        (source.kind !== "audio" && source.kind !== "video")
+      ) continue;
+      waveformRequestsRef.current.add(source.id);
+      void invoke<number[]>("get_audio_waveform", { path: source.path, bars: 480 })
+        .then((waveformPeaks) => {
+          if (!mediaRef.current.some((item) => item.id === source.id)) return;
+          syncMedia(mediaRef.current.map((item) =>
+            item.id === source.id ? { ...item, waveformPeaks } : item
+          ));
+        })
+        .catch(() => {
+          if (!mediaRef.current.some((item) => item.id === source.id)) return;
+          syncMedia(mediaRef.current.map((item) =>
+            item.id === source.id ? { ...item, waveformPeaks: [] } : item
+          ));
+        });
+    }
+  }, [media]);
+
   const masterVideoClip = activeVisualClips.find((clip) =>
     getTimelineClipKind(clip, media.find((item) => item.id === clip.mediaId)) === "video",
   ) ?? null;
@@ -1123,9 +1158,13 @@ export default function App() {
     const trackCaptions = captionsRef.current.filter((caption) => caption.trackId === trackId);
     const itemCount = trackClips.length + trackCaptions.length;
     if (itemCount && !window.confirm(`Delete ${track.name} and its ${itemCount} item(s)? Source files will remain in the Media Library.`)) return;
-    const nextTracks = tracksRef.current.filter((item) => item.id !== trackId);
     const nextClips = clipsRef.current.filter((clip) => (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) !== trackId);
     const nextCaptions = captionsRef.current.filter((caption) => caption.trackId !== trackId);
+    const nextTracks = pruneEmptyTracks(
+      tracksRef.current.filter((item) => item.id !== trackId),
+      nextClips,
+      nextCaptions,
+    );
     syncTracks(nextTracks);
     if (trackClips.length) resetClips(nextClips);
     if (trackCaptions.length) syncCaptions(nextCaptions);
@@ -3583,6 +3622,90 @@ export default function App() {
     };
   }, []);
 
+  function copySelectedClips(): boolean {
+    const selectedIds = selectedClipIds.length
+      ? new Set(selectedClipIds)
+      : selectedClipId ? new Set([selectedClipId]) : new Set<string>();
+    if (!selectedIds.size) return false;
+    const selected = clipsRef.current.filter((clip) => selectedIds.has(clip.id));
+    if (!selected.length) return false;
+
+    clipboardClipsRef.current = selected.map((clip) => {
+      const source = mediaRef.current.find((item) => item.id === clip.mediaId);
+      return { clip, trackKind: trackKindForClip(clip, source) };
+    });
+    setMessage(`Copied ${selected.length} clip${selected.length === 1 ? "" : "s"}.`);
+    return true;
+  }
+
+  function pasteCopiedClips(): boolean {
+    const copied = clipboardClipsRef.current;
+    if (!copied.length) return false;
+
+    const sourceAnchor = Math.min(...copied.map(({ clip }) => clip.timelineStart));
+    const nextTracks = [...tracksRef.current];
+    const targetTrackIds = new Map<string, string>();
+
+    for (const entry of copied) {
+      const sourceTrackId = entry.clip.trackId ?? DEFAULT_VIDEO_TRACK_ID;
+      if (targetTrackIds.has(sourceTrackId)) continue;
+      const existingTrack = nextTracks.find((track) =>
+        track.id === sourceTrackId && track.kind === entry.trackKind
+      );
+      if (existingTrack) {
+        targetTrackIds.set(sourceTrackId, existingTrack.id);
+      } else {
+        const createdTrack = createTrack(entry.trackKind);
+        nextTracks.push(createdTrack);
+        targetTrackIds.set(sourceTrackId, createdTrack.id);
+      }
+    }
+
+    let pasteStart = Math.max(0, playhead);
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      let nextPasteStart = pasteStart;
+      let hasCollision = false;
+      for (const entry of copied) {
+        const sourceTrackId = entry.clip.trackId ?? DEFAULT_VIDEO_TRACK_ID;
+        const targetTrackId = targetTrackIds.get(sourceTrackId)!;
+        const offset = entry.clip.timelineStart - sourceAnchor;
+        const start = pasteStart + offset;
+        const end = start + getClipDuration(entry.clip);
+        for (const existing of clipsRef.current) {
+          if ((existing.trackId ?? DEFAULT_VIDEO_TRACK_ID) !== targetTrackId) continue;
+          if (start < getClipEnd(existing) - 0.001 && end > existing.timelineStart + 0.001) {
+            hasCollision = true;
+            nextPasteStart = Math.max(nextPasteStart, getClipEnd(existing) - offset + 0.02);
+          }
+        }
+      }
+      if (!hasCollision) break;
+      pasteStart = Math.max(nextPasteStart, pasteStart + 0.02);
+    }
+
+    const pastedClips = copied.map(({ clip }) => {
+      const sourceTrackId = clip.trackId ?? DEFAULT_VIDEO_TRACK_ID;
+      return {
+        ...clip,
+        id: makeId(),
+        trackId: targetTrackIds.get(sourceTrackId)!,
+        timelineStart: pasteStart + clip.timelineStart - sourceAnchor,
+        effects: clip.effects?.map((effect) => ({ ...effect, id: makeId() })),
+      };
+    });
+
+    if (nextTracks.length !== tracksRef.current.length) syncTracks(nextTracks);
+    commitClips([...clipsRef.current, ...pastedClips]);
+    setSelectedClipIds(pastedClips.map((clip) => clip.id));
+    setSelectedClipId(pastedClips.at(-1)?.id ?? null);
+    setSelectedCaptionId(null);
+    setSelectedCaptionIds([]);
+    setSelectedTransitionId(null);
+    setPlayhead(pasteStart);
+    setMessage(`Pasted ${pastedClips.length} clip${pastedClips.length === 1 ? "" : "s"}.`);
+    return true;
+  }
+
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -3594,6 +3717,15 @@ export default function App() {
       if (isTextEntry || event.repeat) return;
 
       const key = event.key.toLowerCase();
+      const commandKey = (event.ctrlKey || event.metaKey) && !event.altKey;
+      if (commandKey && key === "c") {
+        if (copySelectedClips()) event.preventDefault();
+        return;
+      }
+      if (commandKey && key === "v") {
+        if (pasteCopiedClips()) event.preventDefault();
+        return;
+      }
       if (!event.ctrlKey && !event.metaKey && !event.altKey && (key === "delete" || key === "backspace")) {
         if (selectedCaptionId || selectedClipId || selectedTransitionId) {
           event.preventDefault();
@@ -4749,8 +4881,25 @@ export default function App() {
                   min="8"
                   max="160"
                   step="1"
-                  value={selectedCaptionStyle?.fontSize ?? 36}
-                  onChange={(event) => selectedCaptionStyle && updateCaptionStyle(selectedCaptionStyle.id, { fontSize: Math.max(8, Math.min(160, Number(event.target.value) || 8)) })}
+                  value={captionFontSizeInput}
+                  onChange={(event) => setCaptionFontSizeInput(event.target.value)}
+                  onBlur={() => {
+                    if (!selectedCaptionStyle) return;
+                    const parsed = Number.parseInt(captionFontSizeInput, 10);
+                    const safeSize = Number.isFinite(parsed)
+                      ? Math.max(8, Math.min(160, parsed))
+                      : selectedCaptionStyle.fontSize;
+                    setCaptionFontSizeInput(String(safeSize));
+                    if (safeSize !== selectedCaptionStyle.fontSize) {
+                      updateCaptionStyle(selectedCaptionStyle.id, { fontSize: safeSize });
+                    }
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      event.currentTarget.blur();
+                    }
+                  }}
                 />
               </label>
               <label className="caption-inspector-size">Apply style changes to
@@ -5097,6 +5246,14 @@ export default function App() {
                     ? item.thumbnailUrls?.length ? item.thumbnailUrls : item.thumbnailUrl ? [item.thumbnailUrl] : []
                     : [];
                 const hasClipThumbnails = clipThumbnails.length > 0;
+                const sourceWaveform = (clipKind === "audio" || clipKind === "video") ? item.waveformPeaks ?? [] : [];
+                const sourceDuration = Math.max(item.durationSeconds, resizedClip.sourceEnd, 0.001);
+                const waveformStart = Math.min(sourceWaveform.length, Math.floor((resizedClip.sourceStart / sourceDuration) * sourceWaveform.length));
+                const waveformEnd = Math.min(sourceWaveform.length, Math.max(waveformStart, Math.ceil((resizedClip.sourceEnd / sourceDuration) * sourceWaveform.length)));
+                const visibleWaveform = sourceWaveform.slice(waveformStart, waveformEnd);
+                const waveformBarLimit = Math.max(12, Math.min(180, Math.floor(width / 2)));
+                const waveformStride = Math.max(1, Math.ceil(visibleWaveform.length / waveformBarLimit));
+                const waveformBars = visibleWaveform.filter((_, index) => index % waveformStride === 0);
                 return <button
                   key={clip.id}
                   data-clip-id={clip.id}
@@ -5146,6 +5303,12 @@ export default function App() {
                     />)}
                   </span>}
                   {hasClipThumbnails && <span className="clip-thumbnail-tint" aria-hidden="true" />}
+                  {waveformBars.length > 0 && <span className="clip-waveform" aria-hidden="true">
+                    {waveformBars.map((peak, index) => <i
+                      key={`${clip.id}-wave-${index}`}
+                      style={{ height: `${Math.max(8, Math.min(100, peak * 100))}%` }}
+                    />)}
+                  </span>}
                   {(clipKind === "audio" || (clipKind === "video" && clip.audioEnabled !== false)) && <span
                     className="clip-volume-line"
                     role="slider"

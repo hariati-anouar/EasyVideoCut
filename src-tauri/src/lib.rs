@@ -28,6 +28,13 @@ async fn get_ffmpeg_version() -> Result<String, String> {
 }
 
 #[tauri::command]
+async fn get_audio_waveform(path: String, bars: usize) -> Result<Vec<f32>, String> {
+    tauri::async_runtime::spawn_blocking(move || media::audio_waveform(&path, bars))
+        .await
+        .map_err(|error| format!("Audio waveform task failed: {error}"))?
+}
+
+#[tauri::command]
 async fn export_timeline(
     app: tauri::AppHandle,
     request: media::ExportRequest,
@@ -99,6 +106,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_runtime_platform,
             get_ffmpeg_version,
+            get_audio_waveform,
             get_media_tools_status,
             export_timeline,
             save_project_file,
@@ -119,6 +127,7 @@ pub fn run() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         get_runtime_platform,
         get_ffmpeg_version,
+        get_audio_waveform,
         get_media_tools_status,
         export_timeline,
         save_project_file,

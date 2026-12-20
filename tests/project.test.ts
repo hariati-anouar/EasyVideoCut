@@ -480,6 +480,12 @@ test("keeps every occupied track and the only empty track for a media type", () 
   assert.deepEqual(pruneEmptyTracks(tracks, []).map((track) => track.id), ["overlay-1"]);
 });
 
+test("keeps one empty general-purpose track after every track has been deleted", () => {
+  assert.deepEqual(pruneEmptyTracks([], []), [
+    { id: "track-video-main", name: "Track 1", kind: "general" },
+  ]);
+});
+
 
 test("round-trips caption cues, caption tracks, styles, and the default style", () => {
   const project = createEmptyProject("Caption project", "caption-project");

@@ -236,7 +236,7 @@ export default function CaptionsWorkspace(props: Props) {
                 style={{
                   color: style.color,
                   fontFamily: style.fontFamily,
-                  fontSize: `${Math.max(10, Math.min(17, style.fontSize / 2.5))}px`,
+                  fontSize: `${Math.max(9, Math.min(13, style.fontSize / 3.2))}px`,
                   fontWeight: style.bold ? 700 : 400,
                   fontStyle: style.italic ? "italic" : "normal",
                   textTransform: style.textCase === "upper" ? "uppercase" : "none",
