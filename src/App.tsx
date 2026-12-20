@@ -1594,7 +1594,7 @@ export default function App() {
         ? { ...current, mirrorHorizontal: mirrorEnabled }
         : {
             ...current,
-            rotation: ((current.rotation + 90) % 360) as 0 | 90 | 180 | 270,
+            rotation: (((current.rotation ?? 0) + 90) % 360) as 0 | 90 | 180 | 270,
           };
       return { ...clip, crop: normalizeCropTransform(nextCrop) };
     });
