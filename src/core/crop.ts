@@ -98,3 +98,73 @@ export function snapCropPositionToCenter(
   const centerOffsetPx = (0.5 - position / 100) * panRange * frameSizePx;
   return Math.abs(centerOffsetPx) <= thresholdPx ? 50 : null;
 }
+
+
+export type CropSelection = {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+};
+
+/** Builds an aspect-locked crop rectangle from pointer coordinates inside the preview frame. */
+export function createCropSelection(
+  startX: number,
+  startY: number,
+  endX: number,
+  endY: number,
+  frameWidth: number,
+  frameHeight: number,
+): CropSelection | null {
+  const values = [startX, startY, endX, endY, frameWidth, frameHeight];
+  if (!values.every(Number.isFinite) || frameWidth <= 0 || frameHeight <= 0) return null;
+
+  const originX = clamp(startX, 0, frameWidth);
+  const originY = clamp(startY, 0, frameHeight);
+  const targetX = clamp(endX, 0, frameWidth);
+  const targetY = clamp(endY, 0, frameHeight);
+  const deltaX = targetX - originX;
+  const deltaY = targetY - originY;
+  if (Math.abs(deltaX) < 2 && Math.abs(deltaY) < 2) return null;
+
+  const directionX = deltaX < 0 ? -1 : 1;
+  const directionY = deltaY < 0 ? -1 : 1;
+  const aspect = frameWidth / frameHeight;
+  const availableWidth = directionX > 0 ? frameWidth - originX : originX;
+  const availableHeight = directionY > 0 ? frameHeight - originY : originY;
+  const requestedWidth = Math.max(Math.abs(deltaX), Math.abs(deltaY) * aspect);
+  const width = Math.min(requestedWidth, availableWidth, availableHeight * aspect);
+  const height = width / aspect;
+  if (!Number.isFinite(width) || width < frameWidth * 0.1 || height < frameHeight * 0.1) return null;
+
+  const left = directionX > 0 ? originX : originX - width;
+  const top = directionY > 0 ? originY : originY - height;
+  return {
+    left: left / frameWidth * 100,
+    top: top / frameHeight * 100,
+    width: width / frameWidth * 100,
+    height: height / frameHeight * 100,
+  };
+}
+
+/** Converts a preview selection to the existing saved/exportable crop transform. */
+export function getCropTransformFromSelection(
+  base: Partial<CropTransform>,
+  selection: CropSelection,
+): CropTransform | null {
+  const values = [selection.left, selection.top, selection.width, selection.height];
+  if (!values.every(Number.isFinite)) return null;
+  const left = clamp(selection.left, 0, 100);
+  const top = clamp(selection.top, 0, 100);
+  const width = clamp(selection.width, 0, 100 - left);
+  const height = clamp(selection.height, 0, 100 - top);
+  if (width < 10 || height < 10 || Math.abs(width - height) > 1) return null;
+
+  return normalizeCropTransform({
+    ...base,
+    fitMode: "fill",
+    zoom: 100 / width,
+    positionX: left + width / 2,
+    positionY: top + height / 2,
+  });
+}

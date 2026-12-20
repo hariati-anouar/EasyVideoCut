@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   DEFAULT_CROP_TRANSFORM,
+  createCropSelection,
+  getCropTransformFromSelection,
   getCropCssTransform,
   getCropObjectPosition,
   isCropTransformDefault,
@@ -101,4 +103,46 @@ test("mirrors the selected frame horizontally after rotation", () => {
     true,
   );
   assert.equal(isCropTransformDefault({ ...DEFAULT_CROP_TRANSFORM, mirrorHorizontal: true }), false);
+});
+
+
+test("creates a canvas-aspect crop selection in every drag direction", () => {
+  const downRight = createCropSelection(200, 100, 600, 325, 1600, 900);
+  assert.ok(downRight);
+  assert.ok(Math.abs(downRight.width - downRight.height) < 0.01);
+  assert.ok(Math.abs(downRight.left - 12.5) < 0.01);
+  assert.ok(Math.abs(downRight.top - 11.11) < 0.02);
+
+  const upLeft = createCropSelection(1200, 700, 800, 475, 1600, 900);
+  assert.ok(upLeft);
+  assert.ok(Math.abs(upLeft.left - 50) < 0.01);
+  assert.ok(Math.abs(upLeft.top - 52.78) < 0.02);
+  assert.ok(Math.abs(upLeft.width - downRight.width) < 0.01);
+  assert.ok(Math.abs(upLeft.height - downRight.height) < 0.01);
+});
+
+test("maps a drawn crop rectangle to a saved crop transform", () => {
+  const crop = getCropTransformFromSelection(
+    { ...DEFAULT_CROP_TRANSFORM, rotation: 12.5, mirrorHorizontal: true },
+    { left: 30, top: 30, width: 40, height: 40 },
+  );
+  assert.ok(crop);
+  assert.equal(crop.fitMode, "fill");
+  assert.equal(crop.zoom, 2.5);
+  assert.equal(crop.positionX, 50);
+  assert.equal(crop.positionY, 50);
+  assert.equal(crop.rotation, 12.5);
+  assert.equal(crop.mirrorHorizontal, true);
+});
+
+test("limits crop selection to the supported 1000 percent maximum", () => {
+  assert.equal(
+    getCropTransformFromSelection(DEFAULT_CROP_TRANSFORM, { left: 0, top: 0, width: 5, height: 5 }),
+    null,
+  );
+  assert.equal(
+    getCropTransformFromSelection(DEFAULT_CROP_TRANSFORM, { left: 0, top: 0, width: 10, height: 10 })?.zoom,
+    10,
+  );
+  assert.equal(createCropSelection(800, 450, 805, 452, 1600, 900), null);
 });

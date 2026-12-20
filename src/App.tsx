@@ -80,6 +80,9 @@ import {
   getCropObjectPosition,
   normalizeCropTransform,
   snapCropPositionToCenter,
+  createCropSelection,
+  getCropTransformFromSelection,
+  type CropSelection,
   type CropTransform,
 } from "./core/crop";
 import {
@@ -216,6 +219,7 @@ type TimelineTransitionDrag = { transitionId: string; mode: "move" | "resize"; e
 type ClipClipboardEntry = { clip: TimelineClip; trackKind: TrackKind };
 type TimelineClipboard = { clips: ClipClipboardEntry[]; captions: CaptionCue[] };
 type TransitionPresetDrag = { type: ClipTransitionType; durationSeconds: number; pointerId: number; startX: number; startY: number; moved: boolean; sourceElement: HTMLButtonElement; };
+type CropSelectionRect = CropSelection & { clipId: string };
 type PreviewTransformDraft = {
   clipId: string;
   crop: CropTransform;
@@ -225,9 +229,11 @@ type PreviewTransformDraft = {
 type PreviewTransformDrag = {
   clipId: string;
   mediaKind: MediaKind;
-  mode: "move" | "resize" | "rotate";
+  mode: "move" | "resize" | "rotate" | "crop";
   startX: number;
   startY: number;
+  startFrameX: number;
+  startFrameY: number;
   startAngle: number;
   centerX: number;
   centerY: number;
@@ -627,6 +633,7 @@ export default function App() {
   } | null>(null);
   const [captionTimelinePreview, setCaptionTimelinePreview] = useState<CaptionCue[] | null>(null);
   const [previewTransformDraft, setPreviewTransformDraft] = useState<PreviewTransformDraft | null>(null);
+  const [cropSelectionRect, setCropSelectionRect] = useState<CropSelectionRect | null>(null);
   const [timelinePixelsPerSecond, setTimelinePixelsPerSecond] = useState(TIMELINE_PIXELS_PER_SECOND);
   const [captionMarqueeRect, setCaptionMarqueeRect] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const [timelinePanelHeight, setTimelinePanelHeight] = useState(300);
@@ -944,7 +951,15 @@ export default function App() {
       tracks.find((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.visible !== false) ?? null
     : null;
   const selectedPreviewCrop = selectedPreviewClip
-    ? (previewTransformDraft?.clipId === selectedPreviewClip.id ? previewTransformDraft.crop : selectedPreviewClip.crop ?? DEFAULT_CROP_TRANSFORM)
+    ? transformTab === "crop"
+      ? normalizeCropTransform({
+        ...(selectedPreviewClip.crop ?? DEFAULT_CROP_TRANSFORM),
+        fitMode: "fill",
+        zoom: 1,
+        positionX: 50,
+        positionY: 50,
+      })
+      : (previewTransformDraft?.clipId === selectedPreviewClip.id ? previewTransformDraft.crop : selectedPreviewClip.crop ?? DEFAULT_CROP_TRANSFORM)
     : DEFAULT_CROP_TRANSFORM;
   const selectedPreviewOverlay = selectedPreviewClip
     ? (previewTransformDraft?.clipId === selectedPreviewClip.id ? previewTransformDraft.overlay : selectedPreviewClip.overlay ?? DEFAULT_IMAGE_OVERLAY)
@@ -1548,6 +1563,31 @@ export default function App() {
     commitClips(clipsRef.current.map((item) => item.id === selectedClip.id
       ? { ...item, crop: normalizeCropTransform({ ...(item.crop ?? DEFAULT_CROP_TRANSFORM), ...patch }) }
       : item));
+  }
+
+  function applyCropSelection() {
+    const selection = cropSelectionRect;
+    const clip = selectedClipId ? clipsRef.current.find((item) => item.id === selectedClipId) : undefined;
+    const source = clip ? mediaRef.current.find((item) => item.id === clip.mediaId) : undefined;
+    if (!selection || selection.clipId !== selectedClipId || !clip || source?.kind !== "video") {
+      setMessage("Draw a crop frame around the area you want to keep first.");
+      return;
+    }
+    const nextCrop = getCropTransformFromSelection(
+      clip.crop ?? DEFAULT_CROP_TRANSFORM,
+      selection,
+    );
+    if (!nextCrop) {
+      setMessage("Make the crop frame larger. The minimum supported crop is 10% of the preview.");
+      return;
+    }
+    commitClips(clipsRef.current.map((item) => item.id === clip.id
+      ? { ...item, crop: nextCrop }
+      : item));
+    setCropSelectionRect(null);
+    setPreviewTransformDraft(null);
+    setTransformTab("resize");
+    setMessage("Crop applied. The selected area now fills the video frame.");
   }
 
   function updateResize(percent: number) {
@@ -3078,7 +3118,7 @@ export default function App() {
   function beginPreviewTransform(
     event: ReactPointerEvent<HTMLElement>,
     clip: TimelineClip,
-    mode: "move" | "resize" | "rotate",
+    mode: "move" | "resize" | "rotate" | "crop",
   ) {
     if (event.button !== 0) return;
     const frame = previewFrameRef.current;
@@ -3089,16 +3129,21 @@ export default function App() {
     event.stopPropagation();
     const initialCrop = normalizeCropTransform(clip.crop ?? DEFAULT_CROP_TRANSFORM);
     const initialOverlay = { ...(clip.overlay ?? DEFAULT_IMAGE_OVERLAY) };
-    const targetBounds = event.currentTarget.parentElement?.getBoundingClientRect() ?? frame.getBoundingClientRect();
+    const frameBounds = frame.getBoundingClientRect();
+    const targetBounds = event.currentTarget.parentElement?.getBoundingClientRect() ?? frameBounds;
     const centerX = targetBounds.left + targetBounds.width / 2;
     const centerY = targetBounds.top + targetBounds.height / 2;
     const startAngle = Math.atan2(event.clientY - centerY, event.clientX - centerX) * 180 / Math.PI;
+    const startFrameX = Math.max(0, Math.min(frameBounds.width, event.clientX - frameBounds.left));
+    const startFrameY = Math.max(0, Math.min(frameBounds.height, event.clientY - frameBounds.top));
     previewDragRef.current = {
       clipId: clip.id,
       mediaKind,
       mode,
       startX: event.clientX,
       startY: event.clientY,
+      startFrameX,
+      startFrameY,
       startAngle,
       centerX,
       centerY,
@@ -3113,12 +3158,17 @@ export default function App() {
     setSelectedClipIds([clip.id]);
     setSelectedCaptionId(null);
     setSelectedCaptionIds([]);
-    setPreviewTransformDraft({
-      clipId: clip.id,
-      crop: initialCrop,
-      overlay: initialOverlay,
-      guides: { x: false, y: false },
-    });
+    if (mode === "crop") {
+      setCropSelectionRect(null);
+      setPreviewTransformDraft(null);
+    } else {
+      setPreviewTransformDraft({
+        clipId: clip.id,
+        crop: initialCrop,
+        overlay: initialOverlay,
+        guides: { x: false, y: false },
+      });
+    }
     event.currentTarget.setPointerCapture(event.pointerId);
   }
 
@@ -3127,6 +3177,24 @@ export default function App() {
     if (!drag || drag.clipId !== clip.id) return;
     const deltaX = event.clientX - drag.startX;
     const deltaY = event.clientY - drag.startY;
+    if (drag.mode === "crop") {
+      const frame = previewFrameRef.current;
+      if (!frame) return;
+      const bounds = frame.getBoundingClientRect();
+      const endX = Math.max(0, Math.min(bounds.width, event.clientX - bounds.left));
+      const endY = Math.max(0, Math.min(bounds.height, event.clientY - bounds.top));
+      const selection = createCropSelection(
+        drag.startFrameX,
+        drag.startFrameY,
+        endX,
+        endY,
+        bounds.width,
+        bounds.height,
+      );
+      drag.moved = selection !== null;
+      setCropSelectionRect(selection ? { ...selection, clipId: clip.id } : null);
+      return;
+    }
     if (!drag.moved && Math.abs(deltaX) < 2 && Math.abs(deltaY) < 2) return;
     drag.moved = true;
     if (drag.mode === "rotate") {
@@ -3213,6 +3281,11 @@ export default function App() {
   function finishPreviewTransform(event: ReactPointerEvent<HTMLElement>, clip: TimelineClip) {
     const drag = previewDragRef.current;
     if (!drag || drag.clipId !== clip.id) return;
+    if (drag.mode === "crop") {
+      previewDragRef.current = null;
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+      return;
+    }
     const draft = previewTransformDraft;
     if (drag.moved && draft?.clipId === clip.id) {
       commitClips(clipsRef.current.map((item) => item.id === clip.id
@@ -4025,6 +4098,18 @@ export default function App() {
   }
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      if (transformTab === "crop" && key === "enter" && cropSelectionRect) {
+        event.preventDefault();
+        applyCropSelection();
+        return;
+      }
+      if (transformTab === "crop" && key === "escape") {
+        event.preventDefault();
+        setCropSelectionRect(null);
+        setMessage("Crop selection cleared. Drag over the preview to draw a new crop frame.");
+        return;
+      }
       const target = event.target as HTMLElement | null;
       const isTextEntry = target && (
         ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) ||
@@ -4033,7 +4118,6 @@ export default function App() {
       );
       if (isTextEntry || event.repeat) return;
 
-      const key = event.key.toLowerCase();
       const commandKey = (event.ctrlKey || event.metaKey) && !event.altKey;
       if (commandKey && key === "c") {
         if (copySelectedTimelineItems()) event.preventDefault();
@@ -4067,7 +4151,7 @@ export default function App() {
     };
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, [historyState, projectName, projectId, projectCreatedAt, projectPath, exportSettings, selectedClipId, selectedClipIds, selectedCaptionId, selectedCaptionIds, selectedTransitionId, clips, captions, playhead]);
+  }, [historyState, projectName, projectId, projectCreatedAt, projectPath, exportSettings, selectedClipId, selectedClipIds, selectedCaptionId, selectedCaptionIds, selectedTransitionId, clips, captions, playhead, transformTab, cropSelectionRect]);
 
   async function importSrtFile() {
     if (!isTauri()) return;
@@ -4856,9 +4940,18 @@ export default function App() {
                 const item = media.find((source) => source.id === clip.mediaId);
                 if (!item) return null;
                 const clipKind = getTimelineClipKind(clip, item);
-                const clipCrop = previewTransformDraft?.clipId === clip.id
+                const storedClipCrop = previewTransformDraft?.clipId === clip.id
                   ? previewTransformDraft.crop
                   : clip.crop ?? DEFAULT_CROP_TRANSFORM;
+                const clipCrop = transformTab === "crop" && selectedClipId === clip.id && clipKind === "video"
+                  ? normalizeCropTransform({
+                    ...storedClipCrop,
+                    fitMode: "fill",
+                    zoom: 1,
+                    positionX: 50,
+                    positionY: 50,
+                  })
+                  : storedClipCrop;
                 const trackOrder = orderedTracks.findIndex((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
                 const activeTransitions = transitionTimelinePreview ?? transitions;
                 const transitionPreview = getTimelineTransitionPreviewState(activeTransitions, clip.id, playhead);
@@ -4931,7 +5024,11 @@ export default function App() {
                     opacity: isUpcomingPreviewClip || dipBlackHold === "incoming" ? 0 : transitionLayerStyle.opacity,
                     pointerEvents: isUpcomingPreviewClip ? "none" : undefined,
                   }}
-                  onPointerDown={(event) => beginPreviewTransform(event, clip, "move")}
+                  onPointerDown={(event) => beginPreviewTransform(
+                    event,
+                    clip,
+                    transformTab === "crop" && selectedClipId === clip.id ? "crop" : "move",
+                  )}
                   onPointerMove={(event) => movePreviewTransform(event, clip)}
                   onPointerUp={(event) => finishPreviewTransform(event, clip)}
                   onPointerCancel={(event) => finishPreviewTransform(event, clip)}
@@ -5079,7 +5176,7 @@ export default function App() {
                   onPointerCancel={(event) => finishPreviewTransform(event, selectedPreviewClip)}>↻</button>
               </div>}
               {selectedPreviewClip && selectedClipKind === "video" && <div
-                className={`preview-selection video-selection ${transformTab === "crop" ? "crop-active" : ""}`}
+                className={`preview-selection video-selection ${transformTab === "crop" ? "crop-selecting" : ""}`}
                 style={{ zIndex: 1000, transform: getCropCssTransform(selectedPreviewCrop) }}
               >
                 <button
@@ -5104,6 +5201,17 @@ export default function App() {
                   {previewTransformDraft.guides.y && <span className="preview-center-guide horizontal" />}
                   {previewTransformDraft.guides.x && previewTransformDraft.guides.y && <span className="preview-center-point" />}
                 </div>}
+              {transformTab === "crop" && selectedPreviewClip && selectedClipKind === "video" && <div className="crop-selection-overlay" aria-hidden="true">
+                {cropSelectionRect?.clipId === selectedPreviewClip.id ? <div
+                  className="crop-selection-window"
+                  style={{
+                    left: `${cropSelectionRect.left}%`,
+                    top: `${cropSelectionRect.top}%`,
+                    width: `${cropSelectionRect.width}%`,
+                    height: `${cropSelectionRect.height}%`,
+                  }}
+                /> : <div className="crop-selection-hint">Drag to frame the area you want to keep</div>}
+              </div>}
               {activeAudioClips.map((clip) => {
                 const item = media.find((source) => source.id === clip.mediaId);
                 if (!item) return null;
@@ -5350,7 +5458,7 @@ export default function App() {
               <div className="inspector-label">FRAME TRANSFORM</div>
               <div className="inspector-tabs">
                 <button type="button" className={transformTab === "resize" ? "selected" : ""} onClick={() => setTransformTab("resize")}>Resize</button>
-                <button type="button" className={transformTab === "crop" ? "selected" : ""} onClick={() => setTransformTab("crop")}>Crop</button>
+                <button type="button" className={transformTab === "crop" ? "selected" : ""} onClick={() => { setTransformTab("crop"); setCropSelectionRect(null); }}>Crop</button>
               </div>
               {transformTab === "resize" ? <>
                 <div className="range-control frame-size-control">
@@ -5392,13 +5500,15 @@ export default function App() {
                 </div>
                 <p className="control-hint">100% snaps back to Fit. Below 100% makes the frame smaller; above 100% enlarges and crops it, up to 1000%.</p>
               </> : <>
-                <div className="fit-mode-buttons">
-                  <button type="button" className={crop.fitMode === "fit" ? "selected" : ""} onClick={() => setCropFitMode("fit")}>Fit</button>
-                  <button type="button" className={crop.fitMode === "fill" ? "selected" : ""} onClick={() => setCropFitMode("fill")}>Fill / Crop</button>
+                <div className="crop-tool-instructions">
+                  <strong>Frame the part you want to keep</strong>
+                  <span>Drag a rectangle around the subject in the preview. The frame keeps the canvas ratio.</span>
                 </div>
-                <label className="range-control"><span>Horizontal <strong>{Math.round(crop.positionX)}%</strong></span><input type="range" min="0" max="100" value={crop.positionX} onChange={(event) => updateCrop({ positionX: Number(event.target.value) })} /></label>
-                <label className="range-control"><span>Vertical <strong>{Math.round(crop.positionY)}%</strong></span><input type="range" min="0" max="100" value={crop.positionY} onChange={(event) => updateCrop({ positionY: Number(event.target.value) })} /></label>
-                <p className="control-hint">Position becomes visible when the frame is smaller or extends beyond the canvas.</p>
+                <div className="crop-tool-actions">
+                  <button type="button" className="crop-apply-button" disabled={!cropSelectionRect || cropSelectionRect.clipId !== selectedClipId} onClick={applyCropSelection}>Apply crop <kbd>Enter</kbd></button>
+                  <button type="button" disabled={!cropSelectionRect} onClick={() => setCropSelectionRect(null)}>Clear</button>
+                </div>
+                <p className="control-hint">Press Enter to apply the crop, or Esc to clear the selection. The result is saved with the project and used when exporting.</p>
               </>}
             </div>}
             {selectedClipKind !== "audio" && <div className="inspector-section">
@@ -5443,8 +5553,48 @@ export default function App() {
               <button type="button" onClick={splitAtPlayhead} disabled={!selectedClip && !selectedCaption} title="Split selected clip or caption at the playhead" aria-label="Split">✂</button>
               <button type="button" onClick={trimEnd} disabled={!selectedClip && !selectedCaption} title="Trim selected clip or caption end to the playhead" aria-label="Trim end">◨</button>
               <span className="toolbar-separator" aria-hidden="true" />
-              <button type="button" className={transformTab === "crop" ? "transform-action tool-action active" : "transform-action tool-action"} onClick={() => { setTransformTab("crop"); setWorkspaceTab("media"); }} disabled={!selectedEffectTargets.length} title="Crop selected video or image" aria-label="Crop selected clip">Crop</button>
-              <button type="button" className={transformTab === "resize" ? "transform-action tool-action active" : "transform-action tool-action"} onClick={() => { setTransformTab("resize"); if (selectedCaptionId) { setWorkspaceTab("captions"); setCaptionSection("styles"); } else { setWorkspaceTab("media"); } }} disabled={!selectedEffectTargets.length && !selectedCaptionId} title="Resize selected video, image, or subtitle" aria-label="Resize selected item">Resize</button>
+              <button
+                type="button"
+                className={transformTab === "crop" ? "transform-action tool-action active" : "transform-action tool-action"}
+                onClick={() => {
+                  setTransformTab("crop");
+                  setCropSelectionRect(null);
+                  setPreviewTransformDraft(null);
+                  setWorkspaceTab("media");
+                  setPlaying(false);
+                  if (selectedClip && (playhead < selectedClip.timelineStart || playhead >= getClipEnd(selectedClip))) {
+                    setPlayhead(selectedClip.timelineStart);
+                  }
+                }}
+                disabled={selectedClipKind !== "video"}
+                title="Draw a crop frame around the area to keep"
+                aria-label="Crop selected video"
+                aria-pressed={transformTab === "crop"}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M7 3v12a3 3 0 0 0 3 3h11" />
+                  <path d="M3 7h12a3 3 0 0 1 3 3v11" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className={transformTab === "resize" ? "transform-action tool-action active" : "transform-action tool-action"}
+                onClick={() => {
+                  setTransformTab("resize");
+                  setCropSelectionRect(null);
+                  if (selectedCaptionId) { setWorkspaceTab("captions"); setCaptionSection("styles"); }
+                  else { setWorkspaceTab("media"); }
+                }}
+                disabled={!selectedEffectTargets.length && !selectedCaptionId}
+                title="Resize selected video, image, or subtitle"
+                aria-label="Resize selected item"
+                aria-pressed={transformTab === "resize"}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M7 3H3v4M17 3h4v4M21 17v4h-4M7 21H3v-4" />
+                  <path d="M8 8l-5-5m13 13 5 5" />
+                </svg>
+              </button>
               <span className="toolbar-separator" aria-hidden="true" />
               <button
                 type="button"
