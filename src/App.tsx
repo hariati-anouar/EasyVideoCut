@@ -5548,9 +5548,16 @@ export default function App() {
                 const waveformStart = Math.min(sourceWaveform.length, Math.floor((resizedClip.sourceStart / sourceDuration) * sourceWaveform.length));
                 const waveformEnd = Math.min(sourceWaveform.length, Math.max(waveformStart, Math.ceil((resizedClip.sourceEnd / sourceDuration) * sourceWaveform.length)));
                 const visibleWaveform = sourceWaveform.slice(waveformStart, waveformEnd);
-                const waveformBarLimit = Math.max(12, Math.min(180, Math.floor(width / 2)));
+                const waveformBarLimit = Math.max(12, Math.min(220, Math.floor(width / 2)));
                 const waveformStride = Math.max(1, Math.ceil(visibleWaveform.length / waveformBarLimit));
-                const waveformBars = visibleWaveform.filter((_, index) => index % waveformStride === 0);
+                const waveformBars = Array.from(
+                  { length: Math.ceil(visibleWaveform.length / waveformStride) },
+                  (_, index) => Math.max(0, ...visibleWaveform.slice(index * waveformStride, (index + 1) * waveformStride)),
+                );
+                const clipAudioVolume = Math.max(0, Math.min(200, clip.audioVolume ?? 100));
+                const volumeLineTop = 8 + ((200 - clipAudioVolume) / 200) * 25;
+                const waveformTop = volumeLineTop + 4;
+                const waveformHeight = Math.max(0, 39 - waveformTop - 2);
                 return <button
                   key={clip.id}
                   data-clip-id={clip.id}
@@ -5600,10 +5607,10 @@ export default function App() {
                     />)}
                   </span>}
                   {hasClipThumbnails && <span className="clip-thumbnail-tint" aria-hidden="true" />}
-                  {waveformBars.length > 0 && <span className="clip-waveform" aria-hidden="true">
+                  {waveformBars.length > 0 && <span className="clip-waveform" style={{ top: `${waveformTop}px` }} aria-hidden="true">
                     {waveformBars.map((peak, index) => <i
                       key={`${clip.id}-wave-${index}`}
-                      style={{ height: `${Math.max(2, Math.min(18, peak * 18))}px` }}
+                      style={{ height: `${Math.max(0, Math.min(waveformHeight, peak * waveformHeight))}px` }}
                     />)}
                   </span>}
                   {(clipKind === "audio" || (clipKind === "video" && clip.audioEnabled !== false)) && <span
@@ -5614,7 +5621,7 @@ export default function App() {
                     aria-valuemax={200}
                     aria-valuenow={Math.round(clip.audioVolume ?? 100)}
                     title={`Drag vertically to adjust volume: ${Math.round(clip.audioVolume ?? 100)}%`}
-                    style={{ top: `${12 + ((200 - Math.max(0, Math.min(200, clip.audioVolume ?? 100))) / 200) * 18}px` }}
+                    style={{ top: `${volumeLineTop}px` }}
                     onPointerDown={(event) => beginClipAudioVolumeDrag(event, clip)}
                     onPointerMove={moveClipAudioVolumeDrag}
                     onPointerUp={finishClipAudioVolumeDrag}
