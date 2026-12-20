@@ -5030,7 +5030,9 @@ export default function App() {
                 }
                 const isMaster = masterVideoClip?.id === clip.id;
                 const previewVideoKey = getClipPreviewPlayerKey(clip, clips, transitionTimelinePreview ?? transitions);
-                const cropMask = clip.cropMask;
+                const cropMask = transformTab === "crop" && selectedClipId === clip.id
+                  ? undefined
+                  : clip.cropMask;
                 const cropMaskClipPath = cropMask
                   ? `inset(${cropMask.top}% ${Math.max(0, 100 - cropMask.left - cropMask.width)}% ${Math.max(0, 100 - cropMask.top - cropMask.height)}% ${cropMask.left}%)`
                   : undefined;
