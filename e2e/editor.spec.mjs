@@ -176,7 +176,7 @@ async function startEditorWithTwoVideos(page) {
   await page.getByRole("button", { name: /New Project/ }).click();
   await expect(page.locator(".topbar")).toBeVisible();
 
-  await page.getByRole("button", { name: /Import media/ }).click();
+  await page.locator(".import-button").click();
   await expect(page.locator(".media-card-open")).toHaveCount(2);
   await page.locator(".media-card-open").nth(0).click();
   await page.locator(".media-card-open").nth(1).click();
