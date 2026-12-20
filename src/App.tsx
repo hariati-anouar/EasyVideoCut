@@ -207,6 +207,7 @@ type CaptionFontSizeDrag = { startX: number; startY: number; styleIds: string[];
 type TimelineHistorySnapshot = { clips: TimelineClip[]; transitions: TimelineTransition[]; captions: CaptionCue[]; captionStyles: CaptionStyle[] };
 type TimelineTransitionDrag = { transitionId: string; mode: "move" | "resize"; edge?: "start" | "end"; startX: number; initial: TimelineTransition; next: TimelineTransition | null; moved: boolean; };
 type ClipClipboardEntry = { clip: TimelineClip; trackKind: TrackKind };
+type TimelineClipboard = { clips: ClipClipboardEntry[]; captions: CaptionCue[] };
 type TransitionPresetDrag = { type: ClipTransitionType; durationSeconds: number; pointerId: number; startX: number; startY: number; moved: boolean; sourceElement: HTMLButtonElement; };
 type PreviewTransformDraft = {
   clipId: string;
@@ -563,7 +564,7 @@ export default function App() {
   const heldTransitionClipIdsRef = useRef(new Set<string>());
   const undoStackRef = useRef<TimelineHistorySnapshot[]>([]);
   const redoStackRef = useRef<TimelineHistorySnapshot[]>([]);
-  const clipboardClipsRef = useRef<ClipClipboardEntry[]>([]);
+  const timelineClipboardRef = useRef<TimelineClipboard>({ clips: [], captions: [] });
   const waveformRequestsRef = useRef(new Set<string>());
   const [media, setMedia] = useState<MediaItem[]>([]);
   const [clips, setClips] = useState<TimelineClip[]>([]);
@@ -3622,52 +3623,83 @@ export default function App() {
     };
   }, []);
 
-  function copySelectedClips(): boolean {
-    const selectedIds = selectedClipIds.length
+  function copySelectedTimelineItems(): boolean {
+    const clipIds = selectedClipIds.length
       ? new Set(selectedClipIds)
       : selectedClipId ? new Set([selectedClipId]) : new Set<string>();
-    if (!selectedIds.size) return false;
-    const selected = clipsRef.current.filter((clip) => selectedIds.has(clip.id));
-    if (!selected.length) return false;
+    const captionIds = selectedCaptionIds.length
+      ? new Set(selectedCaptionIds)
+      : selectedCaptionId ? new Set([selectedCaptionId]) : new Set<string>();
 
-    clipboardClipsRef.current = selected.map((clip) => {
-      const source = mediaRef.current.find((item) => item.id === clip.mediaId);
-      return { clip, trackKind: trackKindForClip(clip, source) };
-    });
-    setMessage(`Copied ${selected.length} clip${selected.length === 1 ? "" : "s"}.`);
+    const copiedClips = clipsRef.current
+      .filter((clip) => clipIds.has(clip.id))
+      .map((clip) => {
+        const source = mediaRef.current.find((item) => item.id === clip.mediaId);
+        return { clip: { ...clip }, trackKind: trackKindForClip(clip, source) };
+      });
+    const copiedCaptions = captionsRef.current
+      .filter((caption) => captionIds.has(caption.id))
+      .map((caption) => ({ ...caption }));
+
+    if (!copiedClips.length && !copiedCaptions.length) return false;
+    timelineClipboardRef.current = { clips: copiedClips, captions: copiedCaptions };
+
+    const parts = [
+      copiedClips.length ? `${copiedClips.length} clip${copiedClips.length === 1 ? "" : "s"}` : "",
+      copiedCaptions.length ? `${copiedCaptions.length} subtitle${copiedCaptions.length === 1 ? "" : "s"}` : "",
+    ].filter(Boolean);
+    setMessage(`Copied ${parts.join(" and ")}.`);
     return true;
   }
 
-  function pasteCopiedClips(): boolean {
-    const copied = clipboardClipsRef.current;
-    if (!copied.length) return false;
+  function pasteCopiedTimelineItems(): boolean {
+    const copied = timelineClipboardRef.current;
+    if (!copied.clips.length && !copied.captions.length) return false;
 
-    const sourceAnchor = Math.min(...copied.map(({ clip }) => clip.timelineStart));
+    const sourceAnchor = Math.min(
+      ...copied.clips.map(({ clip }) => clip.timelineStart),
+      ...copied.captions.map((caption) => caption.start),
+    );
     const nextTracks = [...tracksRef.current];
     const targetTrackIds = new Map<string, string>();
 
-    for (const entry of copied) {
-      const sourceTrackId = entry.clip.trackId ?? DEFAULT_VIDEO_TRACK_ID;
-      if (targetTrackIds.has(sourceTrackId)) continue;
-      const existingTrack = nextTracks.find((track) =>
-        track.id === sourceTrackId && track.kind === entry.trackKind
+    const getTargetTrackId = (sourceTrackId: string, kind: TrackKind): string => {
+      const key = `${kind}:${sourceTrackId}`;
+      const known = targetTrackIds.get(key);
+      if (known) return known;
+
+      const existing = nextTracks.find((track) =>
+        track.id === sourceTrackId && track.kind === kind
       );
-      if (existingTrack) {
-        targetTrackIds.set(sourceTrackId, existingTrack.id);
-      } else {
-        const createdTrack = createTrack(entry.trackKind);
-        nextTracks.push(createdTrack);
-        targetTrackIds.set(sourceTrackId, createdTrack.id);
+      if (existing) {
+        targetTrackIds.set(key, existing.id);
+        return existing.id;
       }
+
+      const prefix = trackPrefix(kind);
+      let number = 1;
+      while (nextTracks.some((track) => track.name === `${prefix} ${number}`)) number += 1;
+      const created = { ...createTrack(kind), name: `${prefix} ${number}` };
+      nextTracks.push(created);
+      targetTrackIds.set(key, created.id);
+      return created.id;
+    };
+
+    for (const entry of copied.clips) {
+      getTargetTrackId(entry.clip.trackId ?? DEFAULT_VIDEO_TRACK_ID, entry.trackKind);
+    }
+    for (const caption of copied.captions) {
+      getTargetTrackId(caption.trackId, "caption");
     }
 
     let pasteStart = Math.max(0, playhead);
-    for (let attempt = 0; attempt < 100; attempt += 1) {
+    for (let attempt = 0; attempt < 200; attempt += 1) {
       let nextPasteStart = pasteStart;
       let hasCollision = false;
-      for (const entry of copied) {
+
+      for (const entry of copied.clips) {
         const sourceTrackId = entry.clip.trackId ?? DEFAULT_VIDEO_TRACK_ID;
-        const targetTrackId = targetTrackIds.get(sourceTrackId)!;
+        const targetTrackId = targetTrackIds.get(`${entry.trackKind}:${sourceTrackId}`)!;
         const offset = entry.clip.timelineStart - sourceAnchor;
         const start = pasteStart + offset;
         const end = start + getClipDuration(entry.clip);
@@ -3679,33 +3711,61 @@ export default function App() {
           }
         }
       }
+
+      for (const caption of copied.captions) {
+        const targetTrackId = targetTrackIds.get(`caption:${caption.trackId}`)!;
+        const offset = caption.start - sourceAnchor;
+        const start = pasteStart + offset;
+        const end = pasteStart + caption.end - sourceAnchor;
+        for (const existing of captionsRef.current) {
+          if (existing.trackId !== targetTrackId) continue;
+          if (start < existing.end - 0.001 && end > existing.start + 0.001) {
+            hasCollision = true;
+            nextPasteStart = Math.max(nextPasteStart, existing.end - offset + 0.02);
+          }
+        }
+      }
+
       if (!hasCollision) break;
       pasteStart = Math.max(nextPasteStart, pasteStart + 0.02);
     }
 
-    const pastedClips = copied.map(({ clip }) => {
+    const pastedClips = copied.clips.map(({ clip, trackKind }) => {
       const sourceTrackId = clip.trackId ?? DEFAULT_VIDEO_TRACK_ID;
       return {
         ...clip,
         id: makeId(),
-        trackId: targetTrackIds.get(sourceTrackId)!,
+        trackId: targetTrackIds.get(`${trackKind}:${sourceTrackId}`)!,
         timelineStart: pasteStart + clip.timelineStart - sourceAnchor,
         effects: clip.effects?.map((effect) => ({ ...effect, id: makeId() })),
       };
     });
+    const pastedCaptions = copied.captions.map((caption) => ({
+      ...caption,
+      id: makeId(),
+      trackId: targetTrackIds.get(`caption:${caption.trackId}`)!,
+      start: pasteStart + caption.start - sourceAnchor,
+      end: pasteStart + caption.end - sourceAnchor,
+    }));
 
     if (nextTracks.length !== tracksRef.current.length) syncTracks(nextTracks);
-    commitClips([...clipsRef.current, ...pastedClips]);
+    commitTimelineItems(
+      [...clipsRef.current, ...pastedClips],
+      [...captionsRef.current, ...pastedCaptions],
+    );
     setSelectedClipIds(pastedClips.map((clip) => clip.id));
     setSelectedClipId(pastedClips.at(-1)?.id ?? null);
-    setSelectedCaptionId(null);
-    setSelectedCaptionIds([]);
+    setSelectedCaptionIds(pastedCaptions.map((caption) => caption.id));
+    setSelectedCaptionId(pastedCaptions.at(-1)?.id ?? null);
     setSelectedTransitionId(null);
     setPlayhead(pasteStart);
-    setMessage(`Pasted ${pastedClips.length} clip${pastedClips.length === 1 ? "" : "s"}.`);
+    const parts = [
+      pastedClips.length ? `${pastedClips.length} clip${pastedClips.length === 1 ? "" : "s"}` : "",
+      pastedCaptions.length ? `${pastedCaptions.length} subtitle${pastedCaptions.length === 1 ? "" : "s"}` : "",
+    ].filter(Boolean);
+    setMessage(`Pasted ${parts.join(" and ")}.`);
     return true;
   }
-
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -3719,11 +3779,11 @@ export default function App() {
       const key = event.key.toLowerCase();
       const commandKey = (event.ctrlKey || event.metaKey) && !event.altKey;
       if (commandKey && key === "c") {
-        if (copySelectedClips()) event.preventDefault();
+        if (copySelectedTimelineItems()) event.preventDefault();
         return;
       }
       if (commandKey && key === "v") {
-        if (pasteCopiedClips()) event.preventDefault();
+        if (pasteCopiedTimelineItems()) event.preventDefault();
         return;
       }
       if (!event.ctrlKey && !event.metaKey && !event.altKey && (key === "delete" || key === "backspace")) {
@@ -5306,7 +5366,7 @@ export default function App() {
                   {waveformBars.length > 0 && <span className="clip-waveform" aria-hidden="true">
                     {waveformBars.map((peak, index) => <i
                       key={`${clip.id}-wave-${index}`}
-                      style={{ height: `${Math.max(8, Math.min(100, peak * 100))}%` }}
+                      style={{ height: `${Math.max(2, Math.min(18, peak * 18))}px` }}
                     />)}
                   </span>}
                   {(clipKind === "audio" || (clipKind === "video" && clip.audioEnabled !== false)) && <span

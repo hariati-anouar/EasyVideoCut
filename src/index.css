@@ -825,13 +825,13 @@
 
 /* Real audio waveform bars sit below the clip gain line. */
 .clip-block .clip-waveform{
-  position:absolute;left:6px;right:6px;bottom:3px;z-index:2;
-  display:flex;align-items:center;justify-content:space-between;gap:1px;
-  height:11px;overflow:hidden;pointer-events:none;opacity:.78;
+  position:absolute;left:6px;right:6px;top:18px;bottom:3px;z-index:2;
+  display:flex;align-items:flex-end;justify-content:space-between;gap:1px;
+  min-height:0;overflow:hidden;pointer-events:none;opacity:.88;
 }
 .clip-block .clip-waveform i{
   display:block;flex:1 1 0;min-width:1px;max-width:3px;
-  border-radius:1px;background:rgba(229,224,255,.92);
+  border-radius:1px 1px 0 0;background:rgba(229,224,255,.92);
 }
 .clip-block.clip-audio .clip-waveform i{background:rgba(188,244,218,.92)}
 .clip-block.clip-video .clip-waveform i{background:rgba(225,215,255,.92)}
