@@ -146,3 +146,27 @@ test("limits crop selection to the supported 1000 percent maximum", () => {
   );
   assert.equal(createCropSelection(800, 450, 805, 452, 1600, 900), null);
 });
+
+
+test("maps crop positions through the baseline fill crop for mismatched source ratios", () => {
+  const crop = getCropTransformFromSelection(
+    DEFAULT_CROP_TRANSFORM,
+    { left: 0, top: 0, width: 50, height: 50 },
+    { width: 1440, height: 1080 },
+    16 / 9,
+  );
+  assert.ok(crop);
+  assert.equal(crop.zoom, 2);
+  assert.equal(crop.positionX, 0);
+  assert.equal(crop.positionY, 20);
+});
+
+test("mirrors the selected horizontal crop region consistently", () => {
+  const crop = getCropTransformFromSelection(
+    { ...DEFAULT_CROP_TRANSFORM, mirrorHorizontal: true },
+    { left: 0, top: 0, width: 50, height: 50 },
+  );
+  assert.ok(crop);
+  assert.equal(crop.positionX, 100);
+  assert.equal(crop.positionY, 0);
+});

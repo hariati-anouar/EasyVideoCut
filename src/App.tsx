@@ -1573,9 +1573,12 @@ export default function App() {
       setMessage("Draw a crop frame around the area you want to keep first.");
       return;
     }
+    const frameBounds = previewFrameRef.current?.getBoundingClientRect();
     const nextCrop = getCropTransformFromSelection(
       clip.crop ?? DEFAULT_CROP_TRANSFORM,
       selection,
+      { width: source.width, height: source.height },
+      frameBounds && frameBounds.height > 0 ? frameBounds.width / frameBounds.height : undefined,
     );
     if (!nextCrop) {
       setMessage("Make the crop frame larger. The minimum supported crop is 10% of the preview.");

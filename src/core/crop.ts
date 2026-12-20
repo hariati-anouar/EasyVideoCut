@@ -151,6 +151,8 @@ export function createCropSelection(
 export function getCropTransformFromSelection(
   base: Partial<CropTransform>,
   selection: CropSelection,
+  sourceDimensions?: { width: number; height: number },
+  frameAspect?: number,
 ): CropTransform | null {
   const values = [selection.left, selection.top, selection.width, selection.height];
   if (!values.every(Number.isFinite)) return null;
@@ -160,11 +162,40 @@ export function getCropTransformFromSelection(
   const height = clamp(selection.height, 0, 100 - top);
   if (width < 10 || height < 10 || Math.abs(width - height) > 1) return null;
 
+  // FFmpeg's position values describe the crop's top-left position in the
+  // available source overflow, not the crop's centre in the preview.
+  let sourceWidth = sourceDimensions?.width;
+  let sourceHeight = sourceDimensions?.height;
+  let aspect = frameAspect;
+  if (!Number.isFinite(sourceWidth) || !Number.isFinite(sourceHeight) || sourceWidth! <= 0 || sourceHeight! <= 0) {
+    sourceWidth = 100;
+    sourceHeight = 100;
+    aspect = 1;
+  }
+  if (!Number.isFinite(aspect) || aspect! <= 0) aspect = sourceWidth! / sourceHeight!;
+
+  const radians = ((base.rotation ?? 0) % 360) * Math.PI / 180;
+  const rotatedWidth = Math.abs(sourceWidth! * Math.cos(radians)) + Math.abs(sourceHeight! * Math.sin(radians));
+  const rotatedHeight = Math.abs(sourceHeight! * Math.cos(radians)) + Math.abs(sourceWidth! * Math.sin(radians));
+  const baseCropWidth = Math.min(rotatedWidth, rotatedHeight * aspect!);
+  const baseCropHeight = Math.min(rotatedHeight, rotatedWidth / aspect!);
+  const baseLeft = (rotatedWidth - baseCropWidth) / 2;
+  const baseTop = (rotatedHeight - baseCropHeight) / 2;
+  const selectedLeft = baseLeft + left / 100 * baseCropWidth;
+  const selectedTop = baseTop + top / 100 * baseCropHeight;
+  const selectedWidth = width / 100 * baseCropWidth;
+  const selectedHeight = height / 100 * baseCropHeight;
+  const availableX = rotatedWidth - selectedWidth;
+  const availableY = rotatedHeight - selectedHeight;
+  let positionX = availableX > 0.0001 ? selectedLeft / availableX * 100 : 50;
+  const positionY = availableY > 0.0001 ? selectedTop / availableY * 100 : 50;
+  if (base.mirrorHorizontal === true) positionX = 100 - positionX;
+
   return normalizeCropTransform({
     ...base,
     fitMode: "fill",
     zoom: 100 / width,
-    positionX: left + width / 2,
-    positionY: top + height / 2,
+    positionX,
+    positionY,
   });
 }
