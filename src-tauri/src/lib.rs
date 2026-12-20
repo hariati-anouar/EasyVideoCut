@@ -1,7 +1,7 @@
 //! Shared Tauri entry point for desktop and mobile targets.
 //! Keep platform-specific setup behind small adapters.
 
-use tauri::Emitter;
+use tauri::{path::BaseDirectory, Emitter, Manager};
 
 mod media;
 
@@ -115,7 +115,22 @@ pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_persisted_scope::init());
+        .plugin(tauri_plugin_persisted_scope::init())
+        .setup(|app| {
+            // Prefer app-managed copies without changing the user's system PATH.
+            if let Ok(resource_dir) = app.path().resolve(".", BaseDirectory::Resource) {
+                if let Some(tools_directory) = media::bundled_media_tools_dir(&resource_dir) {
+                    let mut paths = vec![tools_directory];
+                    if let Some(existing_path) = std::env::var_os("PATH") {
+                        paths.extend(std::env::split_paths(&existing_path));
+                    }
+                    if let Ok(prepared_path) = std::env::join_paths(paths) {
+                        std::env::set_var("PATH", prepared_path);
+                    }
+                }
+            }
+            Ok(())
+        });
 
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     let builder = builder

@@ -27,6 +27,10 @@ jobs:
       - name: Install frontend dependencies
         run: npm install
 
+      - name: Download and verify bundled FFmpeg and FFprobe
+        shell: powershell
+        run: ./scripts/prepare-ffmpeg.ps1
+
       - name: Rebuild Whisper with the portable CPU baseline
         run: cargo clean -p whisper-rs-sys --manifest-path src-tauri/Cargo.toml
 

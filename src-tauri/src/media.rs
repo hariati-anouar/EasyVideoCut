@@ -339,13 +339,22 @@ fn configure_hidden_console(command: &mut Command) {
     let _ = command;
 }
 
+/// Return the app-managed media tools folder only when both executables are present.
+pub fn bundled_media_tools_dir(resource_dir: &Path) -> Option<PathBuf> {
+    let directory = resource_dir.join("media-tools");
+    let suffix = if cfg!(windows) { ".exe" } else { "" };
+    let ffmpeg = directory.join(format!("ffmpeg{suffix}"));
+    let ffprobe = directory.join(format!("ffprobe{suffix}"));
+    (ffmpeg.is_file() && ffprobe.is_file()).then_some(directory)
+}
+
 fn executable_version(name: &str) -> Result<String, String> {
     let mut command = Command::new(name);
     configure_hidden_console(&mut command);
     let output = command
         .arg("-version")
         .output()
-        .map_err(|error| format!("{name} was not found. Install FFmpeg and FFprobe and ensure both are available on PATH. Details: {error}"))?;
+        .map_err(|error| format!("{name} is unavailable. EasyVideoCut checks its bundled media tools first, then searches PATH. For development, install FFmpeg and FFprobe and make both commands available on PATH. Details: {error}"))?;
     if !output.status.success() {
         return Err(format!("{name} was found but could not report its version."));
     }
@@ -1112,7 +1121,7 @@ fn input_has_audio(input: &Path) -> Result<bool, String> {
         ])
         .arg(input)
         .output()
-        .map_err(|error| format!("FFprobe was not found. Install FFmpeg with ffprobe. Details: {error}"))?;
+        .map_err(|error| format!("FFprobe is unavailable. EasyVideoCut checks its bundled media tools first, then searches PATH. Details: {error}"))?;
     if !output.status.success() {
         return Err("FFprobe could not inspect a selected media file.".to_string());
     }
@@ -2403,6 +2412,21 @@ mod xfade_transition_tests {
 
             effects: Vec::new(),
         }
+    }
+
+    #[test]
+    fn uses_bundled_media_tools_only_when_both_executables_are_present() {
+        let root = std::env::temp_dir().join(format!("easyvideocut-media-tools-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let tools = root.join("media-tools");
+        fs::create_dir_all(&tools).expect("create media tools folder");
+        assert_eq!(bundled_media_tools_dir(&root), None);
+        let suffix = if cfg!(windows) { ".exe" } else { "" };
+        fs::write(tools.join(format!("ffmpeg{suffix}")), b"ffmpeg").expect("write ffmpeg marker");
+        assert_eq!(bundled_media_tools_dir(&root), None);
+        fs::write(tools.join(format!("ffprobe{suffix}")), b"ffprobe").expect("write ffprobe marker");
+        assert_eq!(bundled_media_tools_dir(&root), Some(tools));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

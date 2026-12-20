@@ -4,11 +4,11 @@
 
 EasyVideoCut is an early-stage, local-first video editor. The goal is to make the most common editing tasks approachable without the complexity of a professional editing workstation.
 
-> **Current prototype:** import multiple local videos, images, and audio files; arrange video, image, audio, and subtitle items on type-locked timeline tracks; move selected groups together while preserving their relative track layout; start with one generic track that adopts the type of its first item; create additional tracks by dragging items vertically; mix enabled video and audio tracks during playback; delete tracks and their clips; trim or extend both clip edges; crop and resize clips; and save/reopen multi-source `.evc` projects. Export supports Original, 480p, 720p, 1080p, 2K, 4K, and 8K dimensions, Original/24/30/50/60/custom FPS, MP4, WebM, MKV, MOV, and audio-only MP3/WAV/AAC. FFmpeg and FFprobe must be installed and available on PATH.
+> **Current prototype:** import multiple local videos, images, and audio files; arrange video, image, audio, and subtitle items on type-locked timeline tracks; move selected groups together while preserving their relative track layout; start with one generic track that adopts the type of its first item; create additional tracks by dragging items vertically; mix enabled video and audio tracks during playback; delete tracks and their clips; trim or extend both clip edges; crop and resize clips; and save/reopen multi-source `.evc` projects. Export supports Original, 480p, 720p, 1080p, 2K, 4K, and 8K dimensions, Original/24/30/50/60/custom FPS, MP4, WebM, MKV, MOV, and audio-only MP3/WAV/AAC. The Windows installer includes FFmpeg and FFprobe; local development and non-Windows builds use tools available on PATH.
 
 > **Project portability:** project files store absolute paths to imported media. Keep every source file in the same location to reopen the project. Media relinking and portable project folders are future work.
 
-> **Codec note:** the installed FFmpeg build must include the requested encoders (H.264, VP9, FFV1, ProRes, MP3, etc.). If an encoder is unavailable in that build, FFmpeg reports an export error. The application does not bundle FFmpeg yet.
+> **Codec note:** the Windows installer bundles the FFmpeg 9.1 Essentials build with the encoders used by the current export presets (H.264/libx264, VP9, FFV1, ProRes, MP3, and Opus). See [the FFmpeg distribution notes](docs/FFMPEG-DISTRIBUTION.md) for the exact source, checksum, and license details. Development builds and other platforms continue to use FFmpeg/FFprobe from PATH.
 
 > **Name note:** EasyVideoCut is the current working name, not a cleared trademark. Similar names have been identified in the video-editing space. Recheck brand and domain availability before a public release.
 
@@ -76,7 +76,7 @@ npm install
 npm run tauri:dev
 ```
 
-Install FFmpeg and FFprobe and make both commands available on PATH. Automatic provisioning/bundling is planned.
+The Windows packaging command downloads and verifies the pinned FFmpeg 9.1 Essentials archive, stages ffmpeg.exe and ffprobe.exe, and bundles them with the installer. For npm run tauri:dev, install FFmpeg and FFprobe locally and make both commands available on PATH.
 
 Run checks:
 
@@ -99,7 +99,7 @@ The repository includes a manual GitHub Actions workflow that builds a 64-bit Wi
 3. Select **Run workflow** on the branch you want to package.
 4. When the run succeeds, open the run page and download the `EasyVideoCut-Windows-Setup` artifact.
 
-This is a development installer, not a signed public release. The setup does not bundle FFmpeg/FFprobe; install them separately and ensure the required encoders are available.
+This is a development installer, not a signed public release. The Windows setup bundles FFmpeg 9.1 Essentials and FFprobe automatically; users do not need a separate FFmpeg installation or PATH change. The bundled static FFmpeg build is GPLv3; retain the included notices and review [the distribution notes](docs/FFMPEG-DISTRIBUTION.md) before publishing releases.
 
 ## License
 

@@ -15,7 +15,7 @@
     "test": "npm run test:core",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build"
+    "tauri:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare-ffmpeg.ps1 && tauri build"
   },
   "dependencies": {
     "react": "^19.3.1",
