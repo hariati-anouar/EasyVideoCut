@@ -28,7 +28,7 @@ async fn get_ffmpeg_version() -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn get_audio_waveform(path: String, bars: usize) -> Result<Vec<f32>, String> {
+async fn get_audio_waveform(path: String, bars: usize) -> Result<media::AudioWaveformData, String> {
     tauri::async_runtime::spawn_blocking(move || media::audio_waveform(&path, bars))
         .await
         .map_err(|error| format!("Audio waveform task failed: {error}"))?

@@ -832,7 +832,7 @@
 .clip-block .clip-waveform{
   position:absolute;left:6px;right:6px;top:18px;bottom:0;z-index:2;
   display:flex;align-items:flex-end;justify-content:space-between;gap:.35px;
-  min-height:0;overflow:hidden;pointer-events:none;opacity:.96;
+  min-height:0;overflow:hidden;pointer-events:none;opacity:.9;
   border-radius:1px 1px 0 0;
   background:linear-gradient(180deg,rgba(8,11,18,.02),rgba(8,11,18,.34));
 }
@@ -847,9 +847,9 @@
 /* Drag vertically inside a clip to change gain; the waveform grows beneath this line. */
 .clip-block.has-audio-volume{align-items:flex-start;padding-top:4px}
 .clip-block .clip-volume-line{position:absolute;left:0;right:0;height:14px;z-index:4;transform:translateY(-50%);cursor:ns-resize;touch-action:none;background:transparent}
-.clip-block .clip-volume-line::before{content:"";position:absolute;left:0;right:0;top:6.5px;height:1px;background:rgba(248,248,255,.84);box-shadow:0 0 2px #000,0 0 4px #ffffff44}
+.clip-block .clip-volume-line::before{content:"";position:absolute;left:0;right:0;top:6.5px;height:1px;background:rgba(248,248,255,.58);box-shadow:0 0 1px #000,0 0 3px #ffffff33}
 .clip-block .clip-volume-line::after{content:"";position:absolute;left:13px;top:2px;width:9px;height:9px;border:1px solid #fff;border-radius:50%;background:#8d83ff;box-shadow:0 1px 4px #000b}
-.clip-block .clip-volume-line:hover::before{height:2px;top:6px;background:#fff;box-shadow:0 0 5px #fff9}
+.clip-block .clip-volume-line:hover::before{height:2px;top:6px;background:rgba(255,255,255,.82);box-shadow:0 0 4px #ffffff88}
 .clip-block .clip-volume-line:hover::after{background:#b3aaff;transform:scale(1.2)}
 .clip-block .clip-film,.clip-block .clip-label,.clip-block .clip-audio-indicator,.clip-block small{z-index:4}
 .clip-block .clip-label{margin-top:0;align-self:flex-start}

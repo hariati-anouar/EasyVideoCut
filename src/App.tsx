@@ -143,7 +143,10 @@ type MediaItem = ProjectMedia & {
   thumbnailUrl?: string;
   thumbnailUrls?: string[];
   waveformPeaks?: number[];
+  /** Original, unnormalised peak level used for clip-warning colours. */
+  waveformPeakLevel?: number;
 };
+type AudioWaveformData = { peaks: number[]; peakLevel: number };
 type ExportResponse = { outputPath: string; message: string };
 type ExportProgress = {
   phase: "preparing" | "encoding" | "complete" | "failed";
@@ -293,29 +296,18 @@ function colorWithOpacity(color: string, opacity: number): string {
   return `rgba(${red}, ${green}, ${blue}, ${Math.max(0, Math.min(1, opacity))})`;
 }
 
-function getWaveformBarColor(peak: number, kind: "audio" | "video"): string {
-  const base = kind === "audio" ? [188, 244, 218] : [225, 215, 255];
-  const stops = [
-    { at: 0.52, color: base },
-    { at: 0.70, color: [248, 211, 108] },
-    { at: 0.86, color: [255, 150, 76] },
-    { at: 1, color: [255, 76, 91] },
-  ];
-  const level = Math.max(0, Math.min(1, peak));
-  let lower = { at: 0, color: base };
-  let upper = stops[stops.length - 1];
-  for (const stop of stops) {
-    if (level <= stop.at) {
-      upper = stop;
-      break;
-    }
-    lower = stop;
-  }
-  const progress = upper.at === lower.at ? 1 : Math.max(0, Math.min(1, (level - lower.at) / (upper.at - lower.at)));
-  const channels = lower.color.map((value, index) =>
-    Math.round(value + (upper.color[index] - value) * progress)
-  );
-  return `rgb(${channels[0]}, ${channels[1]}, ${channels[2]})`;
+function getWaveformPeakTipColor(
+  peak: number,
+  sourcePeakLevel: number,
+  gainPercent: number,
+): string | null {
+  // sourcePeakLevel is measured before visual normalisation; applying the
+  // clip's saved gain makes the warning tips react to the volume line.
+  const effectivePeak = Math.max(0, peak) * Math.max(0, sourcePeakLevel) *
+    Math.max(0, gainPercent) / 100;
+  if (effectivePeak >= 0.95) return "rgba(255, 70, 84, .9)";
+  if (effectivePeak >= 0.78) return "rgba(255, 150, 74, .88)";
+  return null;
 }
 
 
@@ -957,17 +949,19 @@ export default function App() {
         (source.kind !== "audio" && source.kind !== "video")
       ) continue;
       waveformRequestsRef.current.add(source.id);
-      void invoke<number[]>("get_audio_waveform", { path: source.path, bars: 960 })
-        .then((waveformPeaks) => {
+      void invoke<AudioWaveformData>("get_audio_waveform", { path: source.path, bars: 960 })
+        .then((waveform) => {
           if (!mediaRef.current.some((item) => item.id === source.id)) return;
           syncMedia(mediaRef.current.map((item) =>
-            item.id === source.id ? { ...item, waveformPeaks } : item
+            item.id === source.id
+              ? { ...item, waveformPeaks: waveform.peaks, waveformPeakLevel: waveform.peakLevel }
+              : item
           ));
         })
         .catch(() => {
           if (!mediaRef.current.some((item) => item.id === source.id)) return;
           syncMedia(mediaRef.current.map((item) =>
-            item.id === source.id ? { ...item, waveformPeaks: [] } : item
+            item.id === source.id ? { ...item, waveformPeaks: [], waveformPeakLevel: 0 } : item
           ));
         });
     }
@@ -5951,16 +5945,25 @@ export default function App() {
                   {hasClipThumbnails && <span className="clip-thumbnail-tint" aria-hidden="true" />}
                   {waveformBars.length > 0 && <span className="clip-waveform" style={{ top: `${waveformTop}px` }} aria-hidden="true">
                     {waveformBars.map((peak, index) => {
-                      const barColor = getWaveformBarColor(peak, clipKind === "audio" ? "audio" : "video");
                       const barHeight = peak > 0.004
                         ? Math.max(1.2, Math.min(waveformHeight, Math.pow(peak, 0.82) * waveformHeight))
                         : 0;
+                      const peakTip = getWaveformPeakTipColor(
+                        peak,
+                        item.waveformPeakLevel ?? 0,
+                        clipAudioVolume,
+                      );
+                      const tipHeight = Math.min(2.2, Math.max(1.1, barHeight * 0.22));
+                      const waveformBase = "rgba(255, 255, 255, .48)";
+                      const barBackground = peakTip && barHeight >= 4
+                        ? `linear-gradient(to top, ${waveformBase} 0%, ${waveformBase} calc(100% - ${tipHeight}px), ${peakTip} calc(100% - ${tipHeight}px), ${peakTip} 100%)`
+                        : waveformBase;
                       return <i
                         key={`${clip.id}-wave-${index}`}
                         style={{
                           height: `${barHeight}px`,
-                          backgroundColor: barColor,
-                          boxShadow: `0 0 2px ${barColor}55`,
+                          background: barBackground,
+                          boxShadow: "0 0 1px rgba(255, 255, 255, .16)",
                         }}
                       />;
                     })}

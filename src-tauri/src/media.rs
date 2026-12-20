@@ -396,7 +396,15 @@ pub fn ffmpeg_version() -> Result<String, String> {
     executable_version("ffmpeg")
 }
 
-pub fn audio_waveform(path: &str, bars: usize) -> Result<Vec<f32>, String> {
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioWaveformData {
+    pub peaks: Vec<f32>,
+    /// Actual source peak before display normalisation, from 0.0 to 1.0.
+    pub peak_level: f32,
+}
+
+pub fn audio_waveform(path: &str, bars: usize) -> Result<AudioWaveformData, String> {
     let input = PathBuf::from(path)
         .canonicalize()
         .map_err(|error| format!("Could not access media for waveform generation: {error}"))?;
@@ -404,7 +412,7 @@ pub fn audio_waveform(path: &str, bars: usize) -> Result<Vec<f32>, String> {
         return Err("The selected waveform source is not a file.".to_string());
     }
     if !input_has_audio(&input)? {
-        return Ok(Vec::new());
+        return Ok(AudioWaveformData { peaks: Vec::new(), peak_level: 0.0 });
     }
 
     let mut command = Command::new("ffmpeg");
@@ -424,7 +432,7 @@ pub fn audio_waveform(path: &str, bars: usize) -> Result<Vec<f32>, String> {
         .map(|chunk| i16::from_le_bytes([chunk[0], chunk[1]]))
         .collect();
     if samples.is_empty() {
-        return Ok(Vec::new());
+        return Ok(AudioWaveformData { peaks: Vec::new(), peak_level: 0.0 });
     }
 
     let requested_bars = bars.clamp(64, 1200);
@@ -444,7 +452,10 @@ pub fn audio_waveform(path: &str, bars: usize) -> Result<Vec<f32>, String> {
             *peak = (*peak / source_peak).clamp(0.0, 1.0);
         }
     }
-    Ok(peaks)
+    Ok(AudioWaveformData {
+        peaks,
+        peak_level: source_peak.clamp(0.0, 1.0),
+    })
 }
 
 pub fn export_timeline<F>(
