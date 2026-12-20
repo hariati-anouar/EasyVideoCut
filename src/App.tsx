@@ -3134,7 +3134,7 @@ export default function App() {
       let deltaAngle = currentAngle - drag.startAngle;
       if (deltaAngle > 180) deltaAngle -= 360;
       if (deltaAngle < -180) deltaAngle += 360;
-      const rotation = Math.round((drag.initialCrop.rotation + deltaAngle) * 10) / 10;
+      const rotation = Math.round(((drag.initialCrop.rotation ?? 0) + deltaAngle) * 10) / 10;
       setPreviewTransformDraft({ clipId: clip.id, crop: normalizeCropTransform({ ...drag.initialCrop, rotation }), overlay: drag.initialOverlay, guides: { x: false, y: false } });
       return;
     }
