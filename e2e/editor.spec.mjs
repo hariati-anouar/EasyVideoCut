@@ -1,0 +1,337 @@
+import { test, expect } from "@playwright/test";
+
+async function installDesktopBridge(page) {
+  await page.addInitScript(() => {
+    const callbacks = new Map();
+    const listeners = new Map();
+    let nextCallbackId = 0;
+    let nextListenerId = 0;
+    const state = {
+      openSelections: [[
+        "C:\\EVC-QA\\scene-a.mp4",
+        "C:\\EVC-QA\\scene-b.mp4",
+      ]],
+      saveSelections: [
+        "C:\\EVC-QA\\qa-project.evc",
+        "C:\\EVC-QA\\render.mp4",
+      ],
+      projects: {},
+      exportRequest: null,
+      releaseExport: null,
+    };
+
+    const emit = (eventName, payload) => {
+      for (const [id, entry] of listeners) {
+        if (entry.event !== eventName) continue;
+        const callback = callbacks.get(entry.handlerId);
+        callback?.({ event: eventName, id, payload });
+      }
+    };
+
+    const invoke = async (command, args = {}) => {
+      switch (command) {
+        case "plugin:event|listen": {
+          const id = ++nextListenerId;
+          listeners.set(id, { event: args.event, handlerId: args.handler });
+          return id;
+        }
+        case "plugin:event|unlisten":
+          listeners.delete(args.eventId);
+          return;
+        case "plugin:dialog|open":
+          return state.openSelections.shift() ?? null;
+        case "plugin:dialog|save":
+          return state.saveSelections.shift() ?? "C:\\EVC-QA\\output.mp4";
+        case "get_media_tools_status":
+          return { ffmpegVersion: "ffmpeg e2e-stub", ffprobeVersion: "ffprobe e2e-stub" };
+        case "get_transcription_models":
+          return { models: [], activeModelId: "base.en", modelsDirectory: "C:\\EVC-QA\\models" };
+        case "get_audio_waveform":
+          return Array.from({ length: Math.max(32, args.bars ?? 128) }, (_, index) => 0.2 + (index % 11) / 14);
+        case "save_project_file":
+          state.projects[args.path] = args.contents;
+          return null;
+        case "load_project_file": {
+          const contents = state.projects[args.path];
+          if (!contents) throw new Error("The E2E project file does not exist.");
+          return contents;
+        }
+        case "check_media_paths":
+          return (args.paths ?? []).map(() => true);
+        case "find_media_files_in_directory":
+          return (args.fileNames ?? []).map(() => null);
+        case "export_timeline":
+          state.exportRequest = args.request;
+          emit("export-progress", {
+            phase: "encoding",
+            percent: 24,
+            elapsedSeconds: 1,
+            remainingSeconds: 3,
+            speed: "2.0x",
+          });
+          await new Promise((resolve) => { state.releaseExport = resolve; });
+          emit("export-progress", {
+            phase: "encoding",
+            percent: 82,
+            elapsedSeconds: 3,
+            remainingSeconds: 1,
+            speed: "2.2x",
+          });
+          return { outputPath: args.request.outputPath, message: "E2E export completed." };
+        case "get_runtime_platform":
+          return "windows-x86_64";
+        case "exit_application":
+          return null;
+        default:
+          return null;
+      }
+    };
+
+    window.__TAURI_INTERNALS__ = {
+      invoke,
+      transformCallback(callback) {
+        const id = ++nextCallbackId;
+        callbacks.set(id, callback);
+        return id;
+      },
+      unregisterCallback(id) {
+        callbacks.delete(id);
+      },
+      convertFileSrc(path) {
+        return "e2e-media:///" + encodeURIComponent(path);
+      },
+      metadata: {
+        currentWindow: { label: "main" },
+        currentWebview: { label: "main" },
+      },
+    };
+
+    window.__EVC_E2E__ = {
+      releaseExport() {
+        const release = state.releaseExport;
+        state.releaseExport = null;
+        release?.();
+      },
+      getExportRequest() {
+        return state.exportRequest;
+      },
+      getSavedProject(path) {
+        return state.projects[path] ?? null;
+      },
+    };
+
+    // Fake only the media decoder boundary. React, timeline gestures, project
+    // serialization, and the editor UI still run in a real Chromium browser.
+    const mediaPrototype = HTMLMediaElement.prototype;
+    Object.defineProperties(mediaPrototype, {
+      src: {
+        configurable: true,
+        get() { return this.__evcSource ?? ""; },
+        set(value) {
+          this.__evcSource = String(value);
+          if (!value) return;
+          queueMicrotask(() => {
+            this.dispatchEvent(new Event("loadedmetadata"));
+            this.dispatchEvent(new Event("loadeddata"));
+          });
+        },
+      },
+      duration: { configurable: true, get() { return 8; } },
+      readyState: { configurable: true, get() { return 4; } },
+      paused: { configurable: true, get() { return this.__evcPaused ?? true; } },
+      currentTime: {
+        configurable: true,
+        get() { return this.__evcCurrentTime ?? 0; },
+        set(value) {
+          this.__evcCurrentTime = Number(value);
+          queueMicrotask(() => this.dispatchEvent(new Event("seeked")));
+        },
+      },
+    });
+    Object.defineProperties(HTMLVideoElement.prototype, {
+      videoWidth: { configurable: true, get() { return 1280; } },
+      videoHeight: { configurable: true, get() { return 720; } },
+    });
+    mediaPrototype.load = function () {
+      if (!this.__evcSource) return;
+      queueMicrotask(() => {
+        this.dispatchEvent(new Event("loadedmetadata"));
+        this.dispatchEvent(new Event("loadeddata"));
+      });
+    };
+    mediaPrototype.play = function () {
+      this.__evcPaused = false;
+      return Promise.resolve();
+    };
+    mediaPrototype.pause = function () {
+      this.__evcPaused = true;
+    };
+  });
+}
+
+async function startEditorWithTwoVideos(page) {
+  await installDesktopBridge(page);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Ready for your next cut?" })).toBeVisible();
+  await page.getByRole("button", { name: /New Project/ }).click();
+  await expect(page.locator(".topbar")).toBeVisible();
+
+  await page.getByRole("button", { name: /Import media/ }).click();
+  await expect(page.locator(".media-card-open")).toHaveCount(2);
+  await page.locator(".media-card-open").nth(0).click();
+  await page.locator(".media-card-open").nth(1).click();
+  await expect(page.locator(".clip-block")).toHaveCount(2);
+}
+
+async function addLightLeakAtCut(page) {
+  await page.getByRole("button", { name: "Transitions", exact: true }).click();
+  const firstClip = page.locator(".clip-block").nth(0);
+  const clipBounds = await firstClip.boundingBox();
+  const track = page.locator(".track-content[data-track-id]").first();
+  const trackBounds = await track.boundingBox();
+  const preset = page.locator('button[title="Drag Light Leak to a cut"]');
+  const presetBounds = await preset.boundingBox();
+
+  expect(clipBounds).not.toBeNull();
+  expect(trackBounds).not.toBeNull();
+  expect(presetBounds).not.toBeNull();
+
+  const startX = presetBounds.x + presetBounds.width / 2;
+  const startY = presetBounds.y + presetBounds.height / 2;
+  const cutX = clipBounds.x + clipBounds.width;
+  const cutY = trackBounds.y + trackBounds.height / 2;
+
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(cutX, cutY, { steps: 12 });
+  await page.mouse.up();
+  await expect(page.locator(".timeline-transition-block")).toHaveCount(1);
+}
+
+test("the timeline supports real pointer splitting, trimming, and clip movement", async ({ page }) => {
+  await startEditorWithTwoVideos(page);
+
+  const firstClip = page.locator(".clip-block").nth(0);
+  const initialBounds = await firstClip.boundingBox();
+  const ruler = page.locator(".ruler-track");
+  const rulerBounds = await ruler.boundingBox();
+  expect(initialBounds).not.toBeNull();
+  expect(rulerBounds).not.toBeNull();
+  const pixelsPerSecond = initialBounds.width / 8;
+
+  // Move the playhead to the middle of the first clip and use the visible Split tool.
+  await page.mouse.click(
+    rulerBounds.x + pixelsPerSecond * 3,
+    rulerBounds.y + rulerBounds.height / 2,
+  );
+  await page.getByRole("button", { name: "Split", exact: true }).click();
+  await expect(page.locator(".clip-block")).toHaveCount(3);
+
+  // Trim the right edge of the new second segment.
+  const middleClip = page.locator(".clip-block").nth(1);
+  const middleBefore = await middleClip.boundingBox();
+  const rightHandle = middleClip.locator(".clip-resize-handle.right");
+  const handleBounds = await rightHandle.boundingBox();
+  expect(middleBefore).not.toBeNull();
+  expect(handleBounds).not.toBeNull();
+  await page.mouse.move(
+    handleBounds.x + handleBounds.width / 2,
+    handleBounds.y + handleBounds.height / 2,
+  );
+  await page.mouse.down();
+  await page.mouse.move(
+    handleBounds.x + handleBounds.width / 2 - pixelsPerSecond * 0.6,
+    handleBounds.y + handleBounds.height / 2,
+    { steps: 6 },
+  );
+  await page.mouse.up();
+  await expect.poll(() => middleClip.evaluate((element) => Number.parseFloat(element.style.width)))
+    .toBeLessThan(middleBefore.width - pixelsPerSecond * 0.3);
+
+  // Move the last clip later. The trimmed middle segment must not ripple with it.
+  const middleLeftBefore = await middleClip.evaluate((element) => Number.parseFloat(element.style.left));
+  const lastClip = page.locator(".clip-block").nth(2);
+  const lastLeftBefore = await lastClip.evaluate((element) => Number.parseFloat(element.style.left));
+  const lastBounds = await lastClip.boundingBox();
+  expect(lastBounds).not.toBeNull();
+  const dragStartX = lastBounds.x + lastBounds.width / 2;
+  const dragY = lastBounds.y + lastBounds.height / 2;
+  await page.mouse.move(dragStartX, dragY);
+  await page.mouse.down();
+  await page.mouse.move(dragStartX + pixelsPerSecond * 3, dragY, { steps: 10 });
+  await page.mouse.up();
+
+  await expect.poll(() => lastClip.evaluate((element) => Number.parseFloat(element.style.left)))
+    .toBeGreaterThan(lastLeftBefore + pixelsPerSecond * 2);
+  await expect.poll(() => middleClip.evaluate((element) => Number.parseFloat(element.style.left)))
+    .toBe(middleLeftBefore);
+});
+
+test("dragging a clip vertically creates a separate video track", async ({ page }) => {
+  await startEditorWithTwoVideos(page);
+
+  const clip = page.locator(".clip-block").first();
+  const originalTrackId = await clip.locator("xpath=ancestor::div[contains(@class, 'track-area')]").getAttribute("data-track-id");
+  const bounds = await clip.boundingBox();
+  expect(bounds).not.toBeNull();
+
+  const x = bounds.x + bounds.width / 2;
+  const y = bounds.y + bounds.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  // The pointer is released above the existing row, where a new lane is created.
+  await page.mouse.move(x + 24, y - 48, { steps: 10 });
+  await page.mouse.up();
+
+  await expect(page.locator(".track-area")).toHaveCount(2);
+  await expect.poll(() => clip.locator("xpath=ancestor::div[contains(@class, 'track-area')]").getAttribute("data-track-id"))
+    .not.toBe(originalTrackId);
+});
+
+test("Light Leak can be dropped on a cut, previewed, and removed", async ({ page }) => {
+  await startEditorWithTwoVideos(page);
+  await addLightLeakAtCut(page);
+
+  await expect(page.getByRole("button", { name: "Preview", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  await expect(page.getByText(/Previewing Light Leak/)).toBeVisible();
+
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(page.locator(".timeline-transition-block")).toHaveCount(0);
+});
+
+test("a saved project reopens with its transition and can export with live progress updates", async ({ page }) => {
+  page.on("dialog", (dialog) => dialog.accept());
+  await startEditorWithTwoVideos(page);
+  await addLightLeakAtCut(page);
+
+  await page.getByLabel("Project name").fill("QA Project");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.locator(".save-state")).toHaveText("Saved project");
+
+  await page.locator(".brand-home").click();
+  const recentProject = page.locator(".recent-project-card").filter({ hasText: "QA Project" });
+  await expect(recentProject).toBeVisible();
+  await recentProject.click();
+
+  await expect(page.locator(".clip-block")).toHaveCount(2);
+  await expect(page.locator(".timeline-transition-block")).toHaveCount(1);
+  await expect(page.getByLabel("Project name")).toHaveValue("QA Project");
+
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Export project" })).toBeVisible();
+  await page.getByRole("button", { name: "Export MP4", exact: true }).click();
+
+  const progress = page.getByRole("progressbar", { name: "Export progress" });
+  await expect(progress).toHaveAttribute("aria-valuenow", "24");
+  await expect(page.getByText("Rendering your video")).toBeVisible();
+
+  await page.evaluate(() => window.__EVC_E2E__.releaseExport());
+  await expect(progress).toHaveAttribute("aria-valuenow", "100");
+  await expect(page.getByText("Export complete")).toBeVisible();
+
+  const request = await page.evaluate(() => window.__EVC_E2E__.getExportRequest());
+  expect(request.media).toHaveLength(2);
+  expect(request.clips).toHaveLength(2);
+  expect(request.clips.some((clip) => clip.transitionType === "light-leak")).toBe(true);
+});

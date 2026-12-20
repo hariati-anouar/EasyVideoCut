@@ -8,10 +8,13 @@
   },
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 1420",
+    "dev:e2e": "vite --host 127.0.0.1 --port 1421 --strictPort",
     "check": "tsc --noEmit",
     "build": "npm run check && vite build",
     "preview": "vite preview",
     "test:core": "node --experimental-strip-types --test tests/project.test.ts tests/timeline.test.ts tests/crop.test.ts tests/export.test.ts tests/captions.test.ts tests/effects.test.ts",
+    "test:e2e": "playwright test",
+    "test:all": "npm run test:core && npm run test:e2e",
     "test": "npm run test:core",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
@@ -24,6 +27,7 @@
     "@tauri-apps/plugin-dialog": "^2.0.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@tauri-apps/cli": "^2.13.1",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
