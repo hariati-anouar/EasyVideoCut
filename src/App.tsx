@@ -149,6 +149,10 @@ type MediaItem = ProjectMedia & {
   /** Original, unnormalised peak level used for clip-warning colours. */
   waveformPeakLevel?: number;
 };
+type TimelineDisplayClip = TimelineClip & {
+  compoundDisplay?: boolean;
+  compoundMemberCount?: number;
+};
 type AudioWaveformData = { peaks: number[]; peakLevel: number };
 type ExportResponse = { outputPath: string; message: string };
 type ExportProgress = {
@@ -196,6 +200,7 @@ type ClipDragState = {
 };
 type ClipResizeDrag = {
   clipId: string;
+  resizeAnchorClipId?: string;
   clipIds: string[];
   edge: "start" | "end";
   startX: number;
@@ -821,6 +826,31 @@ export default function App() {
     normalizeCropTransform(clip.crop ?? DEFAULT_CROP_TRANSFORM).mirrorHorizontal === true,
   );
   const orderedTracks = useMemo(() => orderTracksForTimelineLayers(tracks), [tracks]);
+  const timelineDisplayClipStates = useMemo<TimelineDisplayClip[]>(() => clips.map((clip) => {
+    const resized = clipResizePreview?.clips.find((candidate) => candidate.id === clip.id) ?? clip;
+    if (!clipDragPreview?.clipIds.includes(clip.id)) return resized;
+    const previewTrackId = clipDragPreview.preserveTrackLayout
+      ? clipDragPreview.sourceTrackIds?.[clip.id] ?? resized.trackId ?? DEFAULT_VIDEO_TRACK_ID
+      : clipDragPreview.targetTrackId;
+    return {
+      ...resized,
+      trackId: previewTrackId,
+      timelineStart: clipDragPreview.timelineStarts[clip.id] ?? resized.timelineStart,
+    };
+  }), [clips, clipResizePreview, clipDragPreview]);
+  const compoundClipGroups = useMemo(() => {
+    const groups = new Map<string, TimelineDisplayClip[]>();
+    for (const clip of timelineDisplayClipStates) {
+      if (!clip.compoundId) continue;
+      const group = groups.get(clip.compoundId) ?? [];
+      group.push(clip);
+      groups.set(clip.compoundId, group);
+    }
+    for (const group of groups.values()) {
+      group.sort((a, b) => a.timelineStart - b.timelineStart || a.id.localeCompare(b.id));
+    }
+    return groups;
+  }, [timelineDisplayClipStates]);
   const timelineTracks = useMemo(() => {
     const preview = clipDragPreview?.newTrack
       ? { sourceTrackId: clipDragPreview.sourceTrackId, insertBefore: clipDragPreview.insertBefore, newTrack: clipDragPreview.newTrack }
@@ -2603,9 +2633,16 @@ export default function App() {
     const selectedClips = clipsRef.current.filter((item) => selectedIds.includes(item.id));
     const initialClips = selectedClips.some((item) => item.id === clip.id) ? selectedClips : [clip];
     const clipIds = initialClips.map((item) => item.id);
+    const resizeAnchor = clip.compoundDisplay
+      ? initialClips.reduce((anchor, candidate) => {
+          if (edge === "start") return candidate.timelineStart < anchor.timelineStart ? candidate : anchor;
+          return getClipEnd(candidate) > getClipEnd(anchor) ? candidate : anchor;
+        }, initialClips[0] ?? clip)
+      : initialClips.find((item) => item.id === clip.id) ?? clip;
 
     clipResizeRef.current = {
       clipId: clip.id,
+      resizeAnchorClipId: resizeAnchor.id,
       clipIds,
       edge,
       startX: event.clientX,
@@ -2627,7 +2664,7 @@ export default function App() {
     event.preventDefault();
     event.stopPropagation();
 
-    const primaryClip = drag.initialClips.find((clip) => clip.id === drag.clipId);
+    const primaryClip = drag.initialClips.find((clip) => clip.id === (drag.resizeAnchorClipId ?? drag.clipId));
     if (!primaryClip) return;
     const delta = timelineDeltaPixelsToTime(event.clientX - drag.startX, timelinePixelsPerSecond);
     const initialEdge = drag.edge === "start" ? primaryClip.timelineStart : getClipEnd(primaryClip);
@@ -2669,7 +2706,7 @@ export default function App() {
     event.stopPropagation();
     if (drag.moved) {
       commitClips(drag.nextClips);
-      const primaryClip = drag.nextClips.find((clip) => clip.id === drag.clipId);
+      const primaryClip = drag.nextClips.find((clip) => clip.id === (drag.resizeAnchorClipId ?? drag.clipId));
       const edgeTime = primaryClip
         ? (drag.edge === "start" ? primaryClip.timelineStart : getClipEnd(primaryClip))
         : 0;
@@ -5862,27 +5899,38 @@ export default function App() {
             {timelineTracks.map((track) => {
               const isPendingTrack = track.id === clipDragPreview?.newTrack?.id
                 || track.id === captionDragPreview?.newTrack?.id;
-              const rowClips = clips.filter((clip) => (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === track.id)
-                .map((clip) => {
-                  const previewTrackId = clipDragPreview?.preserveTrackLayout
-                    ? clipDragPreview.sourceTrackIds?.[clip.id]
-                    : clipDragPreview?.targetTrackId;
-                  const previewStart = previewTrackId === track.id && clipDragPreview?.clipIds.includes(clip.id)
-                    ? clipDragPreview.timelineStarts[clip.id]
-                    : undefined;
-                  return previewStart !== undefined ? { ...clip, trackId: track.id, timelineStart: previewStart } : clip;
+              const rowClipCandidates = timelineDisplayClipStates
+                .filter((clip) => (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) === track.id);
+              const displayClips: TimelineDisplayClip[] = [];
+              const renderedCompoundIds = new Set<string>();
+              for (const candidate of rowClipCandidates) {
+                if (!candidate.compoundId) {
+                  displayClips.push(candidate);
+                  continue;
+                }
+                if (renderedCompoundIds.has(candidate.compoundId)) continue;
+                renderedCompoundIds.add(candidate.compoundId);
+                const group = compoundClipGroups.get(candidate.compoundId);
+                if (!group?.length) continue;
+                const anchor = group[0];
+                if ((anchor.trackId ?? DEFAULT_VIDEO_TRACK_ID) !== track.id) continue;
+                const groupStart = Math.min(...group.map((member) => member.timelineStart));
+                const groupEnd = Math.max(...group.map((member) => getClipEnd(member)));
+                displayClips.push({
+                  ...anchor,
+                  timelineStart: groupStart,
+                  sourceStart: 0,
+                  sourceEnd: Math.max(0.05, groupEnd - groupStart),
+                  trackId: track.id,
+                  compoundDisplay: true,
+                  compoundMemberCount: group.length,
                 });
+              }
+              displayClips.sort((a, b) => a.timelineStart - b.timelineStart);
               const rowCaptions = captions.filter((caption) => caption.trackId === track.id);
               const displayCaptions = rowCaptions.map((caption) =>
                 captionTimelinePreview?.find((preview) => preview.id === caption.id) ?? caption,
               );
-              const pendingClips = !clipDragPreview?.preserveTrackLayout && clipDragPreview?.targetTrackId === track.id
-                ? clipDragPreview.clipIds
-                  .map((id) => clips.find((clip) => clip.id === id))
-                  .filter((clip): clip is TimelineClip => clip !== undefined && (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) !== track.id)
-                  .map((clip) => ({ ...clip, trackId: track.id, timelineStart: clipDragPreview.timelineStarts[clip.id] ?? clip.timelineStart }))
-                : [];
-              const displayClips = [...rowClips, ...pendingClips];
               return <div className={`track-area ${isPendingTrack ? "track-area-pending" : ""}`} key={track.id} data-track-id={track.id}>
               <div className="track-label">
                 <span className="track-label-name">{isPendingTrack ? `NEW ${trackLabel(track)}` : trackLabel(track)}</span>
@@ -5972,14 +6020,15 @@ export default function App() {
                 const left = timelineTimeToPixels(timelineStart, timelinePixelsPerSecond);
                 const clipDuration = getClipDuration(resizedClip);
                 const width = timelineTimeToPixels(clipDuration, timelinePixelsPerSecond);
-                const clipKind = getTimelineClipKind(clip, item);
+                const isCompoundDisplay = clip.compoundDisplay === true;
+                const clipKind = isCompoundDisplay ? "video" : getTimelineClipKind(clip, item);
                 const clipThumbnails = clipKind === "image"
                   ? [item.url]
                   : clipKind === "video"
                     ? item.thumbnailUrls?.length ? item.thumbnailUrls : item.thumbnailUrl ? [item.thumbnailUrl] : []
                     : [];
                 const hasClipThumbnails = clipThumbnails.length > 0;
-                const sourceWaveform = (clipKind === "audio" || clipKind === "video") ? item.waveformPeaks ?? [] : [];
+                const sourceWaveform = !isCompoundDisplay && (clipKind === "audio" || clipKind === "video") ? item.waveformPeaks ?? [] : [];
                 const sourceDuration = Math.max(item.durationSeconds, resizedClip.sourceEnd, 0.001);
                 const waveformStart = Math.min(sourceWaveform.length, Math.floor((resizedClip.sourceStart / sourceDuration) * sourceWaveform.length));
                 const waveformEnd = Math.min(sourceWaveform.length, Math.max(waveformStart, Math.ceil((resizedClip.sourceEnd / sourceDuration) * sourceWaveform.length)));
@@ -5998,7 +6047,7 @@ export default function App() {
                   key={clip.id}
                   data-clip-id={clip.id}
                   type="button"
-                  className={`clip-block clip-${clipKind} ${hasClipThumbnails ? "has-thumbnails" : ""} ${(clipKind === "audio" || (clipKind === "video" && clip.audioEnabled !== false)) ? "has-audio-volume" : ""} ${clip.compoundId ? "compound-member" : ""} ${selectedClipIds.includes(clip.id) || selectedClipId === clip.id ? "selected" : ""} ${draggedClipId === clip.id || clipDragPreview?.clipIds.includes(clip.id) ? "dragging" : ""}`}
+                  className={`clip-block clip-${clipKind} ${isCompoundDisplay ? "clip-compound" : ""} ${hasClipThumbnails ? "has-thumbnails" : ""} ${!isCompoundDisplay && (clipKind === "audio" || (clipKind === "video" && clip.audioEnabled !== false)) ? "has-audio-volume" : ""} ${clip.compoundId ? "compound-member" : ""} ${selectedClipIds.includes(clip.id) || selectedClipId === clip.id ? "selected" : ""} ${draggedClipId === clip.id || clipDragPreview?.clipIds.includes(clip.id) ? "dragging" : ""}`}
                   style={{ left: `${left}px`, width: `${Math.max(width, 7)}px` }}
                   onPointerDown={(event) => beginClipDrag(event, clip)}
                   onPointerMove={(event) => moveClipDragPointer(event, clip)}
@@ -6032,7 +6081,9 @@ export default function App() {
                       top: Math.max(8, Math.min(event.clientY, window.innerHeight - 228)),
                     });
                   }}
-                  title={`${item.fileName}${clip.compoundId ? " · Compound clip group — click any member to select the whole group" : ""} · drag vertically to create a track, horizontally to move; Ctrl/⌘-click to multi-select · ${formatTime(clipDuration)}`}
+                  title={isCompoundDisplay
+                    ? `Compound Clip · ${clip.compoundMemberCount} clips inside · Drag to move the whole composition · ${formatTime(clipDuration)}`
+                    : `${item.fileName} · drag vertically to create a track, horizontally to move; Ctrl/⌘-click to multi-select · ${formatTime(clipDuration)}`}
                 >
                   {hasClipThumbnails && <span className="clip-thumbnail-strip" aria-hidden="true">
                     {clipThumbnails.map((thumbnail, index) => <img
@@ -6068,7 +6119,7 @@ export default function App() {
                       />;
                     })}
                   </span>}
-                  {(clipKind === "audio" || (clipKind === "video" && clip.audioEnabled !== false)) && <span
+                  {!isCompoundDisplay && (clipKind === "audio" || (clipKind === "video" && clip.audioEnabled !== false)) && <span
                     className="clip-volume-line"
                     role="slider"
                     aria-label="Drag to adjust this clip's audio volume"
@@ -6083,9 +6134,10 @@ export default function App() {
                     onPointerCancel={finishClipAudioVolumeDrag}
                     onClick={(event) => event.stopPropagation()}
                   />}
-                  <span className="clip-film">{mediaIcon(clipKind)}</span>
-                  <span className="clip-label">{item.fileName}</span>
-                  {(clipKind === "video" || clipKind === "audio") && <span
+                  <span className="clip-film">{isCompoundDisplay ? "▣" : mediaIcon(clipKind)}</span>
+                  <span className="clip-label">{isCompoundDisplay ? "Compound Clip" : item.fileName}</span>
+                  {isCompoundDisplay && <span className="clip-compound-count">{clip.compoundMemberCount} clips inside</span>}
+                  {!isCompoundDisplay && (clipKind === "video" || clipKind === "audio") && <span
                     className={`clip-audio-indicator ${clip.audioMuted === true || clip.audioEnabled === false || (clip.audioVolume ?? 100) === 0 ? "muted" : ""}`}
                     title={clip.audioMuted === true || clip.audioEnabled === false || (clip.audioVolume ?? 100) === 0 ? "Clip audio muted" : `Clip volume: ${Math.round(clip.audioVolume ?? 100)}%`}
                     aria-label={clip.audioMuted === true || clip.audioEnabled === false || (clip.audioVolume ?? 100) === 0 ? "Clip audio muted" : "Clip audio enabled"}
