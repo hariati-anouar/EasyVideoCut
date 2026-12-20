@@ -3,7 +3,9 @@ import test from "node:test";
 import {
   DEFAULT_CROP_TRANSFORM,
   createCropSelection,
-  getCropTransformFromSelection,
+  isCropViewport,
+  moveCropSelection,
+  resizeCropSelection,
   getCropCssTransform,
   getCropObjectPosition,
   isCropTransformDefault,
@@ -106,67 +108,56 @@ test("mirrors the selected frame horizontally after rotation", () => {
 });
 
 
-test("creates a canvas-aspect crop selection in every drag direction", () => {
+test("creates a freely shaped crop viewport in every drag direction", () => {
   const downRight = createCropSelection(200, 100, 600, 325, 1600, 900);
   assert.ok(downRight);
-  assert.ok(Math.abs(downRight.width - downRight.height) < 0.01);
-  assert.ok(Math.abs(downRight.left - 12.5) < 0.01);
-  assert.ok(Math.abs(downRight.top - 11.11) < 0.02);
+  assert.equal(downRight.left, 12.5);
+  assert.ok(Math.abs(downRight.top - 11.1111) < 0.001);
+  assert.equal(downRight.width, 25);
+  assert.equal(downRight.height, 25);
 
   const upLeft = createCropSelection(1200, 700, 800, 475, 1600, 900);
   assert.ok(upLeft);
-  assert.ok(Math.abs(upLeft.left - 50) < 0.01);
-  assert.ok(Math.abs(upLeft.top - 52.78) < 0.02);
-  assert.ok(Math.abs(upLeft.width - downRight.width) < 0.01);
-  assert.ok(Math.abs(upLeft.height - downRight.height) < 0.01);
+  assert.equal(upLeft.left, 50);
+  assert.ok(Math.abs(upLeft.top - 52.7777) < 0.001);
+  assert.equal(upLeft.width, 25);
+  assert.equal(upLeft.height, 25);
+
+  const portrait = createCropSelection(400, 100, 650, 500, 1000, 1000);
+  assert.deepEqual(portrait, { left: 40, top: 10, width: 25, height: 40 });
 });
 
-test("maps a drawn crop rectangle to a saved crop transform", () => {
-  const crop = getCropTransformFromSelection(
-    { ...DEFAULT_CROP_TRANSFORM, rotation: 12.5, mirrorHorizontal: true },
-    { left: 30, top: 30, width: 40, height: 40 },
+test("moves a crop viewport anywhere without moving it outside the canvas", () => {
+  assert.deepEqual(
+    moveCropSelection({ left: 20, top: 30, width: 25, height: 40 }, 50, -15),
+    { left: 70, top: 15, width: 25, height: 40 },
   );
-  assert.ok(crop);
-  assert.equal(crop.fitMode, "fill");
-  assert.equal(crop.zoom, 2.5);
-  assert.equal(crop.positionX, 50);
-  assert.equal(crop.positionY, 50);
-  assert.equal(crop.rotation, 12.5);
-  assert.equal(crop.mirrorHorizontal, true);
+  assert.deepEqual(
+    moveCropSelection({ left: 20, top: 30, width: 25, height: 40 }, 90, 90),
+    { left: 75, top: 60, width: 25, height: 40 },
+  );
 });
 
-test("limits crop selection to the supported 1000 percent maximum", () => {
-  assert.equal(
-    getCropTransformFromSelection(DEFAULT_CROP_TRANSFORM, { left: 0, top: 0, width: 5, height: 5 }),
-    null,
-  );
-  assert.equal(
-    getCropTransformFromSelection(DEFAULT_CROP_TRANSFORM, { left: 0, top: 0, width: 10, height: 10 })?.zoom,
-    10,
-  );
-  assert.equal(createCropSelection(800, 450, 805, 452, 1600, 900), null);
+test("resizes each crop corner from the opposite fixed corner", () => {
+  const original = { left: 20, top: 20, width: 40, height: 30 };
+  assert.deepEqual(resizeCropSelection(original, "nw", -10, -5), {
+    left: 10, top: 15, width: 50, height: 35,
+  });
+  assert.deepEqual(resizeCropSelection(original, "se", 10, 5), {
+    left: 20, top: 20, width: 50, height: 35,
+  });
+  assert.deepEqual(resizeCropSelection(original, "ne", 10, -5), {
+    left: 20, top: 15, width: 50, height: 35,
+  });
+  assert.deepEqual(resizeCropSelection(original, "sw", -10, 5), {
+    left: 10, top: 20, width: 50, height: 35,
+  });
 });
 
-
-test("maps crop positions through the baseline fill crop for mismatched source ratios", () => {
-  const crop = getCropTransformFromSelection(
-    DEFAULT_CROP_TRANSFORM,
-    { left: 0, top: 0, width: 50, height: 50 },
-    { width: 1440, height: 1080 },
-    16 / 9,
-  );
-  assert.ok(crop);
-  assert.equal(crop.zoom, 2);
-  assert.equal(crop.positionX, 0);
-  assert.equal(crop.positionY, 20);
-});
-
-test("mirrors the selected horizontal crop region consistently", () => {
-  const crop = getCropTransformFromSelection(
-    { ...DEFAULT_CROP_TRANSFORM, mirrorHorizontal: true },
-    { left: 0, top: 0, width: 50, height: 50 },
-  );
-  assert.ok(crop);
-  assert.equal(crop.positionX, 100);
-  assert.equal(crop.positionY, 0);
+test("validates saved crop viewport geometry and rejects unsafe bounds", () => {
+  assert.equal(isCropViewport({ left: 10, top: 12, width: 30, height: 40 }), true);
+  assert.equal(isCropViewport({ left: -1, top: 12, width: 30, height: 40 }), false);
+  assert.equal(isCropViewport({ left: 80, top: 12, width: 30, height: 40 }), false);
+  assert.equal(isCropViewport({ left: 10, top: 12, width: 1, height: 40 }), false);
+  assert.equal(isCropViewport({ left: 10, top: 12, width: Number.NaN, height: 40 }), false);
 });

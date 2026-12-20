@@ -100,14 +100,19 @@ export function snapCropPositionToCenter(
 }
 
 
-export type CropSelection = {
+export type CropViewport = {
   left: number;
   top: number;
   width: number;
   height: number;
 };
 
-/** Builds an aspect-locked crop rectangle from pointer coordinates inside the preview frame. */
+export type CropSelection = CropViewport;
+export type CropSelectionHandle = "nw" | "ne" | "sw" | "se";
+
+export const MIN_CROP_VIEWPORT_PERCENT = 3;
+
+/** Build a free-ratio crop viewport from a drag inside the preview frame. */
 export function createCropSelection(
   startX: number,
   startY: number,
@@ -123,79 +128,77 @@ export function createCropSelection(
   const originY = clamp(startY, 0, frameHeight);
   const targetX = clamp(endX, 0, frameWidth);
   const targetY = clamp(endY, 0, frameHeight);
-  const deltaX = targetX - originX;
-  const deltaY = targetY - originY;
-  if (Math.abs(deltaX) < 2 && Math.abs(deltaY) < 2) return null;
+  const left = Math.min(originX, targetX) / frameWidth * 100;
+  const top = Math.min(originY, targetY) / frameHeight * 100;
+  const width = Math.abs(targetX - originX) / frameWidth * 100;
+  const height = Math.abs(targetY - originY) / frameHeight * 100;
+  if (width < MIN_CROP_VIEWPORT_PERCENT || height < MIN_CROP_VIEWPORT_PERCENT) return null;
+  return { left, top, width, height };
+}
 
-  const directionX = deltaX < 0 ? -1 : 1;
-  const directionY = deltaY < 0 ? -1 : 1;
-  const aspect = frameWidth / frameHeight;
-  const availableWidth = directionX > 0 ? frameWidth - originX : originX;
-  const availableHeight = directionY > 0 ? frameHeight - originY : originY;
-  const requestedWidth = Math.max(Math.abs(deltaX), Math.abs(deltaY) * aspect);
-  const width = Math.min(requestedWidth, availableWidth, availableHeight * aspect);
-  const height = width / aspect;
-  if (!Number.isFinite(width) || width < frameWidth * 0.1 || height < frameHeight * 0.1) return null;
-
-  const left = directionX > 0 ? originX : originX - width;
-  const top = directionY > 0 ? originY : originY - height;
+/** Move a crop viewport while keeping the full rectangle inside the canvas. */
+export function moveCropSelection(
+  selection: CropSelection,
+  deltaXPercent: number,
+  deltaYPercent: number,
+): CropSelection {
+  const width = clamp(selection.width, MIN_CROP_VIEWPORT_PERCENT, 100);
+  const height = clamp(selection.height, MIN_CROP_VIEWPORT_PERCENT, 100);
   return {
-    left: left / frameWidth * 100,
-    top: top / frameHeight * 100,
-    width: width / frameWidth * 100,
-    height: height / frameHeight * 100,
+    left: clamp(selection.left + deltaXPercent, 0, 100 - width),
+    top: clamp(selection.top + deltaYPercent, 0, 100 - height),
+    width,
+    height,
   };
 }
 
-/** Converts a preview selection to the existing saved/exportable crop transform. */
-export function getCropTransformFromSelection(
-  base: Partial<CropTransform>,
+/** Resize one of the four crop corners without changing the opposite corner. */
+export function resizeCropSelection(
   selection: CropSelection,
-  sourceDimensions?: { width: number; height: number },
-  frameAspect?: number,
-): CropTransform | null {
-  const values = [selection.left, selection.top, selection.width, selection.height];
-  if (!values.every(Number.isFinite)) return null;
-  const left = clamp(selection.left, 0, 100);
-  const top = clamp(selection.top, 0, 100);
-  const width = clamp(selection.width, 0, 100 - left);
-  const height = clamp(selection.height, 0, 100 - top);
-  if (width < 10 || height < 10 || Math.abs(width - height) > 1) return null;
+  handle: CropSelectionHandle,
+  deltaXPercent: number,
+  deltaYPercent: number,
+): CropSelection {
+  const minimum = MIN_CROP_VIEWPORT_PERCENT;
+  const right = selection.left + selection.width;
+  const bottom = selection.top + selection.height;
+  let left = selection.left;
+  let top = selection.top;
+  let nextRight = right;
+  let nextBottom = bottom;
 
-  // FFmpeg's position values describe the crop's top-left position in the
-  // available source overflow, not the crop's centre in the preview.
-  let sourceWidth = sourceDimensions?.width;
-  let sourceHeight = sourceDimensions?.height;
-  let aspect = frameAspect;
-  if (!Number.isFinite(sourceWidth) || !Number.isFinite(sourceHeight) || sourceWidth! <= 0 || sourceHeight! <= 0) {
-    sourceWidth = 100;
-    sourceHeight = 100;
-    aspect = 1;
+  if (handle.includes("w")) {
+    left = clamp(selection.left + deltaXPercent, 0, right - minimum);
+  } else {
+    nextRight = clamp(right + deltaXPercent, left + minimum, 100);
   }
-  if (!Number.isFinite(aspect) || aspect! <= 0) aspect = sourceWidth! / sourceHeight!;
+  if (handle.includes("n")) {
+    top = clamp(selection.top + deltaYPercent, 0, bottom - minimum);
+  } else {
+    nextBottom = clamp(bottom + deltaYPercent, top + minimum, 100);
+  }
 
-  const radians = ((base.rotation ?? 0) % 360) * Math.PI / 180;
-  const rotatedWidth = Math.abs(sourceWidth! * Math.cos(radians)) + Math.abs(sourceHeight! * Math.sin(radians));
-  const rotatedHeight = Math.abs(sourceHeight! * Math.cos(radians)) + Math.abs(sourceWidth! * Math.sin(radians));
-  const baseCropWidth = Math.min(rotatedWidth, rotatedHeight * aspect!);
-  const baseCropHeight = Math.min(rotatedHeight, rotatedWidth / aspect!);
-  const baseLeft = (rotatedWidth - baseCropWidth) / 2;
-  const baseTop = (rotatedHeight - baseCropHeight) / 2;
-  const selectedLeft = baseLeft + left / 100 * baseCropWidth;
-  const selectedTop = baseTop + top / 100 * baseCropHeight;
-  const selectedWidth = width / 100 * baseCropWidth;
-  const selectedHeight = height / 100 * baseCropHeight;
-  const availableX = rotatedWidth - selectedWidth;
-  const availableY = rotatedHeight - selectedHeight;
-  let positionX = availableX > 0.0001 ? selectedLeft / availableX * 100 : 50;
-  const positionY = availableY > 0.0001 ? selectedTop / availableY * 100 : 50;
-  if (base.mirrorHorizontal === true) positionX = 100 - positionX;
+  return {
+    left,
+    top,
+    width: nextRight - left,
+    height: nextBottom - top,
+  };
+}
 
-  return normalizeCropTransform({
-    ...base,
-    fitMode: "fill",
-    zoom: 100 / width,
-    positionX,
-    positionY,
-  });
+/** Validate persisted crop viewport geometry without modifying project data. */
+export function isCropViewport(value: unknown): value is CropViewport {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const viewport = value as Record<string, unknown>;
+  const left = viewport.left;
+  const top = viewport.top;
+  const width = viewport.width;
+  const height = viewport.height;
+  return (
+    typeof left === "number" && Number.isFinite(left) && left >= 0 && left <= 100 &&
+    typeof top === "number" && Number.isFinite(top) && top >= 0 && top <= 100 &&
+    typeof width === "number" && Number.isFinite(width) && width >= MIN_CROP_VIEWPORT_PERCENT && width <= 100 &&
+    typeof height === "number" && Number.isFinite(height) && height >= MIN_CROP_VIEWPORT_PERCENT && height <= 100 &&
+    left + width <= 100.001 && top + height <= 100.001
+  );
 }

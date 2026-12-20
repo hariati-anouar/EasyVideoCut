@@ -1,4 +1,4 @@
-import type { CropTransform } from "./crop.ts";
+import type { CropTransform, CropViewport } from "./crop.ts";
 import type { ClipEffect } from "./effects.ts";
 import { MIN_CAPTION_DURATION_SECONDS, type CaptionCue } from "./captions.ts";
 
@@ -66,6 +66,8 @@ export interface TimelineClip {
   /** Optional transition from this clip to the next clip on the same track. */
   transitionOut?: ClipTransition;
   crop?: CropTransform;
+  /** Optional transparent viewport mask for picture-in-picture style cropping. */
+  cropMask?: CropViewport;
   overlay?: ImageOverlayTransform;
   /** Visual effects applied to this clip in preview and video export. */
   effects?: ClipEffect[];

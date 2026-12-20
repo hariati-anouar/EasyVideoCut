@@ -72,6 +72,8 @@ pub struct SegmentExport {
     pub mirror_horizontal: bool,
     pub position_x: f64,
     pub position_y: f64,
+    #[serde(default)]
+    pub crop_mask: Option<CropMaskExport>,
     pub overlay_scale: f64,
     pub overlay_position_x: f64,
     pub overlay_position_y: f64,
@@ -81,6 +83,15 @@ pub struct SegmentExport {
     pub overlay_offset_y: f64,
     #[serde(default)]
     pub effects: Vec<EffectExport>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CropMaskExport {
+    pub left: f64,
+    pub top: f64,
+    pub width: f64,
+    pub height: f64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -969,6 +980,17 @@ fn validate_request(request: &ExportRequest) -> Result<(), String> {
         if !clip.rotation_degrees.is_finite() || !(0.0..360.0).contains(&clip.rotation_degrees) {
             return Err("Rotation must be between 0 and 359.99 degrees.".to_string());
         }
+        if let Some(mask) = &clip.crop_mask {
+            if !mask.left.is_finite() || !(0.0..=100.0).contains(&mask.left)
+                || !mask.top.is_finite() || !(0.0..=100.0).contains(&mask.top)
+                || !mask.width.is_finite() || !(3.0..=100.0).contains(&mask.width)
+                || !mask.height.is_finite() || !(3.0..=100.0).contains(&mask.height)
+                || mask.left + mask.width > 100.001
+                || mask.top + mask.height > 100.001
+            {
+                return Err("A crop window must remain inside the video frame.".to_string());
+            }
+        }
         if !clip.position_x.is_finite()
             || !clip.position_y.is_finite()
             || !(0.0..=100.0).contains(&clip.position_x)
@@ -1677,7 +1699,33 @@ fn build_video_filter(segment: &SegmentExport, width: u32, height: u32) -> Strin
     }
     filters.push("setsar=1".to_string());
     filters.extend(build_clip_effect_filters(&segment.effects));
+    if let Some(mask) = &segment.crop_mask {
+        filters.push(build_crop_mask_filter(mask, width, height));
+    }
     filters.join(",")
+}
+
+fn build_crop_mask_filter(mask: &CropMaskExport, width: u32, height: u32) -> String {
+    // Work in final canvas coordinates: crop to the selected viewport, then
+    // pad back to the full canvas using transparent pixels for lower tracks.
+    let width = width.max(2) & !1;
+    let height = height.max(2) & !1;
+    let left = mask.left.clamp(0.0, 100.0);
+    let top = mask.top.clamp(0.0, 100.0);
+    let viewport_width = mask.width.clamp(3.0, 100.0);
+    let viewport_height = mask.height.clamp(3.0, 100.0);
+    let x = (((f64::from(width) * left / 100.0).floor() as u32) & !1).min(width - 2);
+    let y = (((f64::from(height) * top / 100.0).floor() as u32) & !1).min(height - 2);
+    let max_width = width - x;
+    let max_height = height - y;
+    let crop_width = (((f64::from(width) * viewport_width / 100.0).round() as u32).max(2) & !1)
+        .min(max_width);
+    let crop_height = (((f64::from(height) * viewport_height / 100.0).round() as u32).max(2) & !1)
+        .min(max_height);
+
+    format!(
+        "format=rgba,crop={crop_width}:{crop_height}:{x}:{y},pad={width}:{height}:{x}:{y}:color=black@0.0,format=rgba"
+    )
 }
 
 fn build_image_overlay_filter(segment: &SegmentExport, width: u32, height: u32) -> String {
@@ -1777,6 +1825,7 @@ mod tests {
             overlay_position_y: 50.0,
             overlay_offset_x: 0.0,
             overlay_offset_y: 0.0,
+            crop_mask: None,
 
             effects: Vec::new(),
         }
@@ -2280,6 +2329,7 @@ mod rotation_filter_tests {
             overlay_position_y: 50.0,
             overlay_offset_x: 0.0,
             overlay_offset_y: 0.0,
+            crop_mask: None,
 
             effects: Vec::new(),
         }
@@ -2297,6 +2347,22 @@ mod rotation_filter_tests {
         assert!(filter.contains("eq=brightness=0.1400"));
         assert!(filter.contains("hue=s=0.0000"));
         assert!(filter.contains("colorbalance=rs=0.0810"));
+    }
+
+    #[test]
+    fn crops_a_video_layer_to_a_transparent_viewport_for_lower_tracks() {
+        let mut value = segment();
+        value.crop_mask = Some(CropMaskExport {
+            left: 25.0,
+            top: 25.0,
+            width: 50.0,
+            height: 50.0,
+        });
+
+        let filter = build_video_filter(&value, 1920, 1080);
+        assert!(filter.contains(
+            "format=rgba,crop=960:540:480:270,pad=1920:1080:480:270:color=black@0.0,format=rgba"
+        ));
     }
 
     #[test]
@@ -2361,6 +2427,7 @@ mod rotation_filter_tests {
             overlay_position_y: 50.0,
             overlay_offset_x: 0.0,
             overlay_offset_y: 0.0,
+            crop_mask: None,
 
             effects: Vec::new(),
         };
@@ -2401,6 +2468,7 @@ mod rotation_filter_tests {
             overlay_position_y: 50.0,
             overlay_offset_x: 0.0,
             overlay_offset_y: 0.0,
+            crop_mask: None,
 
             effects: Vec::new(),
         };
@@ -2464,6 +2532,7 @@ mod rotation_filter_tests {
             overlay_position_y: 50.0,
             overlay_offset_x: 0.0,
             overlay_offset_y: 0.0,
+            crop_mask: None,
 
             effects: Vec::new(),
         };
@@ -2515,6 +2584,7 @@ mod xfade_transition_tests {
             overlay_position_y: 50.0,
             overlay_offset_x: 0.0,
             overlay_offset_y: 0.0,
+            crop_mask: None,
 
             effects: Vec::new(),
         }

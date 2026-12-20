@@ -81,9 +81,12 @@ import {
   normalizeCropTransform,
   snapCropPositionToCenter,
   createCropSelection,
-  getCropTransformFromSelection,
+  moveCropSelection,
+  resizeCropSelection,
   type CropSelection,
+  type CropSelectionHandle,
   type CropTransform,
+  type CropViewport,
 } from "./core/crop";
 import {
   getExportDimensions,
@@ -229,7 +232,9 @@ type PreviewTransformDraft = {
 type PreviewTransformDrag = {
   clipId: string;
   mediaKind: MediaKind;
-  mode: "move" | "resize" | "rotate" | "crop";
+  mode: "move" | "resize" | "rotate" | "crop" | "crop-move" | "crop-resize";
+  cropHandle?: CropSelectionHandle;
+  initialCropSelection?: CropSelection | null;
   startX: number;
   startY: number;
   startFrameX: number;
@@ -951,15 +956,7 @@ export default function App() {
       tracks.find((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.visible !== false) ?? null
     : null;
   const selectedPreviewCrop = selectedPreviewClip
-    ? transformTab === "crop"
-      ? normalizeCropTransform({
-        ...(selectedPreviewClip.crop ?? DEFAULT_CROP_TRANSFORM),
-        fitMode: "fill",
-        zoom: 1,
-        positionX: 50,
-        positionY: 50,
-      })
-      : (previewTransformDraft?.clipId === selectedPreviewClip.id ? previewTransformDraft.crop : selectedPreviewClip.crop ?? DEFAULT_CROP_TRANSFORM)
+    ? (previewTransformDraft?.clipId === selectedPreviewClip.id ? previewTransformDraft.crop : selectedPreviewClip.crop ?? DEFAULT_CROP_TRANSFORM)
     : DEFAULT_CROP_TRANSFORM;
   const selectedPreviewOverlay = selectedPreviewClip
     ? (previewTransformDraft?.clipId === selectedPreviewClip.id ? previewTransformDraft.overlay : selectedPreviewClip.overlay ?? DEFAULT_IMAGE_OVERLAY)
@@ -1573,24 +1570,46 @@ export default function App() {
       setMessage("Draw a crop frame around the area you want to keep first.");
       return;
     }
-    const frameBounds = previewFrameRef.current?.getBoundingClientRect();
-    const nextCrop = getCropTransformFromSelection(
-      clip.crop ?? DEFAULT_CROP_TRANSFORM,
-      selection,
-      { width: source.width, height: source.height },
-      frameBounds && frameBounds.height > 0 ? frameBounds.width / frameBounds.height : undefined,
-    );
-    if (!nextCrop) {
-      setMessage("Make the crop frame larger. The minimum supported crop is 10% of the preview.");
-      return;
-    }
+    const cropMask: CropViewport = {
+      left: selection.left,
+      top: selection.top,
+      width: selection.width,
+      height: selection.height,
+    };
     commitClips(clipsRef.current.map((item) => item.id === clip.id
-      ? { ...item, crop: nextCrop }
+      ? { ...item, cropMask }
       : item));
     setCropSelectionRect(null);
     setPreviewTransformDraft(null);
     setTransformTab("resize");
-    setMessage("Crop applied. The selected area now fills the video frame.");
+    setMessage("Crop applied. The video is now visible only inside the selected window; lower tracks remain visible outside it.");
+  }
+
+  function removeSelectedCropMask() {
+    if (!selectedClip || !selectedClip.cropMask) return;
+    commitClips(clipsRef.current.map((item) => {
+      if (item.id !== selectedClip.id) return item;
+      const next = { ...item };
+      delete next.cropMask;
+      return next;
+    }));
+    setCropSelectionRect(null);
+    setTransformTab("resize");
+    setMessage("Crop window removed. The full video layer is visible again.");
+  }
+
+  function activateCropTool() {
+    if (!selectedClip || selectedClipKind !== "video") return;
+    setTransformTab("crop");
+    setWorkspaceTab("media");
+    setPreviewTransformDraft(null);
+    setPlaying(false);
+    setCropSelectionRect(selectedClip.cropMask
+      ? { ...selectedClip.cropMask, clipId: selectedClip.id }
+      : null);
+    if (playhead < selectedClip.timelineStart || playhead >= getClipEnd(selectedClip)) {
+      setPlayhead(selectedClip.timelineStart);
+    }
   }
 
   function updateResize(percent: number) {
@@ -3113,7 +3132,8 @@ export default function App() {
   function beginPreviewTransform(
     event: ReactPointerEvent<HTMLElement>,
     clip: TimelineClip,
-    mode: "move" | "resize" | "rotate" | "crop",
+    mode: "move" | "resize" | "rotate" | "crop" | "crop-move" | "crop-resize",
+    cropHandle?: CropSelectionHandle,
   ) {
     if (event.button !== 0) return;
     const frame = previewFrameRef.current;
@@ -3131,10 +3151,17 @@ export default function App() {
     const startAngle = Math.atan2(event.clientY - centerY, event.clientX - centerX) * 180 / Math.PI;
     const startFrameX = Math.max(0, Math.min(frameBounds.width, event.clientX - frameBounds.left));
     const startFrameY = Math.max(0, Math.min(frameBounds.height, event.clientY - frameBounds.top));
+    const initialCropSelection = mode === "crop-move" || mode === "crop-resize"
+      ? (cropSelectionRect?.clipId === clip.id
+        ? { left: cropSelectionRect.left, top: cropSelectionRect.top, width: cropSelectionRect.width, height: cropSelectionRect.height }
+        : clip.cropMask ?? null)
+      : null;
     previewDragRef.current = {
       clipId: clip.id,
       mediaKind,
       mode,
+      cropHandle,
+      initialCropSelection,
       startX: event.clientX,
       startY: event.clientY,
       startFrameX,
@@ -3156,6 +3183,8 @@ export default function App() {
     if (mode === "crop") {
       setCropSelectionRect(null);
       setPreviewTransformDraft(null);
+    } else if (mode === "crop-move" || mode === "crop-resize") {
+      setPreviewTransformDraft(null);
     } else {
       setPreviewTransformDraft({
         clipId: clip.id,
@@ -3172,22 +3201,34 @@ export default function App() {
     if (!drag || drag.clipId !== clip.id) return;
     const deltaX = event.clientX - drag.startX;
     const deltaY = event.clientY - drag.startY;
-    if (drag.mode === "crop") {
+    if (drag.mode === "crop" || drag.mode === "crop-move" || drag.mode === "crop-resize") {
       const frame = previewFrameRef.current;
       if (!frame) return;
       const bounds = frame.getBoundingClientRect();
-      const endX = Math.max(0, Math.min(bounds.width, event.clientX - bounds.left));
-      const endY = Math.max(0, Math.min(bounds.height, event.clientY - bounds.top));
-      const selection = createCropSelection(
-        drag.startFrameX,
-        drag.startFrameY,
-        endX,
-        endY,
-        bounds.width,
-        bounds.height,
-      );
-      drag.moved = selection !== null;
-      setCropSelectionRect(selection ? { ...selection, clipId: clip.id } : null);
+      if (drag.mode === "crop") {
+        const endX = Math.max(0, Math.min(bounds.width, event.clientX - bounds.left));
+        const endY = Math.max(0, Math.min(bounds.height, event.clientY - bounds.top));
+        const selection = createCropSelection(
+          drag.startFrameX,
+          drag.startFrameY,
+          endX,
+          endY,
+          bounds.width,
+          bounds.height,
+        );
+        drag.moved = selection !== null;
+        setCropSelectionRect(selection ? { ...selection, clipId: clip.id } : null);
+        return;
+      }
+      const initial = drag.initialCropSelection;
+      if (!initial) return;
+      const deltaX = (event.clientX - drag.startX) / Math.max(1, bounds.width) * 100;
+      const deltaY = (event.clientY - drag.startY) / Math.max(1, bounds.height) * 100;
+      const selection = drag.mode === "crop-move"
+        ? moveCropSelection(initial, deltaX, deltaY)
+        : resizeCropSelection(initial, drag.cropHandle ?? "se", deltaX, deltaY);
+      drag.moved = Math.abs(deltaX) > 0 || Math.abs(deltaY) > 0;
+      setCropSelectionRect({ ...selection, clipId: clip.id });
       return;
     }
     if (!drag.moved && Math.abs(deltaX) < 2 && Math.abs(deltaY) < 2) return;
@@ -3276,7 +3317,7 @@ export default function App() {
   function finishPreviewTransform(event: ReactPointerEvent<HTMLElement>, clip: TimelineClip) {
     const drag = previewDragRef.current;
     if (!drag || drag.clipId !== clip.id) return;
-    if (drag.mode === "crop") {
+    if (drag.mode === "crop" || drag.mode === "crop-move" || drag.mode === "crop-resize") {
       previewDragRef.current = null;
       if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
       return;
@@ -4509,6 +4550,7 @@ export default function App() {
               mirrorHorizontal: clip.crop?.mirrorHorizontal ?? false,
               positionX: clip.crop?.positionX ?? 50,
               positionY: clip.crop?.positionY ?? 50,
+              cropMask: clip.cropMask ?? null,
               overlayScale: clip.overlay?.scale ?? DEFAULT_IMAGE_OVERLAY.scale,
               overlayPositionX: clip.overlay?.positionX ?? DEFAULT_IMAGE_OVERLAY.positionX,
               overlayPositionY: clip.overlay?.positionY ?? DEFAULT_IMAGE_OVERLAY.positionY,
@@ -4938,15 +4980,7 @@ export default function App() {
                 const storedClipCrop = previewTransformDraft?.clipId === clip.id
                   ? previewTransformDraft.crop
                   : clip.crop ?? DEFAULT_CROP_TRANSFORM;
-                const clipCrop = transformTab === "crop" && selectedClipId === clip.id && clipKind === "video"
-                  ? normalizeCropTransform({
-                    ...storedClipCrop,
-                    fitMode: "fill",
-                    zoom: 1,
-                    positionX: 50,
-                    positionY: 50,
-                  })
-                  : storedClipCrop;
+                const clipCrop = storedClipCrop;
                 const trackOrder = orderedTracks.findIndex((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
                 const activeTransitions = transitionTimelinePreview ?? transitions;
                 const transitionPreview = getTimelineTransitionPreviewState(activeTransitions, clip.id, playhead);
@@ -4995,78 +5029,88 @@ export default function App() {
                   />;
                 }
                 const isMaster = masterVideoClip?.id === clip.id;
-                return <video
-                  key={getClipPreviewPlayerKey(clip, clips, transitionTimelinePreview ?? transitions)}
-                  className={`preview-layer ${selectedClipId === clip.id ? "transformable" : ""}`}
-                  ref={(element) => {
-                    if (element) videoRefs.current.set(clip.id, element);
-                    else videoRefs.current.delete(clip.id);
-                  }}
-                  src={item.url}
-                  muted={clip.audioEnabled === false || clip.audioMuted === true || tracks.find((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.audioEnabled === false || !isClipAudibleAtTime(clip, playhead)}
-                  playsInline
-                  preload="auto"
+                const previewVideoKey = getClipPreviewPlayerKey(clip, clips, transitionTimelinePreview ?? transitions);
+                const cropMask = clip.cropMask;
+                const cropMaskClipPath = cropMask
+                  ? `inset(${cropMask.top}% ${Math.max(0, 100 - cropMask.left - cropMask.width)}% ${Math.max(0, 100 - cropMask.top - cropMask.height)}% ${cropMask.left}%)`
+                  : undefined;
+                return <div
+                  key={previewVideoKey}
+                  className="preview-video-mask"
                   style={{
                     zIndex: getTimelinePreviewLayerZIndex(orderedTracks.length, trackOrder, transitionPreview?.role === "incoming"),
-                     display: isTrackVisible(clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) ? undefined : "none",
-                    objectFit: clipCrop.fitMode === "fit" ? "contain" : "cover",
-                    objectPosition: getCropObjectPosition(clipCrop),
-                    filter: getClipEffectsCssFilter(clip.effects),
-                    transform: transitionLayerStyle.transform ?? getCropCssTransform(clipCrop),
-                    clipPath: transitionLayerStyle.clipPath,
-                      maskImage: transitionLayerStyle.maskImage,
-                      WebkitMaskImage: transitionLayerStyle.WebkitMaskImage,
-                    opacity: isUpcomingPreviewClip || dipBlackHold === "incoming" ? 0 : transitionLayerStyle.opacity,
+                    display: isTrackVisible(clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) ? undefined : "none",
+                    clipPath: cropMaskClipPath,
                     pointerEvents: isUpcomingPreviewClip ? "none" : undefined,
                   }}
-                  onPointerDown={(event) => beginPreviewTransform(
-                    event,
-                    clip,
-                    transformTab === "crop" && selectedClipId === clip.id ? "crop" : "move",
-                  )}
-                  onPointerMove={(event) => movePreviewTransform(event, clip)}
-                  onPointerUp={(event) => finishPreviewTransform(event, clip)}
-                  onPointerCancel={(event) => finishPreviewTransform(event, clip)}
-                  onClick={() => { setSelectedClipId(clip.id);
-    setSelectedTransitionId(null); setSelectedClipIds([clip.id]); setSelectedCaptionId(null); setSelectedCaptionIds([]); }}
-                  onLoadStart={() => markVisualClipReady(clip.id, false)}
-                  onLoadedData={() => markVisualClipReady(clip.id, true)}
-                  onError={() => markVisualClipReady(clip.id, false)}
-                  onLoadedMetadata={(event) => {
-                    event.currentTarget.volume = Math.max(0, Math.min(1, (clip.audioVolume ?? 100) / 100)) *
-                      getClipAudioFadeGain(clip, playhead - clip.timelineStart);
-                    const activeTransitions = transitionTimelinePreview ?? transitionsRef.current;
-                    const activeTransition = getTimelineTransitionPreviewState(activeTransitions, clip.id, playhead);
-                    const isUpcoming = playhead < clip.timelineStart - 0.001 && activeTransition === null;
-                    const dipBlackHold = getTimelineDipBlackHoldState(clip, activeTransitions, playhead);
-                    const holdTransitionFrame = dipBlackHold !== null || isTransitionSourceExhausted(clip, activeTransitions, playhead, item.durationSeconds);
-                    const target = isUpcoming
-                      ? clip.sourceStart
-                      : dipBlackHold === "outgoing"
-                        ? Math.max(clip.sourceStart, clip.sourceEnd - 0.001)
-                        : getTimelineTransitionSourceTime(clip, activeTransitions, playhead, item.durationSeconds);
-                    try { event.currentTarget.currentTime = target; } catch { /* wait for metadata */ }
-                    if (isUpcoming) {
-                      event.currentTarget.pause();
-                      return;
-                    }
-                    if (holdTransitionFrame) {
-                      heldTransitionClipIdsRef.current.add(clip.id);
-                      event.currentTarget.pause();
-                    } else if (playing) {
-                      void event.currentTarget.play().catch(() => setPlaying(false));
-                    }
-                  }}
-                  onTimeUpdate={(event) => handleClipTimeUpdate(clip, event.currentTarget.currentTime, isMaster)}
-                  onEnded={() => {
-                    if (!isMaster) return;
-                    const next = clipsRef.current
-                      .filter((candidate) => (candidate.trackId ?? DEFAULT_VIDEO_TRACK_ID) === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) && candidate.timelineStart >= getClipEnd(clip))
-                      .sort((a, b) => a.timelineStart - b.timelineStart)[0];
-                    if (next) setPlayhead(next.timelineStart);
-                    else setPlaying(false);
-                  }}
-                />;
+                >
+                  <video
+                    className={`preview-layer ${selectedClipId === clip.id ? "transformable" : ""}`}
+                    ref={(element) => {
+                      if (element) videoRefs.current.set(clip.id, element);
+                      else videoRefs.current.delete(clip.id);
+                    }}
+                    src={item.url}
+                    muted={clip.audioEnabled === false || clip.audioMuted === true || tracks.find((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.audioEnabled === false || !isClipAudibleAtTime(clip, playhead)}
+                    playsInline
+                    preload="auto"
+                    style={{
+                      zIndex: 0,
+                      objectFit: clipCrop.fitMode === "fit" ? "contain" : "cover",
+                      objectPosition: getCropObjectPosition(clipCrop),
+                      filter: getClipEffectsCssFilter(clip.effects),
+                      transform: transitionLayerStyle.transform ?? getCropCssTransform(clipCrop),
+                      clipPath: transitionLayerStyle.clipPath,
+                      maskImage: transitionLayerStyle.maskImage,
+                      WebkitMaskImage: transitionLayerStyle.WebkitMaskImage,
+                      opacity: isUpcomingPreviewClip || dipBlackHold === "incoming" ? 0 : transitionLayerStyle.opacity,
+                      pointerEvents: isUpcomingPreviewClip ? "none" : undefined,
+                    }}
+                    onPointerDown={(event) => beginPreviewTransform(event, clip, "move")}
+                    onPointerMove={(event) => movePreviewTransform(event, clip)}
+                    onPointerUp={(event) => finishPreviewTransform(event, clip)}
+                    onPointerCancel={(event) => finishPreviewTransform(event, clip)}
+                    onClick={() => { setSelectedClipId(clip.id);
+      setSelectedTransitionId(null); setSelectedClipIds([clip.id]); setSelectedCaptionId(null); setSelectedCaptionIds([]); }}
+                    onLoadStart={() => markVisualClipReady(clip.id, false)}
+                    onLoadedData={() => markVisualClipReady(clip.id, true)}
+                    onError={() => markVisualClipReady(clip.id, false)}
+                    onLoadedMetadata={(event) => {
+                      event.currentTarget.volume = Math.max(0, Math.min(1, (clip.audioVolume ?? 100) / 100)) *
+                        getClipAudioFadeGain(clip, playhead - clip.timelineStart);
+                      const activeTransitions = transitionTimelinePreview ?? transitionsRef.current;
+                      const activeTransition = getTimelineTransitionPreviewState(activeTransitions, clip.id, playhead);
+                      const isUpcoming = playhead < clip.timelineStart - 0.001 && activeTransition === null;
+                      const dipBlackHold = getTimelineDipBlackHoldState(clip, activeTransitions, playhead);
+                      const holdTransitionFrame = dipBlackHold !== null || isTransitionSourceExhausted(clip, activeTransitions, playhead, item.durationSeconds);
+                      const target = isUpcoming
+                        ? clip.sourceStart
+                        : dipBlackHold === "outgoing"
+                          ? Math.max(clip.sourceStart, clip.sourceEnd - 0.001)
+                          : getTimelineTransitionSourceTime(clip, activeTransitions, playhead, item.durationSeconds);
+                      try { event.currentTarget.currentTime = target; } catch { /* wait for metadata */ }
+                      if (isUpcoming) {
+                        event.currentTarget.pause();
+                        return;
+                      }
+                      if (holdTransitionFrame) {
+                        heldTransitionClipIdsRef.current.add(clip.id);
+                        event.currentTarget.pause();
+                      } else if (playing) {
+                        void event.currentTarget.play().catch(() => setPlaying(false));
+                      }
+                    }}
+                    onTimeUpdate={(event) => handleClipTimeUpdate(clip, event.currentTarget.currentTime, isMaster)}
+                    onEnded={() => {
+                      if (!isMaster) return;
+                      const next = clipsRef.current
+                        .filter((candidate) => (candidate.trackId ?? DEFAULT_VIDEO_TRACK_ID) === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) && candidate.timelineStart >= getClipEnd(clip))
+                        .sort((a, b) => a.timelineStart - b.timelineStart)[0];
+                      if (next) setPlayhead(next.timelineStart);
+                      else setPlaying(false);
+                    }}
+                  />
+                </div>;
               }) : <div className="preview-empty">
                 <div className="preview-icon">▶</div><strong>Your preview</strong>
                 <span>Choose a video, image, or audio item in Media to add it to your timeline.</span>
@@ -5168,7 +5212,7 @@ export default function App() {
                   onPointerDown={(event) => beginPreviewTransform(event, selectedPreviewClip, "rotate")}
                   onPointerMove={(event) => movePreviewTransform(event, selectedPreviewClip)}
                   onPointerUp={(event) => finishPreviewTransform(event, selectedPreviewClip)}
-                  onPointerCancel={(event) => finishPreviewTransform(event, selectedPreviewClip)}>↻</button>
+                  onPointerCancel={(event) => finishPreviewTransform(event, selectedPreviewClip)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5" /><path d="M20 12a8 8 0 1 0 1.2 5" /></svg></button>
               </div>}
               {selectedPreviewClip && selectedClipKind === "video" && <div
                 className={`preview-selection video-selection ${transformTab === "crop" ? "crop-selecting" : ""}`}
@@ -5188,7 +5232,7 @@ export default function App() {
                   onPointerDown={(event) => beginPreviewTransform(event, selectedPreviewClip, "rotate")}
                   onPointerMove={(event) => movePreviewTransform(event, selectedPreviewClip)}
                   onPointerUp={(event) => finishPreviewTransform(event, selectedPreviewClip)}
-                  onPointerCancel={(event) => finishPreviewTransform(event, selectedPreviewClip)}>↻</button>
+                  onPointerCancel={(event) => finishPreviewTransform(event, selectedPreviewClip)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5" /><path d="M20 12a8 8 0 1 0 1.2 5" /></svg></button>
               </div>}
               {selectedPreviewClip && previewTransformDraft?.clipId === selectedPreviewClip.id &&
                 (previewTransformDraft.guides.x || previewTransformDraft.guides.y) && <div className="preview-center-guides" aria-hidden="true">
@@ -5196,7 +5240,15 @@ export default function App() {
                   {previewTransformDraft.guides.y && <span className="preview-center-guide horizontal" />}
                   {previewTransformDraft.guides.x && previewTransformDraft.guides.y && <span className="preview-center-point" />}
                 </div>}
-              {transformTab === "crop" && selectedPreviewClip && selectedClipKind === "video" && <div className="crop-selection-overlay" aria-hidden="true">
+              {transformTab === "crop" && selectedPreviewClip && selectedClipKind === "video" && <div
+                className="crop-selection-overlay"
+                onPointerDown={(event) => {
+                  if (event.target === event.currentTarget) beginPreviewTransform(event, selectedPreviewClip, "crop");
+                }}
+                onPointerMove={(event) => movePreviewTransform(event, selectedPreviewClip)}
+                onPointerUp={(event) => finishPreviewTransform(event, selectedPreviewClip)}
+                onPointerCancel={(event) => finishPreviewTransform(event, selectedPreviewClip)}
+              >
                 {cropSelectionRect?.clipId === selectedPreviewClip.id ? <div
                   className="crop-selection-window"
                   style={{
@@ -5205,7 +5257,17 @@ export default function App() {
                     width: `${cropSelectionRect.width}%`,
                     height: `${cropSelectionRect.height}%`,
                   }}
-                /> : <div className="crop-selection-hint">Drag to frame the area you want to keep</div>}
+                  onPointerDown={(event) => beginPreviewTransform(event, selectedPreviewClip, "crop-move")}
+                >
+                  <button type="button" className="crop-selection-handle nw" aria-label="Resize crop from top left"
+                    onPointerDown={(event) => beginPreviewTransform(event, selectedPreviewClip, "crop-resize", "nw")} />
+                  <button type="button" className="crop-selection-handle ne" aria-label="Resize crop from top right"
+                    onPointerDown={(event) => beginPreviewTransform(event, selectedPreviewClip, "crop-resize", "ne")} />
+                  <button type="button" className="crop-selection-handle sw" aria-label="Resize crop from bottom left"
+                    onPointerDown={(event) => beginPreviewTransform(event, selectedPreviewClip, "crop-resize", "sw")} />
+                  <button type="button" className="crop-selection-handle se" aria-label="Resize crop from bottom right"
+                    onPointerDown={(event) => beginPreviewTransform(event, selectedPreviewClip, "crop-resize", "se")} />
+                </div> : <div className="crop-selection-hint">Drag anywhere to draw a crop window</div>}
               </div>}
               {activeAudioClips.map((clip) => {
                 const item = media.find((source) => source.id === clip.mediaId);
@@ -5453,7 +5515,7 @@ export default function App() {
               <div className="inspector-label">FRAME TRANSFORM</div>
               <div className="inspector-tabs">
                 <button type="button" className={transformTab === "resize" ? "selected" : ""} onClick={() => setTransformTab("resize")}>Resize</button>
-                <button type="button" className={transformTab === "crop" ? "selected" : ""} onClick={() => { setTransformTab("crop"); setCropSelectionRect(null); }}>Crop</button>
+                <button type="button" className={transformTab === "crop" ? "selected" : ""} onClick={activateCropTool}>Crop</button>
               </div>
               {transformTab === "resize" ? <>
                 <div className="range-control frame-size-control">
@@ -5496,14 +5558,15 @@ export default function App() {
                 <p className="control-hint">100% snaps back to Fit. Below 100% makes the frame smaller; above 100% enlarges and crops it, up to 1000%.</p>
               </> : <>
                 <div className="crop-tool-instructions">
-                  <strong>Frame the part you want to keep</strong>
-                  <span>Drag a rectangle around the subject in the preview. The frame keeps the canvas ratio.</span>
+                  <strong>Crop window</strong>
+                  <span>Draw a free-size window. Drag inside it to move, or pull a corner to resize it.</span>
                 </div>
                 <div className="crop-tool-actions">
                   <button type="button" className="crop-apply-button" disabled={!cropSelectionRect || cropSelectionRect.clipId !== selectedClipId} onClick={applyCropSelection}>Apply crop <kbd>Enter</kbd></button>
-                  <button type="button" disabled={!cropSelectionRect} onClick={() => setCropSelectionRect(null)}>Clear</button>
+                  <button type="button" disabled={!cropSelectionRect} onClick={() => setCropSelectionRect(null)}>Clear selection</button>
                 </div>
-                <p className="control-hint">Press Enter to apply the crop, or Esc to clear the selection. The result is saved with the project and used when exporting.</p>
+                {selectedClip.cropMask && <button type="button" className="crop-remove-button" onClick={removeSelectedCropMask}>Remove applied crop</button>}
+                <p className="control-hint">Only the video inside this window remains visible. Other layers show through outside it. Press Enter to apply, or Esc to clear the temporary frame.</p>
               </>}
             </div>}
             {selectedClipKind !== "audio" && <div className="inspector-section">
@@ -5551,24 +5614,16 @@ export default function App() {
               <button
                 type="button"
                 className={transformTab === "crop" ? "transform-action tool-action active" : "transform-action tool-action"}
-                onClick={() => {
-                  setTransformTab("crop");
-                  setCropSelectionRect(null);
-                  setPreviewTransformDraft(null);
-                  setWorkspaceTab("media");
-                  setPlaying(false);
-                  if (selectedClip && (playhead < selectedClip.timelineStart || playhead >= getClipEnd(selectedClip))) {
-                    setPlayhead(selectedClip.timelineStart);
-                  }
-                }}
+                onClick={activateCropTool}
                 disabled={selectedClipKind !== "video"}
                 title="Draw a crop frame around the area to keep"
                 aria-label="Crop selected video"
                 aria-pressed={transformTab === "crop"}
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M7 3v12a3 3 0 0 0 3 3h11" />
-                  <path d="M3 7h12a3 3 0 0 1 3 3v11" />
+                  <path d="M5 8V5a1 1 0 0 1 1-1h3M15 4h3a1 1 0 0 1 1 1v3" />
+                  <path d="M19 16v3a1 1 0 0 1-1 1h-3M9 20H6a1 1 0 0 1-1-1v-3" />
+                  <path d="M8 8h8v8H8z" />
                 </svg>
               </button>
               <button
@@ -5586,8 +5641,7 @@ export default function App() {
                 aria-pressed={transformTab === "resize"}
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M7 3H3v4M17 3h4v4M21 17v4h-4M7 21H3v-4" />
-                  <path d="M8 8l-5-5m13 13 5 5" />
+                  <path d="M8 3H3v5M3 3l7 7M16 21h5v-5m0 5-7-7" />
                 </svg>
               </button>
               <span className="toolbar-separator" aria-hidden="true" />
@@ -5602,8 +5656,8 @@ export default function App() {
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M12 3v18" />
-                  <path d="M4 7h6v10H4z" />
-                  <path d="M20 7h-6v10h6z" />
+                  <path d="M9 7H4v10h5zM15 7h5v10h-5z" />
+                  <path d="M2.5 12h5m-2-2 2 2-2 2M21.5 12h-5m2-2-2 2 2 2" />
                 </svg>
               </button>
               <button
@@ -5615,8 +5669,8 @@ export default function App() {
                 aria-label="Rotate selected clips 90 degrees clockwise"
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M20 11a8 8 0 1 0 1.1 4.5" />
-                  <path d="M20 4v7h-7" />
+                  <path d="M20 7v5h-5" />
+                  <path d="M20 12a8 8 0 1 0 1.2 5" />
                 </svg>
               </button>
               <button
