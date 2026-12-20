@@ -58,6 +58,10 @@ pub struct SegmentExport {
     pub audio_enabled: bool,
     #[serde(default = "default_audio_volume")]
     pub audio_volume: f64,
+    #[serde(default = "default_audio_fade_seconds")]
+    pub audio_fade_in_seconds: f64,
+    #[serde(default = "default_audio_fade_seconds")]
+    pub audio_fade_out_seconds: f64,
     pub source_start: f64,
     pub source_end: f64,
     pub timeline_start: f64,
@@ -138,6 +142,9 @@ fn default_audio_enabled() -> bool {
 }
 fn default_audio_volume() -> f64 {
     100.0
+}
+fn default_audio_fade_seconds() -> f64 {
+    0.0
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -409,12 +416,22 @@ pub fn audio_waveform(path: &str, bars: usize) -> Result<Vec<f32>, String> {
 
     let requested_bars = bars.clamp(64, 1200);
     let samples_per_bar = (samples.len() + requested_bars - 1) / requested_bars;
-    Ok(samples.chunks(samples_per_bar).map(|chunk| {
+    let mut peaks: Vec<f32> = samples.chunks(samples_per_bar).map(|chunk| {
         chunk.iter()
             .map(|sample| sample.unsigned_abs())
             .max()
             .unwrap_or(0) as f32 / 32768.0
-    }).collect())
+    }).collect();
+
+    // Normalise each source to its own peak so quiet video audio is still visible.
+    // Per-clip gain is applied separately by the timeline's movable volume line.
+    let source_peak = peaks.iter().copied().fold(0.0_f32, f32::max);
+    if source_peak > 0.001 {
+        for peak in &mut peaks {
+            *peak = (*peak / source_peak).clamp(0.0, 1.0);
+        }
+    }
+    Ok(peaks)
 }
 
 pub fn export_timeline<F>(
@@ -936,6 +953,13 @@ fn validate_request(request: &ExportRequest) -> Result<(), String> {
         }
         if !clip.audio_volume.is_finite() || !(0.0..=200.0).contains(&clip.audio_volume) {
             return Err("Clip audio volume must be between 0 and 200 percent.".to_string());
+        }
+        if !clip.audio_fade_in_seconds.is_finite()
+            || !(0.0..=5.0).contains(&clip.audio_fade_in_seconds)
+            || !clip.audio_fade_out_seconds.is_finite()
+            || !(0.0..=5.0).contains(&clip.audio_fade_out_seconds)
+        {
+            return Err("Audio fade durations must be between 0 and 5 seconds.".to_string());
         }
         if !clip.zoom.is_finite() || !(0.25..=10.0).contains(&clip.zoom) {
             return Err("Frame resize must be between 25% and 1000%.".to_string());
@@ -1519,10 +1543,22 @@ fn build_filter_graph(
         let source_index = *input_indices.get(clip.media_id.as_str())
             .ok_or_else(|| "An audio clip references missing media.".to_string())?;
         let delay_ms = (clip.timeline_start * 1000.0).round() as u64;
-        filters.push(format!(
-            "[{source_index}:a:0]atrim=start={:.6}:end={:.6},asetpts=PTS-STARTPTS,volume={:.4},adelay={delay_ms}:all=1[a{index}]",
+        let clip_duration = clip.source_end - clip.source_start;
+        let fade_in = clip.audio_fade_in_seconds.min(clip_duration);
+        let fade_out = clip.audio_fade_out_seconds.min(clip_duration);
+        let mut audio_filter = format!(
+            "[{source_index}:a:0]atrim=start={:.6}:end={:.6},asetpts=PTS-STARTPTS,volume={:.4}",
             clip.source_start, clip.source_end, clip.audio_volume / 100.0
-        ));
+        );
+        if fade_in > 0.0 {
+            audio_filter.push_str(&format!(",afade=t=in:st=0:d={fade_in:.6}"));
+        }
+        if fade_out > 0.0 {
+            let fade_out_start = (clip_duration - fade_out).max(0.0);
+            audio_filter.push_str(&format!(",afade=t=out:st={fade_out_start:.6}:d={fade_out:.6}"));
+        }
+        audio_filter.push_str(&format!(",adelay={delay_ms}:all=1[a{index}]"));
+        filters.push(audio_filter);
         audio_labels.push(format!("[a{index}]"));
     }
     if !audio_labels.is_empty() {
@@ -1716,6 +1752,8 @@ mod tests {
             video_enabled: true,
             audio_enabled: true,
             audio_volume: 100.0,
+            audio_fade_in_seconds: 0.0,
+            audio_fade_out_seconds: 0.0,
             source_start: 0.0,
             source_end: 5.0,
             timeline_start: 0.0,
@@ -1946,6 +1984,33 @@ mod tests {
         ).expect("filter graph");
         assert!(graph.graph.contains("adelay=2500:all=1"));
         assert!(graph.graph.contains("amix=inputs=2"));
+    }
+
+    #[test]
+    fn audio_clip_fades_are_applied_to_the_trimmed_audio_before_timeline_delay() {
+        let mut audio = media("audio");
+        audio.id = "music-1".to_string();
+        let mut audio_clip = segment();
+        audio_clip.id = "music-clip".to_string();
+        audio_clip.media_id = "music-1".to_string();
+        audio_clip.track_id = "audio-1".to_string();
+        audio_clip.track_kind = "audio".to_string();
+        audio_clip.timeline_start = 1.0;
+        audio_clip.audio_fade_in_seconds = 0.75;
+        audio_clip.audio_fade_out_seconds = 1.25;
+        let mut audio_ids = HashSet::new();
+        audio_ids.insert("source-1".to_string());
+        audio_ids.insert("music-1".to_string());
+
+        let graph = build_filter_graph(
+            &[media("video"), audio],
+            &[segment(), audio_clip],
+            1920, 1080, 30.0, 6.0, &audio_ids, true
+        ).expect("audio fade filter graph");
+
+        assert!(graph.graph.contains("afade=t=in:st=0:d=0.750000"));
+        assert!(graph.graph.contains("afade=t=out:st=3.750000:d=1.250000"));
+        assert!(graph.graph.contains("adelay=1000:all=1"));
     }
 
     #[test]
@@ -2189,6 +2254,8 @@ mod rotation_filter_tests {
             video_enabled: true,
             audio_enabled: true,
             audio_volume: 100.0,
+            audio_fade_in_seconds: 0.0,
+            audio_fade_out_seconds: 0.0,
             source_start: 0.0,
             source_end: 5.0,
             timeline_start: 0.0,
@@ -2259,6 +2326,8 @@ mod rotation_filter_tests {
             video_enabled: true,
             audio_enabled: true,
             audio_volume: 100.0,
+            audio_fade_in_seconds: 0.0,
+            audio_fade_out_seconds: 0.0,
             source_start: 0.0,
             source_end: 5.0,
             timeline_start: 0.0,
@@ -2296,6 +2365,8 @@ mod rotation_filter_tests {
             video_enabled: true,
             audio_enabled: true,
             audio_volume: 100.0,
+            audio_fade_in_seconds: 0.0,
+            audio_fade_out_seconds: 0.0,
             source_start: 0.0,
             source_end: 5.0,
             timeline_start: 0.0,
@@ -2348,6 +2419,8 @@ mod rotation_filter_tests {
             video_enabled: true,
             audio_enabled: true,
             audio_volume: 100.0,
+            audio_fade_in_seconds: 0.0,
+            audio_fade_out_seconds: 0.0,
             source_start: 0.0,
             source_end: 5.0,
             timeline_start: 0.0,
@@ -2396,6 +2469,8 @@ mod xfade_transition_tests {
             video_enabled: true,
             audio_enabled: true,
             audio_volume: 100.0,
+            audio_fade_in_seconds: 0.0,
+            audio_fade_out_seconds: 0.0,
             source_start,
             source_end,
             timeline_start,

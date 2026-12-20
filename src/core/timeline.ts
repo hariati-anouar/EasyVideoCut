@@ -55,8 +55,12 @@ export interface TimelineClip {
   trackId?: string;
   /** Whether this clip should play/export the source file's embedded audio. */
   audioEnabled?: boolean;
-  /** Per-clip audio gain, expressed as a percentage from 0 to 100. */
+  /** Per-clip audio gain, expressed as a percentage from 0 to 200. */
   audioVolume?: number;
+  /** Audio fade-in duration measured from the start of this clip, in seconds. */
+  audioFadeInSeconds?: number;
+  /** Audio fade-out duration measured back from the end of this clip, in seconds. */
+  audioFadeOutSeconds?: number;
   /** Mutes only this clip without changing the containing track. */
   audioMuted?: boolean;
   /** Optional transition from this clip to the next clip on the same track. */
@@ -611,6 +615,19 @@ export function getClipDuration(clip: TimelineClip): number {
 
 export function getClipEnd(clip: TimelineClip): number {
   return clip.timelineStart + getClipDuration(clip);
+}
+
+/** Gain envelope for a clip-relative playback time, combining its fade-in and fade-out. */
+export function getClipAudioFadeGain(clip: TimelineClip, elapsedSeconds: number): number {
+  const duration = getClipDuration(clip);
+  if (!Number.isFinite(elapsedSeconds) || elapsedSeconds < 0 || elapsedSeconds > duration) return 0;
+
+  const fadeIn = Math.min(duration, Math.max(0, clip.audioFadeInSeconds ?? 0));
+  const fadeOut = Math.min(duration, Math.max(0, clip.audioFadeOutSeconds ?? 0));
+  const fadeInGain = fadeIn > 0 ? Math.min(1, elapsedSeconds / fadeIn) : 1;
+  const remainingSeconds = Math.max(0, duration - elapsedSeconds);
+  const fadeOutGain = fadeOut > 0 ? Math.min(1, remainingSeconds / fadeOut) : 1;
+  return Math.max(0, Math.min(1, fadeInGain * fadeOutGain));
 }
 
 
@@ -1275,6 +1292,8 @@ export function extractAudioFromClip(
     trackId: audioTrackId,
     audioEnabled: true,
     audioVolume: source.audioVolume ?? 100,
+    audioFadeInSeconds: source.audioFadeInSeconds ?? 0,
+    audioFadeOutSeconds: source.audioFadeOutSeconds ?? 0,
     audioMuted: source.audioMuted ?? false,
   };
 

@@ -32,6 +32,7 @@ import {
   resizeClipEndAtTime,
   getClipDuration,
   getClipEnd,
+  getClipAudioFadeGain,
   getClipPreviewPlayerKey,
   getAdjacentClipPair,
   getAdjacentClipPairAtTime,
@@ -1172,4 +1173,40 @@ test("snap exclusion and collision prevention do not treat clips on other tracks
 
   const delta = constrainTimelineMoveDelta([image, audio], [image.id], 2);
   assert.equal(delta, 2);
+});
+
+
+test("audio fade envelopes rise at the start and fall at the end of a clip", () => {
+  const clip = {
+    ...sampleClip,
+    sourceStart: 0,
+    sourceEnd: 10,
+    audioFadeInSeconds: 2,
+    audioFadeOutSeconds: 2,
+  };
+
+  assert.equal(getClipAudioFadeGain(clip, 0), 0);
+  assert.equal(getClipAudioFadeGain(clip, 1), 0.5);
+  assert.equal(getClipAudioFadeGain(clip, 2), 1);
+  assert.equal(getClipAudioFadeGain(clip, 5), 1);
+  assert.equal(getClipAudioFadeGain(clip, 8), 1);
+  assert.equal(getClipAudioFadeGain(clip, 9), 0.5);
+  assert.equal(getClipAudioFadeGain(clip, 10), 0);
+  assert.equal(getClipAudioFadeGain(clip, -0.1), 0);
+  assert.equal(getClipAudioFadeGain(clip, 10.1), 0);
+});
+
+test("overlapping audio fades combine smoothly and remain within the gain range", () => {
+  const clip = {
+    ...sampleClip,
+    sourceStart: 0,
+    sourceEnd: 4,
+    audioFadeInSeconds: 3,
+    audioFadeOutSeconds: 3,
+  };
+
+  assert.equal(getClipAudioFadeGain(clip, 0), 0);
+  assert.equal(getClipAudioFadeGain(clip, 2), 2 / 3 * 2 / 3);
+  assert.ok(getClipAudioFadeGain(clip, 2) >= 0);
+  assert.ok(getClipAudioFadeGain(clip, 2) <= 1);
 });

@@ -527,6 +527,14 @@ function isTimelineClip(value: unknown): value is TimelineClip {
       typeof value.audioVolume === "number" && Number.isFinite(value.audioVolume) &&
       value.audioVolume >= 0 && value.audioVolume <= 200
     )) &&
+    (value.audioFadeInSeconds === undefined || (
+      typeof value.audioFadeInSeconds === "number" && Number.isFinite(value.audioFadeInSeconds) &&
+      value.audioFadeInSeconds >= 0 && value.audioFadeInSeconds <= 5
+    )) &&
+    (value.audioFadeOutSeconds === undefined || (
+      typeof value.audioFadeOutSeconds === "number" && Number.isFinite(value.audioFadeOutSeconds) &&
+      value.audioFadeOutSeconds >= 0 && value.audioFadeOutSeconds <= 5
+    )) &&
     (value.transitionOut === undefined || isClipTransition(value.transitionOut)) &&
     (value.crop === undefined || isCropTransform(value.crop)) &&
     (value.overlay === undefined || isImageOverlayTransform(value.overlay)) &&

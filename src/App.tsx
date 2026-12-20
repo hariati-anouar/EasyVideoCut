@@ -5,6 +5,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 import {
   findClipAtTimelineTime,
+  getClipAudioFadeGain,
   getClipDuration,
   getClipEnd,
   getClipPreviewPlayerKey,
@@ -893,13 +894,14 @@ export default function App() {
 
   useEffect(() => {
     for (const clip of clips) {
-      const volume = Math.max(0, Math.min(1, (clip.audioVolume ?? 100) / 100));
+      const fadeGain = getClipAudioFadeGain(clip, playhead - clip.timelineStart);
+      const volume = Math.max(0, Math.min(1, (clip.audioVolume ?? 100) / 100)) * fadeGain;
       const video = videoRefs.current.get(clip.id);
       const audio = audioRefs.current.get(clip.id);
       if (video) video.volume = volume;
       if (audio) audio.volume = volume;
     }
-  }, [clips]);
+  }, [clips, playhead]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -1665,6 +1667,22 @@ export default function App() {
     syncHistoryState();
   }
 
+  function updateSelectedClipAudioFade(direction: "in" | "out", seconds: number) {
+    const ids = new Set(selectedClipIds.length ? selectedClipIds : selectedClipId ? [selectedClipId] : []);
+    if (!ids.size) return;
+    if (!audioVolumeHistoryActiveRef.current) beginAudioVolumeAdjustment();
+    const safeSeconds = Math.round(Math.max(0, Math.min(5, seconds)) * 100) / 100;
+    syncClips(clipsRef.current.map((clip) => {
+      if (!ids.has(clip.id)) return clip;
+      const source = mediaRef.current.find((item) => item.id === clip.mediaId);
+      const kind = source ? getTimelineClipKind(clip, source) : "video";
+      if (kind !== "video" && kind !== "audio") return clip;
+      return direction === "in"
+        ? { ...clip, audioFadeInSeconds: safeSeconds }
+        : { ...clip, audioFadeOutSeconds: safeSeconds };
+    }));
+  }
+
   function setClipAudioVolumeFromPointer(
     clipId: string,
     event: ReactPointerEvent<HTMLSpanElement>,
@@ -1672,8 +1690,8 @@ export default function App() {
     const clipElement = event.currentTarget.closest(".clip-block");
     if (!(clipElement instanceof HTMLElement)) return;
     const bounds = clipElement.getBoundingClientRect();
-    const usableTop = 12;
-    const usableBottom = Math.max(usableTop + 1, bounds.height - 8);
+    const usableTop = 8;
+    const usableBottom = Math.max(usableTop + 1, bounds.height - 6);
     const vertical = Math.max(0, Math.min(1,
       (event.clientY - bounds.top - usableTop) / (usableBottom - usableTop),
     ));
@@ -4347,6 +4365,8 @@ export default function App() {
               videoEnabled: track?.visible !== false,
               audioEnabled: clip.audioEnabled !== false && clip.audioMuted !== true && track?.audioEnabled !== false,
               audioVolume: clip.audioVolume ?? 100,
+              audioFadeInSeconds: clip.audioFadeInSeconds ?? 0,
+              audioFadeOutSeconds: clip.audioFadeOutSeconds ?? 0,
               sourceStart: clip.sourceStart,
               sourceEnd: clip.sourceEnd,
               timelineStart: clip.timelineStart,
@@ -4850,7 +4870,8 @@ export default function App() {
                   onLoadedData={() => markVisualClipReady(clip.id, true)}
                   onError={() => markVisualClipReady(clip.id, false)}
                   onLoadedMetadata={(event) => {
-                    event.currentTarget.volume = Math.max(0, Math.min(1, (clip.audioVolume ?? 100) / 100));
+                    event.currentTarget.volume = Math.max(0, Math.min(1, (clip.audioVolume ?? 100) / 100)) *
+                      getClipAudioFadeGain(clip, playhead - clip.timelineStart);
                     const activeTransitions = transitionTimelinePreview ?? transitionsRef.current;
                     const activeTransition = getTimelineTransitionPreviewState(activeTransitions, clip.id, playhead);
                     const isUpcoming = playhead < clip.timelineStart - 0.001 && activeTransition === null;
@@ -5014,7 +5035,8 @@ export default function App() {
                   src={item.url}
                   preload="auto"
                   onLoadedMetadata={(event) => {
-                    event.currentTarget.volume = Math.max(0, Math.min(1, (clip.audioVolume ?? 100) / 100));
+                    event.currentTarget.volume = Math.max(0, Math.min(1, (clip.audioVolume ?? 100) / 100)) *
+                      getClipAudioFadeGain(clip, playhead - clip.timelineStart);
                     const target = clip.sourceStart + Math.max(0, playhead - clip.timelineStart);
                     try { event.currentTarget.currentTime = target; } catch { /* metadata just loaded */ }
                     const track = tracks.find((candidate) => candidate.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
@@ -5198,6 +5220,36 @@ export default function App() {
                       aria-label="Selected clip volume"
                     />
                   </label>
+                  <div className="clip-audio-fade-controls">
+                    <label className="range-control">
+                      <span>Fade In <strong>{(selectedClip.audioFadeInSeconds ?? 0).toFixed(2)}s</strong></span>
+                      <input
+                        type="range" min="0" max="5" step="0.05"
+                        value={Math.max(0, Math.min(5, selectedClip.audioFadeInSeconds ?? 0))}
+                        onPointerDown={beginAudioVolumeAdjustment}
+                        onPointerUp={finishAudioVolumeAdjustment}
+                        onPointerCancel={finishAudioVolumeAdjustment}
+                        onKeyUp={finishAudioVolumeAdjustment}
+                        onBlur={finishAudioVolumeAdjustment}
+                        onChange={(event) => updateSelectedClipAudioFade("in", Number(event.target.value))}
+                        aria-label="Selected clip audio fade in"
+                      />
+                    </label>
+                    <label className="range-control">
+                      <span>Fade Out <strong>{(selectedClip.audioFadeOutSeconds ?? 0).toFixed(2)}s</strong></span>
+                      <input
+                        type="range" min="0" max="5" step="0.05"
+                        value={Math.max(0, Math.min(5, selectedClip.audioFadeOutSeconds ?? 0))}
+                        onPointerDown={beginAudioVolumeAdjustment}
+                        onPointerUp={finishAudioVolumeAdjustment}
+                        onPointerCancel={finishAudioVolumeAdjustment}
+                        onKeyUp={finishAudioVolumeAdjustment}
+                        onBlur={finishAudioVolumeAdjustment}
+                        onChange={(event) => updateSelectedClipAudioFade("out", Number(event.target.value))}
+                        aria-label="Selected clip audio fade out"
+                      />
+                    </label>
+                  </div>
                   <div className="clip-audio-actions">
                     <button
                       type="button"
