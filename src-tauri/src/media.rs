@@ -67,7 +67,7 @@ pub struct SegmentExport {
     pub timeline_start: f64,
     pub fit_mode: CropFitMode,
     pub zoom: f64,
-    pub rotation_degrees: u16,
+    pub rotation_degrees: f64,
     #[serde(default)]
     pub mirror_horizontal: bool,
     pub position_x: f64,
@@ -966,8 +966,8 @@ fn validate_request(request: &ExportRequest) -> Result<(), String> {
         if !clip.zoom.is_finite() || !(0.25..=10.0).contains(&clip.zoom) {
             return Err("Frame resize must be between 25% and 1000%.".to_string());
         }
-        if clip.rotation_degrees > 359 {
-            return Err("Rotation must be between 0 and 359 degrees.".to_string());
+        if !clip.rotation_degrees.is_finite() || !(0.0..360.0).contains(&clip.rotation_degrees) {
+            return Err("Rotation must be between 0 and 359.99 degrees.".to_string());
         }
         if !clip.position_x.is_finite()
             || !clip.position_y.is_finite()
@@ -1579,16 +1579,16 @@ fn build_filter_graph(
     })
 }
 
-fn push_rotation_filter(filters: &mut Vec<String>, rotation_degrees: u16) {
-    match rotation_degrees {
-        90 => filters.push("transpose=clock".to_string()),
-        180 => { filters.push("hflip".to_string()); filters.push("vflip".to_string()); }
-        270 => filters.push("transpose=cclock".to_string()),
-        0 => {}
-        degrees => {
-            let radians = f64::from(degrees).to_radians();
-            filters.push(format!("rotate={radians:.6}:ow=rotw({radians:.6}):oh=roth({radians:.6}):c=black@0.0"));
-        }
+fn push_rotation_filter(filters: &mut Vec<String>, rotation_degrees: f64) {
+    if (rotation_degrees - 90.0).abs() < 0.01 {
+        filters.push("transpose=clock".to_string());
+    } else if (rotation_degrees - 180.0).abs() < 0.01 {
+        filters.push("hflip".to_string()); filters.push("vflip".to_string());
+    } else if (rotation_degrees - 270.0).abs() < 0.01 {
+        filters.push("transpose=cclock".to_string());
+    } else if rotation_degrees.abs() >= 0.01 {
+        let radians = rotation_degrees.to_radians();
+        filters.push(format!("rotate={radians:.6}:ow=rotw({radians:.6}):oh=roth({radians:.6}):c=black@0.0"));
     }
 }
 

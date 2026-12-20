@@ -28,6 +28,7 @@ test("clamps zoom to 1000% and crop position to safe ranges", () => {
     positionX: 0,
     positionY: 100,
     rotation: 0,
+    mirrorHorizontal: false,
   });
 });
 
@@ -78,6 +79,13 @@ test("snaps video frame centers to the canvas center within the pixel threshold"
   assert.equal(snapCropPositionToCenter(50.1, 10, 1000, 8), null);
 });
 
+
+test("normalizes free rotation angles and wraps a full turn to zero", () => {
+  assert.equal(normalizeCropTransform({ rotation: 37.5 }).rotation, 37.5);
+  assert.equal(normalizeCropTransform({ rotation: 359.8 }).rotation, 359.8);
+  assert.equal(normalizeCropTransform({ rotation: 360 }).rotation, 0);
+  assert.equal(getCropCssTransform({ ...DEFAULT_CROP_TRANSFORM, rotation: 37.5 }), "rotate(37.5deg) scale(1)");
+});
 
 test("mirrors the selected frame horizontally after rotation", () => {
   assert.equal(

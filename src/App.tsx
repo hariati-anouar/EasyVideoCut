@@ -3078,7 +3078,7 @@ export default function App() {
   function beginPreviewTransform(
     event: ReactPointerEvent<HTMLElement>,
     clip: TimelineClip,
-    mode: "move" | "resize",
+    mode: "move" | "resize" | "rotate",
   ) {
     if (event.button !== 0) return;
     const frame = previewFrameRef.current;
