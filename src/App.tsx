@@ -671,7 +671,7 @@ export default function App() {
   // Start both side panels at their responsive maximum widths.
   const [mediaPanelWidth, setMediaPanelWidth] = useState(480);
   const [inspectorPanelWidth, setInspectorPanelWidth] = useState(420);
-  const [transformTab, setTransformTab] = useState<"resize" | "crop">("resize");
+  const [transformTab, setTransformTab] = useState<"resize" | "crop" | null>("resize");
   const [ratio, setRatio] = useState<AspectRatio>("16:9");
   const [exportSettings, setExportSettings] = useState<ExportSettings>({
     mode: "video",
@@ -5346,7 +5346,7 @@ export default function App() {
                 </div>;
               })}
               {selectedPreviewClip && selectedClipKind === "image" && <div
-                className={`preview-selection image-selection ${transformTab === "crop" ? "crop-active" : ""}`}
+                className={`preview-selection image-selection ${transformTab === "crop" ? "crop-active" : ""} ${transformTab === null ? "transform-inactive" : ""}`}
                 style={{
                   zIndex: 1000,
                   left: `${selectedImagePosition.left}%`,
@@ -5373,7 +5373,7 @@ export default function App() {
                   onPointerCancel={(event) => finishPreviewTransform(event, selectedPreviewClip)}>↻</button>
               </div>}
               {selectedPreviewClip && selectedClipKind === "video" && <div
-                className={`preview-selection video-selection ${transformTab === "crop" ? "crop-selecting" : ""}`}
+                className={`preview-selection video-selection ${transformTab === "crop" ? "crop-selecting" : ""} ${transformTab === null ? "transform-inactive" : ""}`}
                 style={{ zIndex: 1000, transform: getCropCssTransform(selectedPreviewCrop) }}
               >
                 <button
@@ -5675,7 +5675,7 @@ export default function App() {
                 <button type="button" className={transformTab === "resize" ? "selected" : ""} onClick={() => setTransformTab("resize")}>Resize</button>
                 <button type="button" className={transformTab === "crop" ? "selected" : ""} onClick={activateCropTool}>Crop</button>
               </div>
-              {transformTab === "resize" ? <>
+              {transformTab !== "crop" ? <>
                 <div className="range-control frame-size-control">
                   <div className="frame-size-heading">
                     <span>Frame size</span>
@@ -5774,9 +5774,9 @@ export default function App() {
                 aria-label="Trim left edge to playhead"
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M6 4v16" />
-                  <path d="M8 12h11" />
-                  <path d="m15 8 4 4-4 4" />
+                  <path d="M16 3.5v17" />
+                  <path d="M10.5 3.5H16M10.5 20.5H16" />
+                  <path d="M4.5 6.5h3M4.5 12h3M4.5 17.5h3" />
                 </svg>
               </button>
               <button type="button" onClick={splitAtPlayhead} disabled={!selectedClip && !selectedCaption} title="Split selected clip or caption at the playhead" aria-label="Split">✂</button>
@@ -5789,9 +5789,9 @@ export default function App() {
                 aria-label="Trim right edge to playhead"
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M18 4v16" />
-                  <path d="M16 12H5" />
-                  <path d="m9 8-4 4 4 4" />
+                  <path d="M8 3.5v17" />
+                  <path d="M8 3.5h5.5M8 20.5h5.5" />
+                  <path d="M16.5 6.5h3M16.5 12h3M16.5 17.5h3" />
                 </svg>
               </button>
               <span className="toolbar-separator" aria-hidden="true" />
@@ -5813,7 +5813,7 @@ export default function App() {
                 type="button"
                 className={transformTab === "resize" ? "transform-action tool-action active" : "transform-action tool-action"}
                 onClick={() => {
-                  setTransformTab("resize");
+                  setTransformTab((current) => current === "resize" ? null : "resize");
                   setCropSelectionRect(null);
                   setPreviewTransformDraft(null);
                 }}
