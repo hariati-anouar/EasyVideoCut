@@ -706,6 +706,7 @@ export default function App() {
   const [inspectorPanelWidth, setInspectorPanelWidth] = useState(420);
   const [transformTab, setTransformTab] = useState<"resize" | "crop" | null>("resize");
   const [ratio, setRatio] = useState<AspectRatio>("16:9");
+  const [ratioMenuOpen, setRatioMenuOpen] = useState(false);
   const [exportSettings, setExportSettings] = useState<ExportSettings>({
     mode: "video",
     resolution: "original",
@@ -5368,7 +5369,46 @@ export default function App() {
           <div className="preview-toolbar">
             <div><span className="live-dot" /> PREVIEW</div>
             <div className="preview-options">
-              <label>Canvas <select value={ratio} onChange={(event) => setRatio(event.target.value as AspectRatio)}>{ratios.map((item) => <option key={item}>{item}</option>)}</select></label>
+              <div className="canvas-ratio-control">
+                <span className="canvas-ratio-label">Canvas</span>
+                <div className="canvas-ratio-picker">
+                  <button
+                    type="button"
+                    className={`canvas-ratio-trigger${ratioMenuOpen ? " open" : ""}`}
+                    aria-haspopup="listbox"
+                    aria-expanded={ratioMenuOpen}
+                    aria-label={`Canvas aspect ratio: ${ratio}`}
+                    onClick={() => setRatioMenuOpen((open) => !open)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") setRatioMenuOpen(false);
+                    }}
+                  >
+                    <span>{ratio}</span>
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
+                  </button>
+                  {ratioMenuOpen && (
+                    <div className="canvas-ratio-menu" role="listbox" aria-label="Canvas aspect ratio">
+                      {ratios.map((item) => (
+                        <button
+                          type="button"
+                          key={item}
+                          role="option"
+                          aria-selected={ratio === item}
+                          className={`canvas-ratio-option${ratio === item ? " selected" : ""}`}
+                          onClick={() => {
+                            setRatio(item);
+                            setRatioMenuOpen(false);
+                          }}
+                        >
+                          <span className={`canvas-ratio-icon ratio-icon-${item.replace(":", "-")}`} aria-hidden="true" />
+                          <span>{item}</span>
+                          {ratio === item && <span className="canvas-ratio-check" aria-hidden="true">✓</span>}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
 

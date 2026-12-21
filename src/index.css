@@ -2273,3 +2273,147 @@
   object-fit: contain;
   background: #11141b;
 }
+
+
+/* Canvas aspect-ratio picker: compact trigger with a clearly separated chevron
+   and a floating menu aligned to the preview toolbar. */
+.preview-options .canvas-ratio-control {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.canvas-ratio-label {
+  color: #8990a2;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .1px;
+}
+.canvas-ratio-picker {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.canvas-ratio-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 13px;
+  min-width: 91px;
+  height: 34px;
+  padding: 0 10px 0 12px;
+  border: 1px solid #3d4358;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #292e40 0%, #222737 100%);
+  color: #e6e8f2;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: .15px;
+  box-shadow: inset 0 1px 0 #ffffff08, 0 2px 7px #07091424;
+  transition: border-color .15s ease, background .15s ease, box-shadow .15s ease;
+}
+.canvas-ratio-trigger:hover,
+.canvas-ratio-trigger.open {
+  border-color: #7770bd;
+  background: linear-gradient(180deg, #30334a 0%, #282b40 100%);
+  box-shadow: 0 0 0 3px #8c7bff16, inset 0 1px 0 #ffffff0a;
+}
+.canvas-ratio-trigger:focus-visible,
+.canvas-ratio-option:focus-visible {
+  outline: 2px solid #9b8cff;
+  outline-offset: 2px;
+}
+.canvas-ratio-trigger svg {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  fill: none;
+  stroke: #aeb3c6;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform .16s ease, stroke .16s ease;
+}
+.canvas-ratio-trigger.open svg {
+  transform: rotate(180deg);
+  stroke: #d0caff;
+}
+.canvas-ratio-menu {
+  position: absolute;
+  z-index: 80;
+  top: calc(100% + 8px);
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 154px;
+  padding: 6px;
+  border: 1px solid #41475c;
+  border-radius: 10px;
+  background: linear-gradient(155deg, #252a3a 0%, #1d2230 100%);
+  box-shadow: 0 14px 34px #050711a8, inset 0 1px 0 #ffffff09;
+  animation: canvas-ratio-menu-in .13s ease-out;
+}
+@keyframes canvas-ratio-menu-in {
+  from { opacity: 0; transform: translateY(-4px) scale(.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.canvas-ratio-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 35px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: #c6cada;
+  text-align: left;
+  font-size: 10px;
+  font-weight: 600;
+  transition: color .12s ease, background .12s ease, border-color .12s ease;
+}
+.canvas-ratio-option:hover {
+  border-color: #454a62;
+  background: #30354a;
+  color: #f0efff;
+}
+.canvas-ratio-option.selected {
+  border-color: #625b96;
+  background: linear-gradient(90deg, #393653, #2e3045);
+  color: #e6e1ff;
+}
+.canvas-ratio-icon {
+  display: block;
+  width: 19px;
+  height: 13px;
+  flex: 0 0 19px;
+  border: 1.4px solid #8d91a8;
+  border-radius: 2px;
+  background: #a99eff12;
+}
+.canvas-ratio-icon.ratio-icon-9-16 {
+  width: 10px;
+  height: 17px;
+  margin: 0 4.5px;
+}
+.canvas-ratio-icon.ratio-icon-1-1 {
+  width: 14px;
+  height: 14px;
+  margin: 0 2.5px;
+}
+.canvas-ratio-icon.ratio-icon-4-5 {
+  width: 12px;
+  height: 15px;
+  margin: 0 3.5px;
+}
+.canvas-ratio-option.selected .canvas-ratio-icon {
+  border-color: #b7adff;
+  background: #a99eff20;
+}
+.canvas-ratio-check {
+  margin-left: auto;
+  color: #b9adff;
+  font-size: 12px;
+}
