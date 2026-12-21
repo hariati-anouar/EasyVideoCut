@@ -651,7 +651,6 @@ export default function App() {
   const timelineClipboardRef = useRef<TimelineClipboard>({ clips: [], captions: [] });
   const waveformRequestsRef = useRef(new Set<string>());
   const [media, setMedia] = useState<MediaItem[]>([]);
-  const [proxyGeneratingMediaId, setProxyGeneratingMediaId] = useState<string | null>(null);
   const [useProxyPreview, setUseProxyPreview] = useState(false);
   const [clips, setClips] = useState<TimelineClip[]>([]);
   const [transitions, setTransitions] = useState<TimelineTransition[]>([]);
@@ -1639,7 +1638,6 @@ export default function App() {
     if (!source || source.kind !== "video" || source.proxyUrl) return;
     if (!isTauri() || !source.path) return;
 
-    setProxyGeneratingMediaId(mediaId);
     setMessage("Preparing a smoother preview for " + source.fileName + "…");
     try {
       const proxyPath = await invoke<string>("generate_media_proxy", {
@@ -1654,8 +1652,6 @@ export default function App() {
       setMessage("Smoother preview is ready. Export will continue to use the original video.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not prepare a smoother preview.");
-    } finally {
-      setProxyGeneratingMediaId((current) => current === mediaId ? null : current);
     }
   }
 
