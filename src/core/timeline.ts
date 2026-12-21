@@ -112,14 +112,14 @@ export function isClipKeyframe(value: unknown): value is ClipKeyframe {
     typeof keyframe.value !== "number" || !Number.isFinite(keyframe.value) ||
     !isKeyframeInterpolation(keyframe.interpolation)
   ) return false;
-  const value = keyframe.value;
+  const propertyValue = keyframe.value;
   switch (keyframe.property) {
     case "positionX":
-    case "positionY": return value >= 0 && value <= 100;
-    case "scale": return value >= 0.1 && value <= 10;
-    case "rotation": return value >= 0 && value <= 360;
-    case "opacity": return value >= 0 && value <= 1;
-    case "volume": return value >= 0 && value <= 200;
+    case "positionY": return propertyValue >= 0 && propertyValue <= 100;
+    case "scale": return propertyValue >= 0.1 && propertyValue <= 10;
+    case "rotation": return propertyValue >= 0 && propertyValue <= 360;
+    case "opacity": return propertyValue >= 0 && propertyValue <= 1;
+    case "volume": return propertyValue >= 0 && propertyValue <= 200;
   }
 }
 
