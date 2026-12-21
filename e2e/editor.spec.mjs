@@ -267,6 +267,9 @@ test("the timeline supports real pointer splitting, trimming, and clip movement"
   await startEditorWithTwoVideos(page);
 
   const firstClip = page.locator(".clip-block").nth(0);
+  // The second video is selected by default when added; explicitly select the first.
+  await firstClip.click();
+  await expect(firstClip).toHaveClass(/selected/);
   const initialBounds = await firstClip.boundingBox();
   const ruler = page.locator(".ruler-track");
   const rulerBounds = await ruler.boundingBox();
