@@ -2209,7 +2209,7 @@ mod tests {
         assert!(graph.graph.contains("[0:v:0]"));
         assert!(graph.graph.contains("[1:v:0]"));
         assert!(graph.graph.contains("overlay=0:0"));
-        assert!(graph.graph.contains("overlay=x=(main_w-overlay_w)*0.5000+main_w*0.0000:y=(main_h-overlay_h)*0.5000+main_h*0.0000"));
+        assert!(graph.graph.contains("overlay=x='(main_w-overlay_w)*(50.000000)/100+main_w*0.0000':y='(main_h-overlay_h)*(50.000000)/100+main_h*0.0000':eval=frame"));
         assert!(graph.graph.contains("between(t,1.000000,6.000000)"));
         assert_eq!(graph.video_label.as_deref(), Some("[vout]"));
         assert!(graph.audio_label.is_some());
