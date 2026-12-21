@@ -5,6 +5,7 @@ import {
   MIN_IMAGE_OVERLAY_SCALE,
   type TimelineClip,
   type TimelineTransition,
+  type ClipKeyframe,
   isClipKeyframe,
   isTimelineTransition,
   normalizeClipTransitions,
@@ -509,6 +510,19 @@ function isProjectTrack(value: unknown): value is ProjectTrack {
     (value.audioEnabled === undefined || typeof value.audioEnabled === "boolean")
   );
 }
+function isValidClipKeyframes(value: unknown, clipDuration: number): value is ClipKeyframe[] {
+  if (!Array.isArray(value) || value.length > 500) return false;
+  const accepted: ClipKeyframe[] = [];
+  for (const candidate of value) {
+    if (!isClipKeyframe(candidate) || candidate.time > clipDuration + 0.0001) return false;
+    if (accepted.some((existing) =>
+      existing.property === candidate.property && Math.abs(existing.time - candidate.time) <= 0.0001
+    )) return false;
+    accepted.push(candidate);
+  }
+  return true;
+}
+
 function isTimelineClip(value: unknown): value is TimelineClip {
   return (
     isRecord(value) &&
@@ -548,7 +562,7 @@ function isTimelineClip(value: unknown): value is TimelineClip {
       value.effects.every(isClipEffect)
     )) &&
     (value.opacity === undefined || (typeof value.opacity === "number" && Number.isFinite(value.opacity) && value.opacity >= 0 && value.opacity <= 1)) &&
-    (value.keyframes === undefined || (Array.isArray(value.keyframes) && value.keyframes.length <= 500 && value.keyframes.every(isClipKeyframe)))
+    (value.keyframes === undefined || isValidClipKeyframes(value.keyframes, value.sourceEnd - value.sourceStart))
   );
 }
 function isImageOverlayTransform(value: unknown): value is { scale: number; positionX: number; positionY: number } {

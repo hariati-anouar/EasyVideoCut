@@ -173,6 +173,34 @@ test("rejects invalid keyframe properties, times, and values", () => {
   assert.throws(() => parseProjectDocument(JSON.stringify(invalid)), /missing required or valid fields/);
 });
 
+test("rejects keyframes outside clip duration and duplicate property timestamps", () => {
+  const project = createEmptyProject("Invalid keyframe bounds", "invalid-keyframe-bounds");
+  project.media = [{ id: "media-1", fileName: "source.mp4", durationSeconds: 10 }];
+  const baseClip = {
+    id: "clip-1", mediaId: "media-1", sourceStart: 0, sourceEnd: 5, timelineStart: 0,
+  };
+  const outsideDuration = {
+    ...project,
+    clips: [{
+      ...baseClip,
+      keyframes: [{ id: "late", property: "scale", time: 6, value: 2 }],
+    }],
+  };
+  assert.throws(() => parseProjectDocument(JSON.stringify(outsideDuration)), /missing required or valid fields/);
+
+  const duplicateTime = {
+    ...project,
+    clips: [{
+      ...baseClip,
+      keyframes: [
+        { id: "scale-a", property: "scale", time: 2, value: 1 },
+        { id: "scale-b", property: "scale", time: 2, value: 2 },
+      ],
+    }],
+  };
+  assert.throws(() => parseProjectDocument(JSON.stringify(duplicateTime)), /missing required or valid fields/);
+});
+
 test("creates a predictable empty project document", () => {
   const project = createEmptyProject(
     "Test edit",
