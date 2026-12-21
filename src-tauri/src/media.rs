@@ -1368,14 +1368,21 @@ fn append_xfade_clip_overlay(
         "[{input_index}:v:0]trim=start={trim_start:.6}:end={trim_end:.6},{padding}setpts=PTS-STARTPTS+{overlay_start:.6}/TB,{transform},format=rgba{layer}"
     ));
     if source.kind == "image" {
-        let time_expression = format!("(t-{:.6})", clip.timeline_start);
-        let position_x = keyframe_value_or_base(clip, "positionX", clip.overlay_position_x, &time_expression);
-        let position_y = keyframe_value_or_base(clip, "positionY", clip.overlay_position_y, &time_expression);
-        filters.push(format!(
-            "{base_label}{layer}overlay=x='(main_w-overlay_w)*({position_x})/100+main_w*{:.4}':y='(main_h-overlay_h)*({position_y})/100+main_h*{:.4}':eval=frame:format=auto:eof_action=pass:shortest=0:enable='between(t,{overlay_start:.6},{overlay_end:.6})'{output}",
-            clip.overlay_offset_x / 100.0,
-            clip.overlay_offset_y / 100.0
-        ));
+        if has_image_transform_keyframes(clip) {
+            filters.push(format!(
+                "{base_label}{layer}overlay=x='main_w*{:.4}':y='main_h*{:.4}':format=auto:eof_action=pass:shortest=0:enable='between(t,{overlay_start:.6},{overlay_end:.6})'{output}",
+                clip.overlay_offset_x / 100.0,
+                clip.overlay_offset_y / 100.0
+            ));
+        } else {
+            filters.push(format!(
+                "{base_label}{layer}overlay=x='(main_w-overlay_w)*{:.4}+main_w*{:.4}':y='(main_h-overlay_h)*{:.4}+main_h*{:.4}':format=auto:eof_action=pass:shortest=0:enable='between(t,{overlay_start:.6},{overlay_end:.6})'{output}",
+                clip.overlay_position_x / 100.0,
+                clip.overlay_offset_x / 100.0,
+                clip.overlay_position_y / 100.0,
+                clip.overlay_offset_y / 100.0
+            ));
+        }
     } else {
         filters.push(format!(
             "{base_label}{layer}overlay=0:0:format=auto:eof_action=pass:shortest=0:enable='between(t,{overlay_start:.6},{overlay_end:.6})'{output}"
@@ -1552,14 +1559,21 @@ fn build_filter_graph(
                 filters.push(format!(
                     "[{input_index}:v:0]trim=start={source_trim_start:.6}:end={source_trim_end:.6},{padding}setpts=PTS-STARTPTS+{overlay_start:.6}/TB,{image_filter},format=rgba{alpha_fade}[v{index}]"
                 ));
-                let time_expression = format!("(t-{:.6})", clip.timeline_start);
-                let position_x = keyframe_value_or_base(clip, "positionX", clip.overlay_position_x, &time_expression);
-                let position_y = keyframe_value_or_base(clip, "positionY", clip.overlay_position_y, &time_expression);
-                filters.push(format!(
-                    "{current}[v{index}]overlay=x='(main_w-overlay_w)*({position_x})/100+main_w*{:.4}':y='(main_h-overlay_h)*({position_y})/100+main_h*{:.4}':eval=frame:format=auto:eof_action=pass:shortest=0:enable='between(t,{overlay_start:.6},{overlay_end:.6})'{next}",
-                    clip.overlay_offset_x / 100.0,
-                    clip.overlay_offset_y / 100.0
-                ));
+                if has_image_transform_keyframes(clip) {
+                    filters.push(format!(
+                        "{current}[v{index}]overlay=x='main_w*{:.4}':y='main_h*{:.4}':format=auto:eof_action=pass:shortest=0:enable='between(t,{overlay_start:.6},{overlay_end:.6})'{next}",
+                        clip.overlay_offset_x / 100.0,
+                        clip.overlay_offset_y / 100.0
+                    ));
+                } else {
+                    filters.push(format!(
+                        "{current}[v{index}]overlay=x='(main_w-overlay_w)*{:.4}+main_w*{:.4}':y='(main_h-overlay_h)*{:.4}+main_h*{:.4}':format=auto:eof_action=pass:shortest=0:enable='between(t,{overlay_start:.6},{overlay_end:.6})'{next}",
+                        clip.overlay_position_x / 100.0,
+                        clip.overlay_offset_x / 100.0,
+                        clip.overlay_position_y / 100.0,
+                        clip.overlay_offset_y / 100.0
+                    ));
+                }
             } else {
                 let crop = build_video_filter(clip, width, height);
                 filters.push(format!(
@@ -1903,18 +1917,40 @@ fn build_crop_mask_filter(mask: &CropMaskExport, width: u32, height: u32) -> Str
     )
 }
 
+fn has_image_transform_keyframes(segment: &SegmentExport) -> bool {
+    ["scale", "positionX", "positionY", "rotation"]
+        .iter()
+        .any(|property| has_keyframe(segment, property))
+}
+
 fn build_image_overlay_filter(segment: &SegmentExport, width: u32, height: u32) -> String {
     let time_expression = format!("(t-{:.6})", segment.timeline_start);
-    let animated_transform = ["scale", "rotation"].iter().any(|property| has_keyframe(segment, property));
+    let animated_transform = has_image_transform_keyframes(segment);
     let mut filters = Vec::new();
     if animated_transform {
         let scale = keyframe_value_or_base(segment, "scale", segment.overlay_scale, &time_expression);
+        let position_x = keyframe_value_or_base(segment, "positionX", segment.overlay_position_x, &time_expression);
+        let position_y = keyframe_value_or_base(segment, "positionY", segment.overlay_position_y, &time_expression);
         let rotation = keyframe_value_or_base(segment, "rotation", segment.rotation_degrees, &time_expression);
+        let diagonal = ((f64::from(width).powi(2) + f64::from(height).powi(2)).sqrt().ceil()) as u32;
+
+        // Build the animated image on a fixed transparent canvas. Only the
+        // scale/pad stage changes dimensions; crop returns to a stable canvas
+        // before rotation and final compositing.
         filters.push(format!(
-            "scale=w='max(2,trunc({width}*({scale})/2)*2)':h='max(2,trunc({height}*({scale})/2)*2)':force_original_aspect_ratio=decrease:eval=frame"
+            "format=rgba,scale=w='max(2,trunc({width}*({scale})/2)*2)':h='max(2,trunc({height}*({scale})/2)*2)':force_original_aspect_ratio=decrease:eval=frame"
         ));
         filters.push(format!(
-            "rotate=angle='({rotation})*PI/180':ow=iw:oh=ih:c=black@0"
+            "pad=w='max(iw,{width})':h='max(ih,{height})':x='if(lt(iw,{width}),(ow-iw)*({position_x})/100,0)':y='if(lt(ih,{height}),(oh-ih)*({position_y})/100,0)':color=black@0:eval=frame"
+        ));
+        filters.push(format!(
+            "crop={width}:{height}:x='(in_w-out_w)*({position_x})/100':y='(in_h-out_h)*({position_y})/100'"
+        ));
+        filters.push(format!(
+            "rotate=angle='({rotation})*PI/180':ow={diagonal}:oh={diagonal}:c=black@0"
+        ));
+        filters.push(format!(
+            "crop={width}:{height}:x=(in_w-out_w)/2:y=(in_h-out_h)/2"
         ));
     } else {
         let box_width = even_scaled_dimension(width, segment.overlay_scale);
@@ -2982,7 +3018,8 @@ mod keyframe_export_tests {
         ];
         let filter = build_image_overlay_filter(&clip, 1920, 1080);
         assert!(filter.contains("scale=w='max(2,trunc("));
-        assert!(filter.contains("eval=frame"));
+        assert!(filter.contains("pad=w='max(iw,1920)'"));
+        assert!(filter.contains("crop=1920:1080:x='(in_w-out_w)*("));
         assert!(filter.contains("rotate=angle="));
         assert!(filter.contains("geq=a='alpha(X,Y)*("));
     }
