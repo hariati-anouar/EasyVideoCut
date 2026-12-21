@@ -2275,13 +2275,12 @@
 }
 
 
-/* Canvas aspect-ratio picker: compact trigger with a clearly separated chevron
-   and a floating menu aligned to the preview toolbar. */
+/* Canvas aspect-ratio picker: compact spacing and geometrically accurate ratio glyphs. */
 .preview-options .canvas-ratio-control {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 .canvas-ratio-label {
   color: #8990a2;
@@ -2297,18 +2296,18 @@
 .canvas-ratio-trigger {
   display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 13px;
-  min-width: 91px;
-  height: 34px;
-  padding: 0 10px 0 12px;
+  justify-content: initial;
+  gap: 7px;
+  min-width: 77px;
+  height: 32px;
+  padding: 0 8px 0 9px;
   border: 1px solid #3d4358;
   border-radius: 8px;
   background: linear-gradient(180deg, #292e40 0%, #222737 100%);
   color: #e6e8f2;
   font-size: 11px;
   font-weight: 650;
-  letter-spacing: .15px;
+  letter-spacing: .1px;
   box-shadow: inset 0 1px 0 #ffffff08, 0 2px 7px #07091424;
   transition: border-color .15s ease, background .15s ease, box-shadow .15s ease;
 }
@@ -2324,9 +2323,10 @@
   outline-offset: 2px;
 }
 .canvas-ratio-trigger svg {
-  width: 14px;
-  height: 14px;
-  flex: 0 0 14px;
+  width: 13px;
+  height: 13px;
+  flex: 0 0 13px;
+  margin-left: auto;
   fill: none;
   stroke: #aeb3c6;
   stroke-width: 1.7;
@@ -2341,15 +2341,15 @@
 .canvas-ratio-menu {
   position: absolute;
   z-index: 80;
-  top: calc(100% + 8px);
+  top: calc(100% + 7px);
   right: 0;
   display: flex;
   flex-direction: column;
   gap: 3px;
-  width: 154px;
-  padding: 6px;
+  width: 146px;
+  padding: 5px;
   border: 1px solid #41475c;
-  border-radius: 10px;
+  border-radius: 9px;
   background: linear-gradient(155deg, #252a3a 0%, #1d2230 100%);
   box-shadow: 0 14px 34px #050711a8, inset 0 1px 0 #ffffff09;
   animation: canvas-ratio-menu-in .13s ease-out;
@@ -2361,10 +2361,10 @@
 .canvas-ratio-option {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
-  min-height: 35px;
-  padding: 0 9px;
+  min-height: 34px;
+  padding: 0 8px;
   border: 1px solid transparent;
   border-radius: 7px;
   background: transparent;
@@ -2384,31 +2384,44 @@
   background: linear-gradient(90deg, #393653, #2e3045);
   color: #e6e1ff;
 }
+/* The icon is a fixed centering box; its inner outline uses the true ratio. */
 .canvas-ratio-icon {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 18px;
+  flex: 0 0 20px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.canvas-ratio-icon::before {
+  content: "";
   display: block;
-  width: 19px;
-  height: 13px;
-  flex: 0 0 19px;
+  width: 18px;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  box-sizing: border-box;
   border: 1.4px solid #8d91a8;
   border-radius: 2px;
   background: #a99eff12;
 }
-.canvas-ratio-icon.ratio-icon-9-16 {
-  width: 10px;
-  height: 17px;
-  margin: 0 4.5px;
+.canvas-ratio-icon.ratio-icon-9-16::before {
+  width: auto;
+  height: 18px;
+  aspect-ratio: 9 / 16;
 }
-.canvas-ratio-icon.ratio-icon-1-1 {
-  width: 14px;
-  height: 14px;
-  margin: 0 2.5px;
+.canvas-ratio-icon.ratio-icon-1-1::before {
+  width: 16px;
+  height: 16px;
+  aspect-ratio: 1 / 1;
 }
-.canvas-ratio-icon.ratio-icon-4-5 {
-  width: 12px;
-  height: 15px;
-  margin: 0 3.5px;
+.canvas-ratio-icon.ratio-icon-4-5::before {
+  width: auto;
+  height: 18px;
+  aspect-ratio: 4 / 5;
 }
-.canvas-ratio-option.selected .canvas-ratio-icon {
+.canvas-ratio-option.selected .canvas-ratio-icon::before {
   border-color: #b7adff;
   background: #a99eff20;
 }
