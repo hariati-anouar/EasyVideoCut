@@ -149,6 +149,10 @@ type MediaItem = ProjectMedia & {
   height: number;
   thumbnailUrl?: string;
   thumbnailUrls?: string[];
+  /** Cached low-resolution copy used only by the preview player. */
+  proxyUrl?: string;
+  proxyPath?: string;
+  proxyScale?: 0.5 | 0.25;
   waveformPeaks?: number[];
   /** Original, unnormalised peak level used for clip-warning colours. */
   waveformPeakLevel?: number;
@@ -626,6 +630,8 @@ export default function App() {
   const timelineClipboardRef = useRef<TimelineClipboard>({ clips: [], captions: [] });
   const waveformRequestsRef = useRef(new Set<string>());
   const [media, setMedia] = useState<MediaItem[]>([]);
+  const [proxyGeneratingMediaId, setProxyGeneratingMediaId] = useState<string | null>(null);
+  const [useProxyPreview, setUseProxyPreview] = useState(false);
   const [clips, setClips] = useState<TimelineClip[]>([]);
   const [transitions, setTransitions] = useState<TimelineTransition[]>([]);
   const [captions, setCaptions] = useState<CaptionCue[]>([]);
@@ -1598,6 +1604,35 @@ export default function App() {
     } catch (error) {
       if (url.startsWith("blob:")) URL.revokeObjectURL(url);
       setMessage(error instanceof Error ? error.message : "Could not import this media file.");
+    }
+  }
+
+  async function createMediaProxy(mediaId: string, scale: 0.5 | 0.25) {
+    const source = mediaRef.current.find((item) => item.id === mediaId);
+    if (!source || source.kind !== "video") return;
+    if (!isTauri() || !source.path) {
+      setMessage("Proxy copies can be generated for videos opened from the desktop file picker.");
+      return;
+    }
+
+    setProxyGeneratingMediaId(mediaId);
+    setMessage("Creating a " + (scale === 0.5 ? "half-size" : "quarter-size") + " preview copy of " + source.fileName + "…");
+    try {
+      const proxyPath = await invoke<string>("generate_media_proxy", {
+        path: source.path,
+        scale,
+      });
+      if (!mediaRef.current.some((item) => item.id === mediaId)) return;
+      const proxyUrl = convertFileSrc(proxyPath);
+      syncMedia(mediaRef.current.map((item) => item.id === mediaId
+        ? { ...item, proxyPath, proxyUrl, proxyScale: scale }
+        : item));
+      setUseProxyPreview(true);
+      setMessage("Preview proxy ready for " + source.fileName + ". Export will continue to use the original file.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not create the preview proxy.");
+    } finally {
+      setProxyGeneratingMediaId((current) => current === mediaId ? null : current);
     }
   }
 
@@ -5135,6 +5170,27 @@ export default function App() {
                     <small>{item.kind === "image" ? "IMAGE" : item.kind === "audio" ? "AUDIO" : "VIDEO"}</small>
                   </span>
                 </button>
+                {item.kind === "video" && <select
+                  className={`media-proxy-select ${libraryViewMode}`}
+                  value={item.proxyScale ? String(item.proxyScale) : ""}
+                  disabled={!isTauri() || !item.path || proxyGeneratingMediaId === item.id}
+                  aria-label={`Preview proxy for ${item.fileName}`}
+                  title={!item.path ? "Open this video from the desktop file picker to create a proxy" : "Create a cached low-resolution copy for smoother preview"}
+                  onChange={(event) => {
+                    const value = Number(event.target.value);
+                    if (value === 0) {
+                      syncMedia(mediaRef.current.map((source) => source.id === item.id
+                        ? { ...source, proxyPath: undefined, proxyUrl: undefined, proxyScale: undefined }
+                        : source));
+                    } else if (value === 0.5 || value === 0.25) {
+                      void createMediaProxy(item.id, value);
+                    }
+                  }}
+                >
+                  <option value="">{proxyGeneratingMediaId === item.id ? "Creating…" : "Proxy"}</option>
+                  <option value="0.5">½ size</option>
+                  <option value="0.25">¼ size</option>
+                </select>}
                 <button
                   type="button"
                   className={`media-remove ${libraryViewMode}`}
@@ -5256,6 +5312,16 @@ export default function App() {
             <div><span className="live-dot" /> PREVIEW</div>
             <div className="preview-options">
               <label>Canvas <select value={ratio} onChange={(event) => setRatio(event.target.value as AspectRatio)}>{ratios.map((item) => <option key={item}>{item}</option>)}</select></label>
+              <label className="proxy-preview-control" title="Use cached low-resolution copies in preview; exports always use originals">
+                <input
+                  type="checkbox"
+                  checked={useProxyPreview}
+                  disabled={!media.some((item) => item.kind === "video" && Boolean(item.proxyUrl))}
+                  onChange={(event) => setUseProxyPreview(event.target.checked)}
+                  aria-label="Use proxy copies in preview"
+                />
+                Proxy preview
+              </label>
             </div>
           </div>
 
@@ -5344,7 +5410,7 @@ export default function App() {
                   ? `inset(${cropMask.top}% ${Math.max(0, 100 - cropMask.left - cropMask.width)}% ${Math.max(0, 100 - cropMask.top - cropMask.height)}% ${cropMask.left}%)`
                   : undefined;
                 return <div
-                  key={previewVideoKey}
+                  key={previewVideoKey + (useProxyPreview && item.proxyPath ? ":proxy" : ":original")}
                   className="preview-video-mask"
                   style={{
                     zIndex: getTimelinePreviewLayerZIndex(orderedTracks.length, trackOrder, transitionPreview?.role === "incoming"),
@@ -5359,7 +5425,7 @@ export default function App() {
                       if (element) videoRefs.current.set(clip.id, element);
                       else videoRefs.current.delete(clip.id);
                     }}
-                    src={item.url}
+                    src={useProxyPreview && item.proxyUrl ? item.proxyUrl : item.url}
                     muted={clip.audioEnabled === false || clip.audioMuted === true || tracks.find((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.audioEnabled === false || !isClipAudibleAtTime(clip, playhead)}
                     playsInline
                     preload="auto"
@@ -5999,9 +6065,14 @@ export default function App() {
                 type="button"
                 className={transformTab === "resize" ? "transform-action tool-action active" : "transform-action tool-action"}
                 onClick={() => {
+                  const deactivate = transformTab === "resize";
                   setTransformTab((current) => current === "resize" ? null : "resize");
                   setCropSelectionRect(null);
                   setPreviewTransformDraft(null);
+                  if (deactivate) {
+                    clearTimelineSelection();
+                    setMessage("Resize tool disabled. Timeline selection cleared.");
+                  }
                 }}
                 disabled={!selectedEffectTargets.length && !selectedCaptionId}
                 title="Resize selected video, image, or subtitle"

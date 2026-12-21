@@ -28,6 +28,25 @@ async fn get_ffmpeg_version() -> Result<String, String> {
 }
 
 #[tauri::command]
+async fn generate_media_proxy(
+    app: tauri::AppHandle,
+    path: String,
+    scale: f64,
+) -> Result<String, String> {
+    let cache_directory = app.path().app_cache_dir()
+        .map_err(|error| format!("Could not locate the application cache folder: {error}"))?;
+    let proxy_path = tauri::async_runtime::spawn_blocking(move || {
+        media::generate_media_proxy(&path, scale, &cache_directory)
+    })
+    .await
+    .map_err(|error| format!("Media proxy task failed: {error}"))??;
+    app.asset_protocol_scope()
+        .allow_file(&proxy_path)
+        .map_err(|error| format!("Could not allow the cached preview file: {error}"))?;
+    Ok(proxy_path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
 async fn get_audio_waveform(path: String, bars: usize) -> Result<media::AudioWaveformData, String> {
     tauri::async_runtime::spawn_blocking(move || media::audio_waveform(&path, bars))
         .await
@@ -140,6 +159,7 @@ pub fn run() {
             get_ffmpeg_version,
             get_audio_waveform,
             get_media_tools_status,
+            generate_media_proxy,
             export_timeline,
             save_project_file,
             load_project_file,
@@ -163,6 +183,7 @@ pub fn run() {
         get_ffmpeg_version,
         get_audio_waveform,
         get_media_tools_status,
+        generate_media_proxy,
         export_timeline,
         save_project_file,
         load_project_file,

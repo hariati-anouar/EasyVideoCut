@@ -2254,3 +2254,31 @@
   color: #fff;
   box-shadow: 0 0 0 1px #9184ff33, 0 0 9px #796bdb33;
 }
+
+
+/* Lightweight preview-copy controls */
+.media-proxy-select {
+  flex: 0 0 auto;
+  max-width: 86px;
+  min-width: 64px;
+  height: 26px;
+  padding: 0 5px;
+  border: 1px solid #454b5a;
+  border-radius: 6px;
+  background: #171a22;
+  color: #b9c0ce;
+  font-size: 8px;
+  font-weight: 600;
+}
+.media-proxy-select:disabled { opacity: .48; cursor: not-allowed; }
+.media-proxy-select.grid { width: 100%; max-width: none; min-width: 0; height: 23px; flex: 0 0 23px; }
+.proxy-preview-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #a8afbd;
+  font-size: 9px;
+  white-space: nowrap;
+}
+.proxy-preview-control input { accent-color: #8877f5; margin: 0; }
+.proxy-preview-control:has(input:disabled) { opacity: .42; }

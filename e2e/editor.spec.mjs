@@ -44,6 +44,8 @@ async function installDesktopBridge(page) {
           return state.saveSelections.shift() ?? "C:\\EVC-QA\\output.mp4";
         case "get_media_tools_status":
           return { ffmpegVersion: "ffmpeg e2e-stub", ffprobeVersion: "ffprobe e2e-stub" };
+        case "generate_media_proxy":
+          return args.path.replace(/\.mp4$/i, args.scale === 0.25 ? ".proxy-quarter.mp4" : ".proxy-half.mp4");
         case "get_transcription_models":
           return { models: [], activeModelId: "base.en", modelsDirectory: "C:\\EVC-QA\\models" };
         case "get_audio_waveform":
@@ -440,4 +442,36 @@ test("a saved project reopens with its transition and can export with live progr
   expect(request.media).toHaveLength(2);
   expect(request.clips).toHaveLength(2);
   expect(request.clips.some((clip) => clip.transitionType === "light-leak")).toBe(true);
+});
+
+
+test("Resize toggles off by clearing the full timeline selection", async ({ page }) => {
+  await startEditorWithTwoVideos(page);
+  await page.locator(".clip-block").first().click();
+  const resize = page.getByRole("button", { name: "Resize selected item" });
+  await expect(resize).toHaveAttribute("aria-pressed", "true");
+  await resize.click();
+  await expect(resize).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator(".clip-block.selected")).toHaveCount(0);
+});
+
+test("proxy preview uses a cached copy while export keeps original media paths", async ({ page }) => {
+  await startEditorWithTwoVideos(page);
+
+  await page.getByLabel("Preview proxy for scene-a.mp4").selectOption("0.5");
+  await expect(page.getByLabel("Use proxy copies in preview")).toBeChecked();
+  await expect.poll(() => page.locator(".preview-player video.preview-layer").first().getAttribute("src"))
+    .toContain("proxy-half.mp4");
+
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Export project" })).toBeVisible();
+  await page.getByRole("button", { name: "Export MP4", exact: true }).click();
+  const progress = page.getByRole("progressbar", { name: "Export progress" });
+  await expect(progress).toHaveAttribute("aria-valuenow", "24");
+  const request = await page.evaluate(() => window.__EVC_E2E__.getExportRequest());
+  expect(request.media.map((item) => item.path)).toEqual([
+    "C:\\EVC-QA\\scene-a.mp4",
+    "C:\\EVC-QA\\scene-b.mp4",
+  ]);
+  await page.evaluate(() => window.__EVC_E2E__.releaseExport());
 });

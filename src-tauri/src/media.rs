@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{hash_map::DefaultHasher, HashMap, HashSet};
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -414,6 +415,102 @@ pub fn media_tools_status() -> Result<MediaToolsStatus, String> {
 
 pub fn ffmpeg_version() -> Result<String, String> {
     executable_version("ffmpeg")
+}
+
+fn media_proxy_scale_filter(scale: f64) -> Result<String, String> {
+    if (scale - 0.5).abs() > f64::EPSILON && (scale - 0.25).abs() > f64::EPSILON {
+        return Err("Proxy size must be either half or quarter resolution.".to_string());
+    }
+    Ok(format!(
+        "scale=w='max(2,trunc(iw*{scale:.2}/2)*2)':h='max(2,trunc(ih*{scale:.2}/2)*2)':flags=fast_bilinear"
+    ))
+}
+
+fn media_proxy_cache_key(
+    canonical_path: &Path,
+    file_size: u64,
+    modified_nanos: u128,
+    scale: f64,
+) -> String {
+    let mut hasher = DefaultHasher::new();
+    canonical_path.to_string_lossy().hash(&mut hasher);
+    file_size.hash(&mut hasher);
+    modified_nanos.hash(&mut hasher);
+    scale.to_bits().hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
+/// Create or reuse a low-resolution preview copy. This cache is never used by export_timeline.
+pub fn generate_media_proxy(
+    path: &str,
+    scale: f64,
+    cache_directory: &Path,
+) -> Result<PathBuf, String> {
+    let filter = media_proxy_scale_filter(scale)?;
+    let input = PathBuf::from(path)
+        .canonicalize()
+        .map_err(|error| format!("Could not access the original video: {error}"))?;
+    let metadata = fs::metadata(&input)
+        .map_err(|error| format!("Could not inspect the original video: {error}"))?;
+    if !metadata.is_file() {
+        return Err("The selected proxy source is not a file.".to_string());
+    }
+    let modified_nanos = metadata.modified().ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_default();
+    let key = media_proxy_cache_key(&input, metadata.len(), modified_nanos, scale);
+    let directory = cache_directory.join("media-proxies");
+    fs::create_dir_all(&directory)
+        .map_err(|error| format!("Could not create the preview cache folder: {error}"))?;
+    let proxy_path = directory.join(format!("proxy-{key}.mp4"));
+    if proxy_path.is_file() && fs::metadata(&proxy_path).map(|entry| entry.len() > 0).unwrap_or(false) {
+        return Ok(proxy_path);
+    }
+
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let temporary_path = directory.join(format!("proxy-{key}-{}-{nonce}.tmp.mp4", std::process::id()));
+    let mut command = Command::new("ffmpeg");
+    configure_hidden_console(&mut command);
+    let output = command
+        .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i"])
+        .arg(&input)
+        .args(["-map", "0:v:0", "-map", "0:a?", "-vf"])
+        .arg(&filter)
+        .args([
+            "-c:v", "libx264",
+            "-preset", "ultrafast",
+            "-crf", "28",
+            "-pix_fmt", "yuv420p",
+            "-threads", "2",
+            "-c:a", "aac",
+            "-b:a", "96k",
+            "-movflags", "+faststart",
+        ])
+        .arg(&temporary_path)
+        .output()
+        .map_err(|error| format!("FFmpeg could not start proxy generation: {error}"))?;
+
+    if !output.status.success() {
+        let _ = fs::remove_file(&temporary_path);
+        let detail = String::from_utf8_lossy(&output.stderr);
+        let detail = detail.trim();
+        return Err(if detail.is_empty() {
+            "FFmpeg could not create a preview proxy from this video.".to_string()
+        } else {
+            format!("FFmpeg could not create the preview proxy: {detail}")
+        });
+    }
+
+    if let Err(error) = fs::rename(&temporary_path, &proxy_path) {
+        if proxy_path.is_file() && fs::metadata(&proxy_path).map(|entry| entry.len() > 0).unwrap_or(false) {
+            let _ = fs::remove_file(&temporary_path);
+            return Ok(proxy_path);
+        }
+        let _ = fs::remove_file(&temporary_path);
+        return Err(format!("Could not store the generated preview proxy: {error}"));
+    }
+    Ok(proxy_path)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -3086,5 +3183,32 @@ mod keyframe_export_tests {
         assert!(graph.graph.contains("eval=frame"));
         assert!(graph.graph.contains("100.000000"));
         assert!(graph.graph.contains("25.000000"));
+    }
+}
+
+
+#[cfg(test)]
+mod media_proxy_tests {
+    use super::*;
+
+    #[test]
+    fn proxy_filter_supports_only_half_and_quarter_resolution() {
+        let half = media_proxy_scale_filter(0.5).expect("half-size proxy filter");
+        let quarter = media_proxy_scale_filter(0.25).expect("quarter-size proxy filter");
+        assert!(half.contains("iw*0.50"));
+        assert!(quarter.contains("iw*0.25"));
+        assert!(half.contains("flags=fast_bilinear"));
+        assert!(media_proxy_scale_filter(0.75).is_err());
+        assert!(media_proxy_scale_filter(0.0).is_err());
+    }
+
+    #[test]
+    fn proxy_cache_key_changes_when_source_or_resolution_changes() {
+        let path = Path::new("C:/sample/source.mp4");
+        let base = media_proxy_cache_key(path, 1000, 50, 0.5);
+        assert_eq!(base, media_proxy_cache_key(path, 1000, 50, 0.5));
+        assert_ne!(base, media_proxy_cache_key(path, 1001, 50, 0.5));
+        assert_ne!(base, media_proxy_cache_key(path, 1000, 51, 0.5));
+        assert_ne!(base, media_proxy_cache_key(path, 1000, 50, 0.25));
     }
 }
