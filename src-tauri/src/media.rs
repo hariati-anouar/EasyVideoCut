@@ -2245,10 +2245,42 @@ mod tests {
         assert!(graph.graph.contains("[0:v:0]"));
         assert!(graph.graph.contains("[1:v:0]"));
         assert!(graph.graph.contains("overlay=0:0"));
-        assert!(graph.graph.contains("overlay=x='(main_w-overlay_w)*(50.000000)/100+main_w*0.0000':y='(main_h-overlay_h)*(50.000000)/100+main_h*0.0000':eval=frame"));
+        assert!(graph.graph.contains("overlay=x='(main_w-overlay_w)*0.5000+main_w*0.0000':y='(main_h-overlay_h)*0.5000+main_h*0.0000':format=auto"));
         assert!(graph.graph.contains("between(t,1.000000,6.000000)"));
         assert_eq!(graph.video_label.as_deref(), Some("[vout]"));
         assert!(graph.audio_label.is_some());
+    }
+
+
+    #[test]
+    fn filter_graph_uses_a_fixed_canvas_for_animated_image_layers() {
+        let mut second_media = media("image");
+        second_media.id = "animated-image".to_string();
+        let mut overlay = segment();
+        overlay.id = "animated-overlay-clip".to_string();
+        overlay.media_id = "animated-image".to_string();
+        overlay.track_id = "overlay-1".to_string();
+        overlay.track_kind = "overlay".to_string();
+        overlay.track_order = 1;
+        overlay.timeline_start = 1.0;
+        overlay.keyframes = vec![
+            keyframe("positionX", 0.0, 15.0, "linear"),
+            keyframe("positionX", 5.0, 85.0, "ease-in-out"),
+            keyframe("positionY", 0.0, 25.0, "linear"),
+            keyframe("positionY", 5.0, 75.0, "linear"),
+        ];
+        let mut audio_ids = HashSet::new();
+        audio_ids.insert("source-1".to_string());
+        let graph = build_filter_graph(
+            &[media("video"), second_media],
+            &[segment(), overlay],
+            1280, 720, 30.0, 6.0, &audio_ids, true
+        ).expect("animated image filter graph");
+        assert!(graph.graph.contains("pad=w='max(iw,1280)'"));
+        assert!(graph.graph.contains("crop=1280:720:x='(in_w-out_w)*("));
+        assert!(graph.graph.contains("overlay=x='main_w*0.0000':y='main_h*0.0000'"));
+        assert!(graph.graph.contains("pow(-2*"));
+        assert!(graph.graph.contains("between(t,1.000000,6.000000)"));
     }
 
     #[test]
