@@ -475,3 +475,18 @@ test("proxy preview uses a cached copy while export keeps original media paths",
   ]);
   await page.evaluate(() => window.__EVC_E2E__.releaseExport());
 });
+
+
+test("selecting a visual timeline clip automatically activates Resize", async ({ page }) => {
+  await startEditorWithTwoVideos(page);
+
+  const resizeButton = page.getByRole("button", { name: "Resize selected item" });
+  if (await resizeButton.getAttribute("aria-pressed") === "true") {
+    await resizeButton.click();
+  }
+  await expect(resizeButton).toHaveAttribute("aria-pressed", "false");
+
+  await page.locator(".clip-block").first().click();
+  await expect(resizeButton).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".clip-block.selected")).toHaveCount(1);
+});

@@ -538,7 +538,10 @@ function createVideoThumbnail(url: string, targetTimeSeconds?: number): Promise<
         if (!context) return finish(null);
         context.imageSmoothingEnabled = true;
         context.imageSmoothingQuality = "high";
-        const scale = Math.max(canvas.width / video.videoWidth, canvas.height / video.videoHeight);
+        context.fillStyle = "#11141b";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        // Use contain rather than cover so vertical footage is shown in full.
+        const scale = Math.min(canvas.width / video.videoWidth, canvas.height / video.videoHeight);
         const width = video.videoWidth * scale;
         const height = video.videoHeight * scale;
         context.drawImage(video, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
@@ -1407,6 +1410,9 @@ export default function App() {
     const primaryId = nextIds.includes(caption.id) ? caption.id : nextIds[nextIds.length - 1] ?? null;
     setSelectedCaptionIds(nextIds);
     setSelectedCaptionId(primaryId);
+    setTransformTab("resize");
+    setCropSelectionRect(null);
+    setPreviewTransformDraft(null);
     if (!additive) {
       setSelectedClipId(null);
       setSelectedClipIds([]);
@@ -2660,6 +2666,18 @@ export default function App() {
     setSelectedTransitionId(null);
   }
 
+  function activateResizeForClip(clip: TimelineClip) {
+    const source = mediaRef.current.find((item) => item.id === clip.mediaId);
+    const kind = getTimelineClipKind(clip, source);
+    if (kind === "video" || kind === "image") {
+      setTransformTab("resize");
+      setCropSelectionRect(null);
+      setPreviewTransformDraft(null);
+    } else {
+      setTransformTab(null);
+    }
+  }
+
   function updatePlayheadFromHandlePointer(clientX: number) {
     const timeline = timelineScrollRef.current;
     if (!timeline) return;
@@ -3218,6 +3236,7 @@ export default function App() {
     setSelectedClipId(clip.id);
     setSelectedTransitionId(null);
     setSelectedClipIds(groupClips.map((item) => item.id));
+    activateResizeForClip(clip);
     if (!keepGroup) {
       setSelectedCaptionId(null);
       setSelectedCaptionIds([]);
@@ -5170,27 +5189,33 @@ export default function App() {
                     <small>{item.kind === "image" ? "IMAGE" : item.kind === "audio" ? "AUDIO" : "VIDEO"}</small>
                   </span>
                 </button>
-                {item.kind === "video" && <select
-                  className={`media-proxy-select ${libraryViewMode}`}
-                  value={item.proxyScale ? String(item.proxyScale) : ""}
-                  disabled={!isTauri() || !item.path || proxyGeneratingMediaId === item.id}
-                  aria-label={`Preview proxy for ${item.fileName}`}
-                  title={!item.path ? "Open this video from the desktop file picker to create a proxy" : "Create a cached low-resolution copy for smoother preview"}
-                  onChange={(event) => {
-                    const value = Number(event.target.value);
-                    if (value === 0) {
-                      syncMedia(mediaRef.current.map((source) => source.id === item.id
-                        ? { ...source, proxyPath: undefined, proxyUrl: undefined, proxyScale: undefined }
-                        : source));
-                    } else if (value === 0.5 || value === 0.25) {
-                      void createMediaProxy(item.id, value);
-                    }
-                  }}
-                >
-                  <option value="">{proxyGeneratingMediaId === item.id ? "Creating…" : "Proxy"}</option>
-                  <option value="0.5">½ size</option>
-                  <option value="0.25">¼ size</option>
-                </select>}
+                {item.kind === "video" && <label className={`media-proxy-control ${libraryViewMode}`}>
+                  <span className="media-proxy-label">Preview</span>
+                  <select
+                    className="media-proxy-select"
+                    value={item.proxyScale ? String(item.proxyScale) : "off"}
+                    disabled={!isTauri() || !item.path || proxyGeneratingMediaId === item.id}
+                    aria-label={`Preview quality for ${item.fileName}`}
+                    title={!item.path
+                      ? "Open this video from the desktop file picker to create a proxy"
+                      : "Proxy copies make preview playback lighter. Export always uses the original video."}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      if (value === "off") {
+                        syncMedia(mediaRef.current.map((source) => source.id === item.id
+                          ? { ...source, proxyPath: undefined, proxyUrl: undefined, proxyScale: undefined }
+                          : source));
+                      } else if (value === "0.5" || value === "0.25") {
+                        void createMediaProxy(item.id, value === "0.5" ? 0.5 : 0.25);
+                      }
+                    }}
+                  >
+                    <option value="off">Original</option>
+                    <option value="0.5">Half · 50%</option>
+                    <option value="0.25">Quarter · 25%</option>
+                  </select>
+                  <small>{proxyGeneratingMediaId === item.id ? "Creating proxy…" : "Preview only · Export original"}</small>
+                </label>}
                 <button
                   type="button"
                   className={`media-remove ${libraryViewMode}`}
@@ -5380,8 +5405,14 @@ export default function App() {
                     onPointerMove={(event) => movePreviewTransform(event, clip)}
                     onPointerUp={(event) => finishPreviewTransform(event, clip)}
                     onPointerCancel={(event) => finishPreviewTransform(event, clip)}
-                    onClick={() => { setSelectedClipId(clip.id);
-    setSelectedTransitionId(null); setSelectedClipIds([clip.id]); setSelectedCaptionId(null); setSelectedCaptionIds([]); }}
+                    onClick={() => {
+                      setSelectedClipId(clip.id);
+                      setSelectedTransitionId(null);
+                      setSelectedClipIds([clip.id]);
+                      setSelectedCaptionId(null);
+                      setSelectedCaptionIds([]);
+                      activateResizeForClip(clip);
+                    }}
                     style={{
                       zIndex: getTimelinePreviewLayerZIndex(orderedTracks.length, trackOrder, transitionPreview?.role === "incoming"),
                       display: isTrackVisible(clip.trackId ?? DEFAULT_VIDEO_TRACK_ID) ? undefined : "none",
@@ -5445,8 +5476,14 @@ export default function App() {
                     onPointerMove={(event) => movePreviewTransform(event, clip)}
                     onPointerUp={(event) => finishPreviewTransform(event, clip)}
                     onPointerCancel={(event) => finishPreviewTransform(event, clip)}
-                    onClick={() => { setSelectedClipId(clip.id);
-      setSelectedTransitionId(null); setSelectedClipIds([clip.id]); setSelectedCaptionId(null); setSelectedCaptionIds([]); }}
+                    onClick={() => {
+                      setSelectedClipId(clip.id);
+                      setSelectedTransitionId(null);
+                      setSelectedClipIds([clip.id]);
+                      setSelectedCaptionId(null);
+                      setSelectedCaptionIds([]);
+                      activateResizeForClip(clip);
+                    }}
                     onLoadStart={() => markVisualClipReady(clip.id, false)}
                     onLoadedData={() => markVisualClipReady(clip.id, true)}
                     onError={() => markVisualClipReady(clip.id, false)}
@@ -6342,6 +6379,7 @@ export default function App() {
                         : expandCompoundClipIds(clipsRef.current, [...selectedClipIds, ...clickedGroupIds]);
                       setSelectedClipIds(nextIds);
                       setSelectedClipId(nextIds.at(-1) ?? null);
+                      activateResizeForClip(clip);
                       setMessage(`${nextIds.length} clips selected.`);
                     }
                   }}
@@ -6351,6 +6389,7 @@ export default function App() {
                     const contextClipIds = expandCompoundClipIds(clipsRef.current, baseClipIds);
                     setSelectedClipId(clip.id);
                     setSelectedClipIds(contextClipIds);
+                    activateResizeForClip(clip);
                     setSelectedCaptionId(null);
                     setSelectedCaptionIds([]);
                     setSelectedTransitionId(null);

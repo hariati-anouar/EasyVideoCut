@@ -1,54 +1,96 @@
 # EasyVideoCut
 
-**Video editing, made easy.**
+**A simple desktop video editor for everyday editing.**
 
-EasyVideoCut is an early-stage, local-first video editor. The goal is to make the most common editing tasks approachable without the complexity of a professional editing workstation.
+[![CI](https://github.com/hariati-anouar/EasyVideoCut/actions/workflows/ci.yml/badge.svg?branch=feature/multitrack-export)](https://github.com/hariati-anouar/EasyVideoCut/actions/workflows/ci.yml)
+[![Windows Setup](https://github.com/hariati-anouar/EasyVideoCut/actions/workflows/windows-package.yml/badge.svg?branch=feature/multitrack-export)](https://github.com/hariati-anouar/EasyVideoCut/actions/workflows/windows-package.yml)
+[![Android APK](https://github.com/hariati-anouar/EasyVideoCut/actions/workflows/android-package.yml/badge.svg?branch=feature/multitrack-export)](https://github.com/hariati-anouar/EasyVideoCut/actions/workflows/android-package.yml)
 
-> **Current prototype:** import multiple local videos, images, and audio files; arrange video, image, audio, and subtitle items on type-locked timeline tracks; move selected groups together while preserving their relative track layout; start with one generic track that adopts the type of its first item; create additional tracks by dragging items vertically; mix enabled video and audio tracks during playback; delete tracks and their clips; trim or extend both clip edges; crop and resize clips; and save/reopen multi-source `.evc` projects. Export supports Original, 480p, 720p, 1080p, 2K, 4K, and 8K dimensions, Original/24/30/50/60/custom FPS, MP4, WebM, MKV, MOV, and audio-only MP3/WAV/AAC. The Windows installer includes FFmpeg and FFprobe; local development and non-Windows builds use tools available on PATH.
+EasyVideoCut is an early-stage, local-first video editor built around a straightforward workflow: import media, arrange it on a multitrack timeline, make visual and audio adjustments, add captions and transitions, then export the result. Media processing and speech recognition run locally on the device.
 
-> **Project portability:** project files store absolute paths to imported media. Keep every source file in the same location to reopen the project. Media relinking and portable project folders are future work.
+> **Development status:** this repository is actively evolving. The feature list below describes the current prototype, not a promise that every feature is production-ready.
 
-> **Codec note:** the Windows installer bundles the FFmpeg 9.1 Essentials build with the encoders used by the current export presets (H.264/libx264, VP9, FFV1, ProRes, MP3, and Opus). See [the FFmpeg distribution notes](docs/FFMPEG-DISTRIBUTION.md) for the exact source, checksum, and license details. Development builds and other platforms continue to use FFmpeg/FFprobe from PATH.
+## Screenshots
 
-> **Name note:** EasyVideoCut is the current working name, not a cleared trademark. Similar names have been identified in the video-editing space. Recheck brand and domain availability before a public release.
+The screenshot areas are intentionally left open so project screenshots can be added later.
 
-## Product principles
+### Main editor
 
-- **Beginner-first:** show only the controls needed for the selected task.
-- **Local-first:** keep media and transcription on the user's device wherever practical.
-- **Non-destructive:** preserve source media and store edits as project instructions until export.
-- **Cross-platform architecture, desktop-first delivery:** keep the core shareable while making Windows the first complete target.
-- **Small first release:** deliver a reliable core before adding transitions, effects, and advanced audio tools.
+<!-- ADD SCREENSHOT HERE: docs/images/main-editor.png -->
 
-## Current editing workflow
+_Screenshot placeholder — add the main editor image here._
 
-1. Import multiple video, image, and audio files into the media library.
-2. Click an item already in the Media Library to add another instance. New projects start with one empty generic track. Its type is set by the first item placed on it; additional tracks are created by dragging an item vertically into empty space above or below a row.
-3. Zoom the timeline with the slider/buttons or hold Ctrl while scrolling the mouse wheel over the timeline; the point under the pointer stays in place. Scroll horizontally to reach later parts of long videos. Drag video, image, audio, or subtitle items horizontally to move them in time, or drop them onto a compatible track of the same type (or an unused generic track). Tracks keep the type of the first item placed on them. Dropping onto another clip inserts it and shifts following clips forward. Drag an item far enough into empty space above or below a row to create a new track.
-4. Drag the divider above the full-width timeline to resize the lower editing area: drag it up to give the timeline more room and shrink the upper preview workspace, or down to enlarge the preview. The Media Library shows image previews and video-frame thumbnails (with an audio waveform icon for audio files). Use the top workspace tabs for Media, Captions, Transitions, and Effects (the future tools are marked Soon). Drag the vertical dividers beside the Media Library or Inspector to resize either side panel. Remove an imported source from the Media Library with its trash button; this also removes all timeline clips using that source but never deletes the original file from disk. Split, trim, select, and delete individual clips. Timeline snapping is enabled by default: clips align to other clip edges and the playhead while moving or trimming, and the playhead snaps to clip edges while seeking. Use the magnet button immediately before Delete to toggle snapping. Drag a clip vertically into empty space to create a matching track above or below its current row. Empty duplicate tracks are cleaned up automatically after edits, while one base track for each media type in use remains available; populated tracks can also be deleted from their headers. Drag either edge of video, image, or audio clips to trim or extend them. Drag the playhead handle above the tracks to seek. Press Delete or Backspace to remove the selected clip; deleting a clip preserves the timing and gaps of all remaining clips. Use the Inspector or preview handles to resize and reposition visual clips. In the preview, the magnet also snaps video and image centers to the canvas horizontally, vertically, or both, with visible guide lines; image overlays can move beyond the canvas edges.
-5. Switch to **Captions** in the top bar to add individual subtitles at the playhead, edit their wording and timing in the Inspector, place subtitle blocks on dedicated caption tracks, choose a visual preset, and preview them over the video. Import or export standard `.srt` files; caption styles and the default style are saved in the `.evc` project.
-6. Use **Captions → Auto** to download a local Whisper model, mark the one you want as active, choose a spoken language, and generate subtitles from the selected video or audio clip. The initial catalog includes Tiny, Base, and Small English/multilingual models. Downloads are verified with SHA-256 and can be cancelled; the model weights are stored separately in the app data folder and are not bundled with the installer. Transcription runs locally using FFmpeg and Whisper.cpp.
-7. Save and reopen projects as `.evc` files. The original source files remain unchanged.
-6. Enable or mute sound independently for each video or audio track; enabled tracks play together during timeline preview. Export video using MP4/H.264, WebM/VP9, MKV/FFV1, or MOV/ProRes 422, or export the timeline audio as MP3, WAV, or AAC.
+### Media Library and timeline
 
-## Export behavior
+<!-- ADD SCREENSHOT HERE: docs/images/media-library-timeline.png -->
 
-- **Resolution:** Original, 480p, 720p, 1080p, 1440p (2K), 2160p (4K), or 4320p (8K).
-- **Original:** uses the first source video's dimensions when available and does not upscale low-resolution sources automatically. If the first source is below the supported Original range, the initial preset falls back to 1080p.
-- **FPS:** Original is the default; FFprobe reads the source frame rate. Optional output rates are 24, 30, 50, 60, or a custom value from 1 to 240 FPS.
-- **Aspect ratio:** resolution changes preserve the selected canvas aspect ratio; media is fitted or cropped rather than stretched.
-- **Audio-only:** mixes audio from timeline audio clips and audio streams in video clips into MP3, WAV, or AAC.
+_Screenshot placeholder — add the Media Library and timeline image here._
+
+### Captions, transitions, and effects
+
+<!-- ADD SCREENSHOT HERE: docs/images/captions-transitions-effects.png -->
+
+_Screenshot placeholder — add the captions, transitions, and effects image here._
+
+## Current features
+
+- **Media Library:** import multiple local videos, images, and audio files; preview thumbnails; add another instance of an imported item to the timeline.
+- **Multitrack timeline:** arrange video, image, audio, and subtitle items on separate compatible tracks; create tracks by dragging vertically; move, split, trim, and delete clips; multi-select and move groups; use snapping and undo/redo.
+- **Compound clips:** group selected timeline clips into a compound group and ungroup them while preserving the original clip timing and track layout.
+- **Visual controls:** resize, position, rotate, and mirror video or image layers; crop video; adjust opacity; use on-canvas handles and center guides.
+- **Keyframes:** animate supported visual properties and clip volume over time, with interpolation handled by the preview and FFmpeg export pipeline.
+- **Transitions:** add transitions between adjacent clips, including Light Leak and other built-in transition styles.
+- **Effects:** apply and adjust the currently available clip effects.
+- **Captions:** create and edit subtitles, style them, and import or export standard SRT files.
+- **Automatic captions:** download a local Whisper model, choose a language, and transcribe video or audio without sending media to a hosted transcription service.
+- **Audio controls:** manage clip and track audio, adjust volume, mute clips, and use fade in/out controls.
+- **Export:** render video or audio with FFmpeg using the available output formats, resolutions, and frame-rate settings.
+- **Preview proxies:** optionally create cached half-resolution or quarter-resolution copies of imported desktop videos to make timeline preview lighter. Proxies are used only for preview; **export always uses the original source files**.
+
+## Preview proxies
+
+Large or high-resolution videos can be demanding to decode during editing, especially on computers without a dedicated graphics card. For videos opened through the desktop file picker, choose **Half (50%)** or **Quarter (25%)** in the Media Library to create a cached preview copy.
+
+- **Original:** use the source video for preview.
+- **Half:** create a preview copy at half width and half height.
+- **Quarter:** create a preview copy at one quarter width and one quarter height.
+- The generated proxy is kept in the application's cache and can be reused.
+- Switching proxy preview off does not change the project edit or source file.
+- Export reads the original media path and does not use the reduced-resolution proxy.
+
+The proxy option is currently available for video files imported with the native desktop file picker. Browser-only file imports do not have a native file path for proxy generation.
+
+## Typical workflow
+
+1. Import videos, images, and audio into the Media Library.
+2. Click a library item to add it to the timeline. New projects begin with an empty general track that adopts the type of the first item placed on it.
+3. Arrange clips across compatible tracks. Drag clips horizontally to change timing or vertically to create/move tracks. Use Ctrl/Command-click to select multiple items.
+4. Use the timeline tools to split, trim, snap, move, copy, paste, compound, or delete items. Deleting a clip preserves the timing and gaps of the remaining clips.
+5. Select a video or image to adjust its scale, position, rotation, mirror, crop, opacity, and keyframes in the Inspector or preview. Select subtitles to edit their text, timing, and style.
+6. Open Captions to create subtitles manually, import an SRT file, or run local Whisper transcription.
+7. Add transitions between cuts and apply the available clip effects. Preview proxies can be enabled for large videos to reduce the decoding load during editing.
+8. Save the project as an `.evc` file and export the final video or audio. Export uses the original source files.
+
+## Export
+
+Current export choices include:
+
+- **Video resolutions:** Original, 480p, 720p, 1080p, 2K, 4K, and 8K, subject to source and canvas settings.
+- **Frame rates:** Original, 24, 30, 50, 60, or a custom rate from 1 to 240 FPS.
+- **Video containers/codecs:** MP4/H.264, WebM/VP9, MKV/FFV1, and MOV/ProRes 422.
+- **Audio-only formats:** MP3, WAV, and AAC.
+- **Captions:** project captions can be included in video export; SRT import/export is available separately.
+
+The Original resolution option uses the first source video's dimensions when available and avoids automatically upscaling low-resolution footage.
 
 ## Technology
 
-- **Desktop/mobile shell:** Tauri 2.
-- **Shared application backend:** Rust.
-- **Interface:** React, TypeScript, and Vite.
-- **Media processing:** FFmpeg and FFprobe, called by the Rust media service.
-- **Project data:** versioned JSON `.evc` documents that reference original local media files.
-- **Speech recognition:** Whisper.cpp models are downloaded on demand, verified, and stored locally; no audio is sent to a hosted transcription service.
-
-The Tauri application startup is shared through `src-tauri/src/lib.rs`, so future Android and iOS targets do not require a second application entry point. Platform-specific filesystem access, dialogs, packaging, and permissions stay behind adapters.
+- **Desktop shell:** Tauri 2.
+- **Application logic:** React, TypeScript, and Rust.
+- **Frontend build:** Vite.
+- **Media processing:** FFmpeg and FFprobe.
+- **Speech recognition:** Whisper.cpp with locally downloaded models.
+- **Project format:** versioned JSON documents stored as `.evc` files.
 
 ## Run the frontend prototype
 
@@ -59,15 +101,9 @@ npm install
 npm run dev
 ```
 
-The browser-based importer is useful for UI development. Native project saving and FFmpeg export require the Tauri desktop application and media files selected through its native file picker.
+The browser-based importer is useful for interface development. Native project saving, proxy generation, and FFmpeg export require the Tauri desktop application.
 
-Run the platform-independent core tests:
-
-```bash
-npm run test:core
-```
-
-## Run as a desktop app
+## Run the desktop application
 
 Install the Tauri 2 prerequisites for your operating system, including Rust and native build tools, then run:
 
@@ -76,9 +112,9 @@ npm install
 npm run tauri:dev
 ```
 
-The Windows packaging command downloads and verifies the pinned FFmpeg 9.1 Essentials archive, stages ffmpeg.exe and ffprobe.exe, and bundles them with the installer. For npm run tauri:dev, install FFmpeg and FFprobe locally and make both commands available on PATH.
+For local development, install FFmpeg and FFprobe and make both commands available on `PATH`. The Windows installer bundles the supported FFmpeg and FFprobe executables.
 
-Run checks:
+## Checks and tests
 
 ```bash
 npm run check
@@ -88,18 +124,46 @@ cargo check --manifest-path src-tauri/Cargo.toml
 cargo test --manifest-path src-tauri/Cargo.toml --lib
 ```
 
-See [docs/PRODUCT.md](docs/PRODUCT.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ROADMAP.md](docs/ROADMAP.md), [docs/PROTOTYPE-STATUS.md](docs/PROTOTYPE-STATUS.md), and [CONTRIBUTING.md](CONTRIBUTING.md).
+Browser interaction tests use Playwright:
+
+```bash
+npm run test:e2e
+```
 
 ## Build a Windows installer (.exe)
 
-The repository includes a manual GitHub Actions workflow that builds a 64-bit Windows NSIS setup executable only (no MSI):
+The **Windows Setup** GitHub Actions workflow builds a 64-bit Windows NSIS setup executable:
 
 1. Open the repository's **Actions** tab.
-2. Select **Windows Setup**.
-3. Select **Run workflow** on the branch you want to package.
-4. When the run succeeds, open the run page and download the `EasyVideoCut-Windows-Setup` artifact.
+2. Choose **Windows Setup**.
+3. Select **Run workflow** on the branch to package.
+4. When the run succeeds, open its page and download the `EasyVideoCut-Windows-Setup` artifact.
 
-This is a development installer, not a signed public release. The Windows setup bundles FFmpeg 9.1 Essentials and FFprobe automatically; users do not need a separate FFmpeg installation or PATH change. The bundled static FFmpeg build is GPLv3; retain the included notices and review [the distribution notes](docs/FFMPEG-DISTRIBUTION.md) before publishing releases.
+[Open Windows Setup workflow](https://github.com/hariati-anouar/EasyVideoCut/actions/workflows/windows-package.yml)
+
+This is a development installer, not a signed public release. The Windows package includes FFmpeg 9.1 Essentials and FFprobe. The bundled FFmpeg build is GPLv3; retain the included notices and review [the distribution notes](docs/FFMPEG-DISTRIBUTION.md) before publishing.
+
+The repository also contains CI and Android APK workflows:
+
+- [CI and automated tests](https://github.com/hariati-anouar/EasyVideoCut/actions/workflows/ci.yml)
+- [Android APK workflow](https://github.com/hariati-anouar/EasyVideoCut/actions/workflows/android-package.yml)
+
+## Project documentation
+
+- [Product overview](docs/PRODUCT.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Roadmap](docs/ROADMAP.md)
+- [Prototype status](docs/PROTOTYPE-STATUS.md)
+- [FFmpeg distribution notes](docs/FFMPEG-DISTRIBUTION.md)
+- [Contributing](CONTRIBUTING.md)
+
+## Project notes
+
+Project documents currently store references to local source files. Keep the original media files in the same location to reopen a project; portable project folders and automatic media relinking remain future improvements.
+
+The current preview proxy cache covers reduced-resolution video copies. Caching rendered effects and compound-clip previews is a separate optimization and is not described as implemented here.
+
+EasyVideoCut is the current working name; trademark and domain availability have not been cleared.
 
 ## License
 
