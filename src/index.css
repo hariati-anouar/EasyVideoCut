@@ -2297,10 +2297,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: initial;
-  gap: 7px;
-  min-width: 77px;
+  gap: 5px;
+  width: 58px;
+  min-width: 58px;
   height: 32px;
-  padding: 0 8px 0 9px;
+  padding: 0 4px 0 8px;
   border: 1px solid #3d4358;
   border-radius: 8px;
   background: linear-gradient(180deg, #292e40 0%, #222737 100%);
@@ -2346,7 +2347,7 @@
   display: flex;
   flex-direction: column;
   gap: 3px;
-  width: 146px;
+  width: 108px;
   padding: 5px;
   border: 1px solid #41475c;
   border-radius: 9px;
@@ -2426,7 +2427,8 @@
   background: #a99eff20;
 }
 .canvas-ratio-check {
-  margin-left: auto;
+  margin-left: 0;
+  flex: 0 0 auto;
   color: #b9adff;
   font-size: 12px;
 }
