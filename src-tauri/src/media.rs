@@ -380,6 +380,20 @@ fn configure_hidden_console(command: &mut Command) {
     let _ = command;
 }
 
+/// Proxy encoding runs below normal priority on Windows so editing and export
+/// remain responsive. Other platforms use a conservative FFmpeg thread limit.
+fn configure_background_process(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+        command.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
+    }
+    #[cfg(not(windows))]
+    let _ = command;
+}
+
 /// Return the app-managed media tools folder only when both executables are present.
 pub fn bundled_media_tools_dir(resource_dir: &Path) -> Option<PathBuf> {
     let directory = resource_dir.join("media-tools");
@@ -578,10 +592,16 @@ pub fn generate_media_proxy(
 
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
     let temporary_path = directory.join(format!("proxy-{key}-{}-{nonce}.tmp.mp4", std::process::id()));
+    let worker_threads = std::thread::available_parallelism()
+        .map(|count| if count.get() >= 12 { "2" } else { "1" })
+        .unwrap_or("1");
     let mut command = Command::new("ffmpeg");
-    configure_hidden_console(&mut command);
+    configure_background_process(&mut command);
     let output = command
-        .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i"])
+        .args([
+            "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+            "-filter_threads", "1", "-threads", worker_threads, "-i",
+        ])
         .arg(&input)
         .args(["-map", "0:v:0", "-map", "0:a?", "-vf"])
         .arg(&filter)
@@ -590,7 +610,7 @@ pub fn generate_media_proxy(
             "-preset", "ultrafast",
             "-crf", "28",
             "-pix_fmt", "yuv420p",
-            "-threads", "2",
+            "-threads", worker_threads,
             "-c:a", "aac",
             "-b:a", "96k",
             "-movflags", "+faststart",

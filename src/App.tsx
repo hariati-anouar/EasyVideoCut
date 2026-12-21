@@ -104,6 +104,7 @@ import {
   type ExportMode,
   type ExportResolution,
 } from "./core/export";
+import { automaticProxyScale, shouldGenerateAutomaticProxy } from "./core/media-performance";
 
 import {
   CAPTION_STYLE_PRESETS,
@@ -636,7 +637,10 @@ export default function App() {
   const transitionDragRef = useRef<TimelineTransitionDrag | null>(null);
   const transitionPresetDragRef = useRef<TransitionPresetDrag | null>(null);
   const mediaRef = useRef<MediaItem[]>([]);
-  const proxyPreviewGenerationTokenRef = useRef(0);
+  const automaticProxyQueueRef = useRef<string[]>([]);
+  const automaticProxyQueuedIdsRef = useRef(new Set<string>());
+  const automaticProxyQueueRunningRef = useRef(false);
+  const exportingRef = useRef(false);
   const clipsRef = useRef<TimelineClip[]>([]);
   const transitionsRef = useRef<TimelineTransition[]>([]);
   const captionsRef = useRef<CaptionCue[]>([]);
@@ -651,7 +655,6 @@ export default function App() {
   const timelineClipboardRef = useRef<TimelineClipboard>({ clips: [], captions: [] });
   const waveformRequestsRef = useRef(new Set<string>());
   const [media, setMedia] = useState<MediaItem[]>([]);
-  const [useProxyPreview, setUseProxyPreview] = useState(false);
   const [clips, setClips] = useState<TimelineClip[]>([]);
   const [transitions, setTransitions] = useState<TimelineTransition[]>([]);
   const [captions, setCaptions] = useState<CaptionCue[]>([]);
@@ -1605,8 +1608,8 @@ export default function App() {
     try {
       const item = await probeMedia(fileName, url, path, kind, restoredId);
       syncMedia([...mediaRef.current, item]);
-      if (kind === "video" && useProxyPreview && item.path) {
-        void createMediaProxy(item.id, automaticProxyScale(item));
+      if (kind === "video" && item.path) {
+        enqueueAutomaticMediaProxy(item.id);
       }
 
       if (kind === "video") {
@@ -1633,48 +1636,65 @@ export default function App() {
     }
   }
 
-  async function createMediaProxy(mediaId: string, scale: 0.5 | 0.25) {
+  async function createMediaProxy(mediaId: string, scale: 0.5 | 0.25): Promise<boolean> {
     const source = mediaRef.current.find((item) => item.id === mediaId);
-    if (!source || source.kind !== "video" || source.proxyUrl) return;
-    if (!isTauri() || !source.path) return;
+    if (!source || source.kind !== "video" || source.proxyUrl || !source.path) return false;
+    if (!isTauri()) return false;
 
-    setMessage("Preparing a smoother preview for " + source.fileName + "…");
     try {
       const proxyPath = await invoke<string>("generate_media_proxy", {
         path: source.path,
         scale,
       });
-      if (!mediaRef.current.some((item) => item.id === mediaId)) return;
+      if (!mediaRef.current.some((item) => item.id === mediaId)) return false;
       const proxyUrl = convertFileSrc(proxyPath);
       syncMedia(mediaRef.current.map((item) => item.id === mediaId
         ? { ...item, proxyPath, proxyUrl, proxyScale: scale }
         : item));
-      setMessage("Smoother preview is ready. Export will continue to use the original video.");
+      return true;
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not prepare a smoother preview.");
+      setMessage("Could not prepare a lighter preview for " + source.fileName + ". The original video will remain in use. " + String(error));
+      return false;
     }
   }
 
-  function automaticProxyScale(source: MediaItem): 0.5 | 0.25 {
-    return Math.max(source.width, source.height) >= 2560 ? 0.25 : 0.5;
+  function enqueueAutomaticMediaProxy(mediaId: string) {
+    if (!isTauri()) return;
+    const source = mediaRef.current.find((item) => item.id === mediaId);
+    if (!source || source.kind !== "video" || !source.path || source.proxyUrl) return;
+
+    const deviceMemory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+    const deviceProfile = {
+      logicalCores: navigator.hardwareConcurrency || 4,
+      memoryGiB: Number.isFinite(deviceMemory) ? deviceMemory : undefined,
+    };
+    if (!shouldGenerateAutomaticProxy(source.width, source.height, deviceProfile)) return;
+    if (automaticProxyQueuedIdsRef.current.has(mediaId)) return;
+
+    automaticProxyQueuedIdsRef.current.add(mediaId);
+    automaticProxyQueueRef.current.push(mediaId);
+    void processAutomaticProxyQueue();
   }
 
-  function handleProxyPreviewToggle(enabled: boolean) {
-    setUseProxyPreview(enabled);
-    if (!enabled) {
-      proxyPreviewGenerationTokenRef.current += 1;
-      return;
-    }
-
-    const requestToken = ++proxyPreviewGenerationTokenRef.current;
-    void (async () => {
-      const sources = [...mediaRef.current];
-      for (const source of sources) {
-        if (requestToken !== proxyPreviewGenerationTokenRef.current) return;
-        if (source.kind !== "video" || source.proxyUrl || !source.path) continue;
-        await createMediaProxy(source.id, automaticProxyScale(source));
+  async function processAutomaticProxyQueue() {
+    if (!isTauri() || exportingRef.current || automaticProxyQueueRunningRef.current) return;
+    automaticProxyQueueRunningRef.current = true;
+    try {
+      while (!exportingRef.current && automaticProxyQueueRef.current.length > 0) {
+        const mediaId = automaticProxyQueueRef.current.shift();
+        if (!mediaId) continue;
+        automaticProxyQueuedIdsRef.current.delete(mediaId);
+        const source = mediaRef.current.find((item) => item.id === mediaId);
+        if (!source || source.kind !== "video" || !source.path || source.proxyUrl) continue;
+        await createMediaProxy(mediaId, automaticProxyScale(source.width, source.height));
       }
-    })();
+    } finally {
+      automaticProxyQueueRunningRef.current = false;
+      // The queue resumes after export; only one proxy is ever encoded at a time.
+      if (!exportingRef.current && automaticProxyQueueRef.current.length > 0) {
+        void processAutomaticProxyQueue();
+      }
+    }
   }
 
   function addExistingMediaToTimeline(item: MediaItem) {
@@ -2403,6 +2423,7 @@ export default function App() {
       setDefaultCaptionStyleId(project.defaultCaptionStyleId);
       for (const item of restoredMedia) {
         if (item.kind !== "video") continue;
+        if (item.path) enqueueAutomaticMediaProxy(item.id);
         void createMediaThumbnailStrip(item).then((thumbnailUrls) => {
           if (!thumbnailUrls.length || !mediaRef.current.some((source) => source.id === item.id)) return;
           syncMedia(mediaRef.current.map((source) => source.id === item.id
@@ -4858,6 +4879,7 @@ export default function App() {
             positionY: style.positionY,
           }))
         : [];
+      exportingRef.current = true;
       setExporting(true);
       setExportProgress({ phase: "preparing", percent: 0, elapsedSeconds: 0, remainingSeconds: null, speed: null });
       setMessage("Exporting with FFmpeg…");
@@ -4929,7 +4951,9 @@ export default function App() {
       setMessage("Export failed: " + String(error));
     } finally {
       unlistenExportProgress?.();
+      exportingRef.current = false;
       setExporting(false);
+      void processAutomaticProxyQueue();
     }
   }
 
@@ -5345,16 +5369,6 @@ export default function App() {
             <div><span className="live-dot" /> PREVIEW</div>
             <div className="preview-options">
               <label>Canvas <select value={ratio} onChange={(event) => setRatio(event.target.value as AspectRatio)}>{ratios.map((item) => <option key={item}>{item}</option>)}</select></label>
-              <label className="proxy-preview-control" title="Automatically prepares lighter preview copies for smoother playback. Export always uses the original videos.">
-                <input
-                  type="checkbox"
-                  checked={useProxyPreview}
-                  disabled={!isTauri() || !media.some((item) => item.kind === "video" && Boolean(item.path))}
-                  onChange={(event) => handleProxyPreviewToggle(event.target.checked)}
-                  aria-label="Smooth preview"
-                />
-                Smooth preview
-              </label>
             </div>
           </div>
 
@@ -5449,7 +5463,7 @@ export default function App() {
                   ? `inset(${cropMask.top}% ${Math.max(0, 100 - cropMask.left - cropMask.width)}% ${Math.max(0, 100 - cropMask.top - cropMask.height)}% ${cropMask.left}%)`
                   : undefined;
                 return <div
-                  key={previewVideoKey + (useProxyPreview && item.proxyPath ? ":proxy" : ":original")}
+                  key={previewVideoKey + (item.proxyPath ? ":proxy" : ":original")}
                   className="preview-video-mask"
                   style={{
                     zIndex: getTimelinePreviewLayerZIndex(orderedTracks.length, trackOrder, transitionPreview?.role === "incoming"),
@@ -5464,7 +5478,7 @@ export default function App() {
                       if (element) videoRefs.current.set(clip.id, element);
                       else videoRefs.current.delete(clip.id);
                     }}
-                    src={useProxyPreview && item.proxyUrl ? item.proxyUrl : item.url}
+                    src={item.proxyUrl ?? item.url}
                     muted={clip.audioEnabled === false || clip.audioMuted === true || tracks.find((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.audioEnabled === false || !isClipAudibleAtTime(clip, playhead)}
                     playsInline
                     preload="auto"
