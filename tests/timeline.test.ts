@@ -86,8 +86,8 @@ test("keyframes interpolate values, can be toggled, and stay aligned through spl
   assert.equal(getClipKeyframedValue(animated, "opacity", 5, 0.6), 0.6);
 
   const eased = upsertClipKeyframe(
-    upsertClipKeyframe(clip, "positionX", 0, 0, "x-start"),
-    "positionX", 10, 100, "x-end", "ease-in",
+    upsertClipKeyframe(clip, "positionX", 0, 0, "x-start", "ease-in"),
+    "positionX", 10, 100, "x-end",
   );
   assert.equal(getClipKeyframedValue(eased, "positionX", 5), 25);
 
