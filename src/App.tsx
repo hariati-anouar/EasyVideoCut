@@ -1664,7 +1664,6 @@ export default function App() {
   function activateCropTool() {
     if (!selectedClip || selectedClipKind !== "video") return;
     setTransformTab("crop");
-    setWorkspaceTab("media");
     setPreviewTransformDraft(null);
     setPlaying(false);
     setCropSelectionRect(selectedClip.cropMask
@@ -5766,9 +5765,35 @@ export default function App() {
             <div className="timeline-edit-actions" aria-label="Timeline editing tools">
               <button type="button" onClick={undoTimeline} disabled={!historyState.canUndo} title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
               <button type="button" onClick={redoTimeline} disabled={!historyState.canRedo} title="Redo (Ctrl+Y)" aria-label="Redo">↷</button>
-              <button type="button" onClick={trimStart} disabled={!selectedClip && !selectedCaption} title="Trim selected clip or caption start to the playhead" aria-label="Trim start">◧</button>
+              <button
+                type="button"
+                className="trim-action"
+                onClick={trimStart}
+                disabled={!selectedClip && !selectedCaption}
+                title="Trim In · move the left edge of the selected clip or caption to the playhead"
+                aria-label="Trim left edge to playhead"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M6 4v16" />
+                  <path d="M8 12h11" />
+                  <path d="m15 8 4 4-4 4" />
+                </svg>
+              </button>
               <button type="button" onClick={splitAtPlayhead} disabled={!selectedClip && !selectedCaption} title="Split selected clip or caption at the playhead" aria-label="Split">✂</button>
-              <button type="button" onClick={trimEnd} disabled={!selectedClip && !selectedCaption} title="Trim selected clip or caption end to the playhead" aria-label="Trim end">◨</button>
+              <button
+                type="button"
+                className="trim-action"
+                onClick={trimEnd}
+                disabled={!selectedClip && !selectedCaption}
+                title="Trim Out · move the right edge of the selected clip or caption to the playhead"
+                aria-label="Trim right edge to playhead"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M18 4v16" />
+                  <path d="M16 12H5" />
+                  <path d="m9 8-4 4 4 4" />
+                </svg>
+              </button>
               <span className="toolbar-separator" aria-hidden="true" />
               <button
                 type="button"
@@ -5790,8 +5815,7 @@ export default function App() {
                 onClick={() => {
                   setTransformTab("resize");
                   setCropSelectionRect(null);
-                  if (selectedCaptionId) { setWorkspaceTab("captions"); setCaptionSection("styles"); }
-                  else { setWorkspaceTab("media"); }
+                  setPreviewTransformDraft(null);
                 }}
                 disabled={!selectedEffectTargets.length && !selectedCaptionId}
                 title="Resize selected video, image, or subtitle"
@@ -6127,7 +6151,7 @@ export default function App() {
                     aria-valuemax={200}
                     aria-valuenow={Math.round(clip.audioVolume ?? 100)}
                     title={`Drag vertically to adjust volume: ${Math.round(clip.audioVolume ?? 100)}%`}
-                    style={{ top: `${volumeLineTop}px` }}
+                    style={{ top: `${volumeLineTop + 3}px` }}
                     onPointerDown={(event) => beginClipAudioVolumeDrag(event, clip)}
                     onPointerMove={moveClipAudioVolumeDrag}
                     onPointerUp={finishClipAudioVolumeDrag}
@@ -6231,14 +6255,8 @@ export default function App() {
             />
             </div>
           </div>
-          <div className="status-message" role="status">{message}</div>
+          <div className="status-message sr-only" role="status" aria-live="polite">{message}</div>
           </section>
-
-      <footer className="app-footer">
-        <span>EasyVideoCut <b>0.1.0</b></span>
-        <span className={mediaTools.ready ? "tool-status ready" : "tool-status"}><span className="footer-dot">●</span>{mediaTools.message}</span>
-        <span>Multi-layer editing</span>
-      </footer>
 
       {pendingRelink && <div className="modal-backdrop relink-backdrop" role="presentation">
         <section className="relink-dialog" role="dialog" aria-modal="true" aria-labelledby="relink-title">

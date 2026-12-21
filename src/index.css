@@ -2110,3 +2110,92 @@
     0 0 0 1px rgba(235, 229, 255, .13),
     0 2px 7px rgba(4, 5, 12, .22);
 }
+
+
+/* Timeline refinement requested from the December 2026 UI review. */
+/* All editor scrollbars share the same subdued purple treatment. */
+:root * {
+  scrollbar-color: #786ce8 #1a1d29;
+  scrollbar-width: thin;
+}
+:root *::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+:root *::-webkit-scrollbar-track {
+  border-radius: 8px;
+  background: #1a1d29;
+}
+:root *::-webkit-scrollbar-thumb {
+  border: 2px solid #1a1d29;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #958aff, #6658d5);
+}
+:root *::-webkit-scrollbar-thumb:hover {
+  background: #a89eff;
+}
+
+/* Keep Crop and Resize the same compact dimensions as the other toolbar tools. */
+.timeline-edit-actions .transform-action.tool-action {
+  width: 29px;
+  min-width: 29px;
+  height: 28px;
+  padding: 4px;
+  border-radius: 5px;
+}
+.timeline-edit-actions .trim-action {
+  display: inline-flex;
+  width: 29px;
+  min-width: 29px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border-radius: 5px;
+}
+.timeline-edit-actions .trim-action svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.timeline-edit-actions .trim-action:hover:not(:disabled) {
+  border-color: #8177c8;
+  background: #34374b;
+  color: #f0edff;
+}
+
+/* Remove the separator below the toolbar and let the timeline scroller reach the bottom. */
+.timeline-panel .timeline-header {
+  margin-bottom: 7px;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.timeline-panel {
+  padding-bottom: 0;
+}
+.timeline-panel .timeline-scroll {
+  padding-bottom: 0;
+}
+
+/* Lower the gain guide slightly so it sits closer to the short waveform bars. */
+.clip-block .clip-volume-line {
+  transform: translateY(calc(-50% + 3px));
+}
+
+/* Preserve live status announcements without reserving a visible footer row. */
+.status-message.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
