@@ -2,7 +2,12 @@ $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $releaseVersion = "9.1"
-$archiveUrl = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
+$archiveUrls = @(
+    # Official release asset for the exact pinned FFmpeg version.
+    "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
+    # Secondary mirror in case GitHub Releases is temporarily unavailable.
+    "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
+)
 $expectedSha256 = "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
 $targetDirectory = Join-Path $repositoryRoot "src-tauri\resources\media-tools"
@@ -42,8 +47,39 @@ $extractDirectory = Join-Path $tempDirectory "extracted"
 try {
     New-Item -ItemType Directory -Path $tempDirectory -Force | Out-Null
     New-Item -ItemType Directory -Path $extractDirectory -Force | Out-Null
-    Write-Host "Downloading FFmpeg $releaseVersion Essentials..."
-    Invoke-WebRequest -Uri $archiveUrl -OutFile $archivePath -UseBasicParsing
+    # Try the version-pinned GitHub release first, then the secondary Gyan mirror.
+    # Each source gets three attempts so transient 5xx/network errors do not fail the build.
+    $downloaded = $false
+    $downloadErrors = @()
+    foreach ($sourceUrl in $archiveUrls) {
+        for ($attempt = 1; $attempt -le 3; $attempt++) {
+            try {
+                if (Test-Path $archivePath) {
+                    Remove-Item -LiteralPath $archivePath -Force
+                }
+                Write-Host "Downloading FFmpeg $releaseVersion Essentials (attempt $attempt/3)..."
+                Invoke-WebRequest -Uri $sourceUrl -OutFile $archivePath -UseBasicParsing -TimeoutSec 180
+                $downloaded = $true
+                break
+            } catch {
+                if (Test-Path $archivePath) {
+                    Remove-Item -LiteralPath $archivePath -Force
+                }
+                $downloadErrors += "$sourceUrl (attempt $attempt/3): $($_.Exception.Message)"
+                if ($attempt -lt 3) {
+                    $delaySeconds = 5 * $attempt
+                    Write-Warning "FFmpeg download failed. Retrying in $delaySeconds seconds. $($_.Exception.Message)"
+                    Start-Sleep -Seconds $delaySeconds
+                }
+            }
+        }
+        if ($downloaded) { break }
+        Write-Warning "This FFmpeg source is unavailable. Trying the next verified source."
+    }
+
+    if (-not $downloaded) {
+        throw ("Could not download FFmpeg $releaseVersion from any verified source:" + [Environment]::NewLine + ($downloadErrors -join [Environment]::NewLine))
+    }
 
     $actualSha256 = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($actualSha256 -ne $expectedSha256) {

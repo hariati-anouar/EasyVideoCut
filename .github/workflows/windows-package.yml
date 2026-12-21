@@ -27,7 +27,7 @@ jobs:
       - name: Install frontend dependencies
         run: npm install
 
-      - name: Download and verify bundled FFmpeg and FFprobe
+      - name: Download and verify bundled FFmpeg (GitHub release with mirror fallback)
         shell: powershell
         run: ./scripts/prepare-ffmpeg.ps1
 
