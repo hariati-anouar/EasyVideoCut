@@ -47,6 +47,30 @@ async fn generate_media_proxy(
 }
 
 #[tauri::command]
+async fn generate_video_thumbnails(
+    app: tauri::AppHandle,
+    path: String,
+    duration_seconds: f64,
+) -> Result<Vec<String>, String> {
+    let cache_directory = app.path().app_cache_dir()
+        .map_err(|error| format!("Could not locate the application cache folder: {error}"))?;
+    let thumbnails = tauri::async_runtime::spawn_blocking(move || {
+        media::generate_video_thumbnails(&path, duration_seconds, &cache_directory)
+    })
+    .await
+    .map_err(|error| format!("Video thumbnail task failed: {error}"))??;
+
+    let mut urls = Vec::with_capacity(thumbnails.len());
+    for thumbnail in thumbnails {
+        app.asset_protocol_scope()
+            .allow_file(&thumbnail)
+            .map_err(|error| format!("Could not allow the cached video thumbnail: {error}"))?;
+        urls.push(thumbnail.to_string_lossy().to_string());
+    }
+    Ok(urls)
+}
+
+#[tauri::command]
 async fn get_audio_waveform(path: String, bars: usize) -> Result<media::AudioWaveformData, String> {
     tauri::async_runtime::spawn_blocking(move || media::audio_waveform(&path, bars))
         .await
@@ -160,6 +184,7 @@ pub fn run() {
             get_audio_waveform,
             get_media_tools_status,
             generate_media_proxy,
+            generate_video_thumbnails,
             export_timeline,
             save_project_file,
             load_project_file,
@@ -184,6 +209,7 @@ pub fn run() {
         get_audio_waveform,
         get_media_tools_status,
         generate_media_proxy,
+        generate_video_thumbnails,
         export_timeline,
         save_project_file,
         load_project_file,

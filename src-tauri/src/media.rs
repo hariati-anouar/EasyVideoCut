@@ -417,6 +417,114 @@ pub fn ffmpeg_version() -> Result<String, String> {
     executable_version("ffmpeg")
 }
 
+fn media_thumbnail_cache_key(
+    canonical_path: &Path,
+    file_size: u64,
+    modified_nanos: u128,
+    duration_seconds: f64,
+) -> String {
+    let mut hasher = DefaultHasher::new();
+    canonical_path.to_string_lossy().hash(&mut hasher);
+    file_size.hash(&mut hasher);
+    modified_nanos.hash(&mut hasher);
+    duration_seconds.to_bits().hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
+fn video_thumbnail_filter() -> &'static str {
+    "scale=480:270:force_original_aspect_ratio=decrease,pad=480:270:(ow-iw)/2:(oh-ih)/2:color=0x11141b"
+}
+
+/// Extract five full-frame thumbnails for the Media Library and timeline.
+/// FFmpeg seeks directly to each sample and stores JPEGs in the application cache.
+pub fn generate_video_thumbnails(
+    path: &str,
+    duration_seconds: f64,
+    cache_directory: &Path,
+) -> Result<Vec<PathBuf>, String> {
+    if !duration_seconds.is_finite() || duration_seconds <= 0.0 {
+        return Err("The video duration is invalid for thumbnail extraction.".to_string());
+    }
+
+    let input = PathBuf::from(path)
+        .canonicalize()
+        .map_err(|error| format!("Could not access the original video for thumbnails: {error}"))?;
+    let metadata = fs::metadata(&input)
+        .map_err(|error| format!("Could not inspect the video for thumbnails: {error}"))?;
+    if !metadata.is_file() {
+        return Err("The selected thumbnail source is not a file.".to_string());
+    }
+    let modified_nanos = metadata.modified().ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_default();
+    let key = media_thumbnail_cache_key(&input, metadata.len(), modified_nanos, duration_seconds);
+    let directory = cache_directory.join("video-thumbnails");
+    fs::create_dir_all(&directory)
+        .map_err(|error| format!("Could not create the video thumbnail cache: {error}"))?;
+
+    let final_paths: Vec<PathBuf> = (0..5)
+        .map(|index| directory.join(format!("thumbnail-{key}-{index}.jpg")))
+        .collect();
+    if final_paths.iter().all(|thumbnail| {
+        thumbnail.is_file() && fs::metadata(thumbnail).map(|entry| entry.len() > 0).unwrap_or(false)
+    }) {
+        return Ok(final_paths);
+    }
+
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let filter = video_thumbnail_filter();
+    let mut thumbnails = Vec::with_capacity(5);
+    for (index, final_path) in final_paths.iter().enumerate() {
+        if final_path.is_file() && fs::metadata(final_path).map(|entry| entry.len() > 0).unwrap_or(false) {
+            thumbnails.push(final_path.clone());
+            continue;
+        }
+
+        let sample_time = (duration_seconds * (index as f64 + 0.5) / 5.0)
+            .clamp(0.0, (duration_seconds - 0.01).max(0.0));
+        let temporary_path = directory.join(format!(
+            "thumbnail-{key}-{index}-{}-{nonce}.tmp.jpg",
+            std::process::id()
+        ));
+        let mut command = Command::new("ffmpeg");
+        configure_hidden_console(&mut command);
+        let output = command
+            .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-ss"])
+            .arg(format!("{sample_time:.3}"))
+            .args(["-i"])
+            .arg(&input)
+            .args(["-map", "0:v:0", "-frames:v", "1", "-vf", filter, "-q:v", "3"])
+            .arg(&temporary_path)
+            .output()
+            .map_err(|error| format!("FFmpeg could not start video thumbnail extraction: {error}"))?;
+
+        if !output.status.success()
+            || !temporary_path.is_file()
+            || fs::metadata(&temporary_path).map(|entry| entry.len() == 0).unwrap_or(true)
+        {
+            let _ = fs::remove_file(&temporary_path);
+            continue;
+        }
+
+        if let Err(error) = fs::rename(&temporary_path, final_path) {
+            if final_path.is_file() && fs::metadata(final_path).map(|entry| entry.len() > 0).unwrap_or(false) {
+                let _ = fs::remove_file(&temporary_path);
+                thumbnails.push(final_path.clone());
+                continue;
+            }
+            let _ = fs::remove_file(&temporary_path);
+            return Err(format!("Could not store the generated video thumbnail: {error}"));
+        }
+        thumbnails.push(final_path.clone());
+    }
+
+    if thumbnails.is_empty() {
+        return Err("FFmpeg could not extract a thumbnail from this video.".to_string());
+    }
+    Ok(thumbnails)
+}
+
 fn media_proxy_scale_filter(scale: f64) -> Result<String, String> {
     if (scale - 0.5).abs() > f64::EPSILON && (scale - 0.25).abs() > f64::EPSILON {
         return Err("Proxy size must be either half or quarter resolution.".to_string());
@@ -2107,6 +2215,22 @@ fn add_audio_codec(command: &mut Command, format: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn video_thumbnail_filter_contains_full_frame_without_cropping() {
+        let filter = video_thumbnail_filter();
+        assert!(filter.contains("scale=480:270:force_original_aspect_ratio=decrease"));
+        assert!(filter.contains("pad=480:270:(ow-iw)/2:(oh-ih)/2"));
+        assert!(!filter.contains("force_original_aspect_ratio=increase"));
+    }
+
+    #[test]
+    fn video_thumbnail_cache_key_changes_when_source_duration_changes() {
+        let path = Path::new("source.mp4");
+        let first = media_thumbnail_cache_key(path, 1024, 99, 10.0);
+        let second = media_thumbnail_cache_key(path, 1024, 99, 20.0);
+        assert_ne!(first, second);
+    }
 
     fn media(kind: &str) -> MediaInput {
         MediaInput {
