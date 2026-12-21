@@ -36,6 +36,9 @@ import {
   getClipDuration,
   getClipEnd,
   getClipAudioFadeGain,
+  getClipKeyframedValue,
+  upsertClipKeyframe,
+  removeClipKeyframe,
   getClipPreviewPlayerKey,
   getAdjacentClipPair,
   getAdjacentClipPairAtTime,
@@ -72,6 +75,42 @@ const sampleClip: TimelineClip = {
   sourceEnd: 12,
   timelineStart: 0,
 };
+
+test("keyframes interpolate values, can be toggled, and stay aligned through split and trim", () => {
+  const clip = { ...sampleClip, sourceStart: 0, sourceEnd: 10, timelineStart: 0 };
+  const withStart = upsertClipKeyframe(clip, "scale", 0, 1, "scale-start");
+  const animated = upsertClipKeyframe(withStart, "scale", 10, 2, "scale-end");
+  assert.equal(getClipKeyframedValue(animated, "scale", 0), 1);
+  assert.equal(getClipKeyframedValue(animated, "scale", 5), 1.5);
+  assert.equal(getClipKeyframedValue(animated, "scale", 10), 2);
+  assert.equal(getClipKeyframedValue(animated, "opacity", 5, 0.6), 0.6);
+
+  const eased = upsertClipKeyframe(
+    upsertClipKeyframe(clip, "positionX", 0, 0, "x-start"),
+    "positionX", 10, 100, "x-end", "ease-in",
+  );
+  assert.equal(getClipKeyframedValue(eased, "positionX", 5), 25);
+
+  const removed = removeClipKeyframe(animated, "scale", 10);
+  assert.equal(removed.keyframes?.length, 1);
+
+  const keyed = upsertClipKeyframe(
+    upsertClipKeyframe(clip, "volume", 0, 0, "volume-start"),
+    "volume", 10, 200, "volume-end",
+  );
+  const split = splitClip(keyed, 5);
+  assert.ok(split);
+  const [left, right] = split;
+  assert.equal(getClipKeyframedValue(left, "volume", 5), 100);
+  assert.equal(getClipKeyframedValue(right, "volume", 0), 100);
+  assert.equal(getClipKeyframedValue(right, "volume", 5), 200);
+
+  const trimmedStart = trimClipStartAtTime(animated, 4);
+  assert.equal(getClipKeyframedValue(trimmedStart, "scale", 0), 1.4);
+  assert.equal(getClipKeyframedValue(trimmedStart, "scale", 6), 2);
+  const trimmedEnd = trimClipEndAtTime(animated, 6);
+  assert.equal(getClipKeyframedValue(trimmedEnd, "scale", 6), 1.6);
+});
 
 test("compound clips preserve their timeline layout and can be uncompounded", () => {
   const second = { ...sampleClip, id: "clip-2", trackId: "audio-1", timelineStart: 14 };

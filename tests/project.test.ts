@@ -139,6 +139,40 @@ test("saves and restores a standalone transition item", () => {
   assert.equal(parsed.clips[0]?.transitionOut, undefined);
 });
 
+test("round-trips keyframes and opacity in a project clip", () => {
+  const project = createEmptyProject("Keyframe round trip", "keyframe-round-trip");
+  project.media = [{ id: "media-1", fileName: "source.mp4", durationSeconds: 10 }];
+  project.clips = [{
+    id: "clip-1",
+    mediaId: "media-1",
+    sourceStart: 0,
+    sourceEnd: 8,
+    timelineStart: 0,
+    opacity: 0.8,
+    keyframes: [
+      { id: "scale-0", property: "scale", time: 0, value: 1 },
+      { id: "scale-1", property: "scale", time: 4, value: 1.5, interpolation: "ease-in-out" },
+      { id: "volume-1", property: "volume", time: 2, value: 140 },
+    ],
+  }];
+  const parsed = parseProjectDocument(serializeProjectDocument(project));
+  assert.equal(parsed.clips[0]?.opacity, 0.8);
+  assert.deepEqual(parsed.clips[0]?.keyframes, project.clips[0]?.keyframes);
+});
+
+test("rejects invalid keyframe properties, times, and values", () => {
+  const project = createEmptyProject("Invalid keyframes", "invalid-keyframes");
+  project.media = [{ id: "media-1", fileName: "source.mp4", durationSeconds: 10 }];
+  const invalid = {
+    ...project,
+    clips: [{
+      id: "clip-1", mediaId: "media-1", sourceStart: 0, sourceEnd: 5, timelineStart: 0,
+      keyframes: [{ id: "bad", property: "positionZ", time: -1, value: Number.NaN }],
+    }],
+  };
+  assert.throws(() => parseProjectDocument(JSON.stringify(invalid)), /missing required or valid fields/);
+});
+
 test("creates a predictable empty project document", () => {
   const project = createEmptyProject(
     "Test edit",

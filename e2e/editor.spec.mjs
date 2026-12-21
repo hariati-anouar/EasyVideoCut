@@ -263,6 +263,52 @@ test("timeline Mirror and Rotate actions persist on the selected clip", async ({
   expect(savedClip.crop.rotation).toBe(90);
 });
 
+test("keyframe diamonds animate scale, interpolate, and persist with the project", async ({ page }) => {
+  await startEditorWithTwoVideos(page);
+
+  const clip = page.locator(".clip-block").first();
+  const clipId = await clip.getAttribute("data-clip-id");
+  expect(clipId).toBeTruthy();
+  await clip.click();
+
+  const ruler = page.locator(".ruler-track");
+  const rulerBounds = await ruler.boundingBox();
+  const clipBounds = await clip.boundingBox();
+  expect(rulerBounds).not.toBeNull();
+  expect(clipBounds).not.toBeNull();
+  const pixelsPerSecond = clipBounds.width / 8;
+  const rulerY = rulerBounds.y + rulerBounds.height / 2;
+
+  // Create a starting scale keyframe at one second.
+  await page.mouse.click(rulerBounds.x + pixelsPerSecond, rulerY);
+  const addScaleKeyframe = page.getByRole("button", { name: "Add keyframe for Scale", exact: true });
+  await expect(addScaleKeyframe).toBeVisible();
+  await addScaleKeyframe.click();
+  await expect(page.getByRole("button", { name: "Remove keyframe for Scale", exact: true })).toBeVisible();
+
+  // Change scale at five seconds. An existing animation turns the slider edit into a new keyframe.
+  await page.mouse.click(rulerBounds.x + pixelsPerSecond * 5, rulerY);
+  const frameSize = page.getByLabel("Frame size percentage");
+  await frameSize.fill("200");
+  await frameSize.press("Tab");
+  await expect(page.getByRole("button", { name: "Remove keyframe for Scale", exact: true })).toBeVisible();
+
+  // The linear midpoint between 100% and 200% is 150%.
+  await page.mouse.click(rulerBounds.x + pixelsPerSecond * 3, rulerY);
+  await expect(frameSize).toHaveValue("150");
+
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.locator(".save-state")).toHaveText("Saved project");
+  const saved = await page.evaluate(() => JSON.parse(
+    window.__EVC_E2E__.getSavedProject("C:\\EVC-QA\\qa-project.evc"),
+  ));
+  const savedClip = saved.clips.find((item) => item.id === clipId);
+  expect(savedClip.keyframes).toEqual(expect.arrayContaining([
+    expect.objectContaining({ property: "scale", time: 1, value: 1 }),
+    expect.objectContaining({ property: "scale", time: 5, value: 2 }),
+  ]));
+});
+
 test("the timeline supports real pointer splitting, trimming, and clip movement", async ({ page }) => {
   await startEditorWithTwoVideos(page);
 

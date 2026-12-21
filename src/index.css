@@ -2211,3 +2211,46 @@
 .preview-selection.transform-inactive .preview-rotate-handle {
   display: none;
 }
+
+
+/* Inspector keyframe controls: compact diamond toggles aligned with each property. */
+.keyframe-control-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.keyframe-control-row > .range-control {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.keyframe-diamond {
+  display: inline-flex;
+  flex: 0 0 27px;
+  width: 27px;
+  min-width: 27px;
+  height: 27px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid #41465b;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #292d3c, #222635);
+  color: #aeb3c5;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color .15s ease, color .15s ease, background .15s ease, transform .15s ease;
+}
+.keyframe-diamond:hover {
+  border-color: #968bff;
+  background: #35324f;
+  color: #e6e1ff;
+  transform: scale(1.06);
+}
+.keyframe-diamond.active {
+  border-color: #a89eff;
+  background: linear-gradient(145deg, #514a7c, #37314f);
+  color: #fff;
+  box-shadow: 0 0 0 1px #9184ff33, 0 0 9px #796bdb33;
+}

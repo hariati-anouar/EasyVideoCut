@@ -5,6 +5,7 @@ import {
   MIN_IMAGE_OVERLAY_SCALE,
   type TimelineClip,
   type TimelineTransition,
+  isClipKeyframe,
   isTimelineTransition,
   normalizeClipTransitions,
   normalizeTimelineTransitions,
@@ -545,7 +546,9 @@ function isTimelineClip(value: unknown): value is TimelineClip {
       Array.isArray(value.effects) &&
       value.effects.length <= MAX_CLIP_EFFECTS_PER_CLIP &&
       value.effects.every(isClipEffect)
-    ))
+    )) &&
+    (value.opacity === undefined || (typeof value.opacity === "number" && Number.isFinite(value.opacity) && value.opacity >= 0 && value.opacity <= 1)) &&
+    (value.keyframes === undefined || (Array.isArray(value.keyframes) && value.keyframes.length <= 500 && value.keyframes.every(isClipKeyframe)))
   );
 }
 function isImageOverlayTransform(value: unknown): value is { scale: number; positionX: number; positionY: number } {

@@ -57,6 +57,10 @@ import {
   type ClipTransitionPreviewState,
   type TimelineClip,
   type TimelineTransition,
+  type KeyframeProperty,
+  getClipKeyframedValue,
+  upsertClipKeyframe,
+  removeClipKeyframe,
 } from "./core/timeline";
 import {
   createEmptyProject,
@@ -812,7 +816,27 @@ export default function App() {
   const selectedCaptionCount = selectedCaptionIds.length || (selectedCaption ? 1 : 0);
   const selectedMedia = selectedClip ? media.find((item) => item.id === selectedClip.mediaId) ?? null : null;
   const selectedClipKind = selectedClip ? getTimelineClipKind(selectedClip, selectedMedia ?? undefined) : null;
-  const crop = selectedClip?.crop ?? DEFAULT_CROP_TRANSFORM;
+  const selectedClipElapsed = selectedClip ? Math.max(0, Math.min(getClipDuration(selectedClip), playhead - selectedClip.timelineStart)) : 0;
+  const baseSelectedCrop = selectedClip?.crop ?? DEFAULT_CROP_TRANSFORM;
+  const crop = selectedClip ? {
+    ...baseSelectedCrop,
+    zoom: getClipKeyframedValue(selectedClip, "scale", selectedClipElapsed, baseSelectedCrop.zoom),
+    positionX: getClipKeyframedValue(selectedClip, "positionX", selectedClipElapsed, baseSelectedCrop.positionX),
+    positionY: getClipKeyframedValue(selectedClip, "positionY", selectedClipElapsed, baseSelectedCrop.positionY),
+    rotation: getClipKeyframedValue(selectedClip, "rotation", selectedClipElapsed, baseSelectedCrop.rotation ?? 0),
+  } : DEFAULT_CROP_TRANSFORM;
+  const selectedOpacity = selectedClip
+    ? getClipKeyframedValue(selectedClip, "opacity", selectedClipElapsed, selectedClip.opacity ?? 1)
+    : 1;
+  const selectedVolume = selectedClip
+    ? getClipKeyframedValue(selectedClip, "volume", selectedClipElapsed, selectedClip.audioVolume ?? 100)
+    : 100;
+  const selectedOverlay = selectedClip ? {
+    ...(selectedClip.overlay ?? DEFAULT_IMAGE_OVERLAY),
+    scale: getClipKeyframedValue(selectedClip, "scale", selectedClipElapsed, selectedClip.overlay?.scale ?? DEFAULT_IMAGE_OVERLAY.scale),
+    positionX: getClipKeyframedValue(selectedClip, "positionX", selectedClipElapsed, selectedClip.overlay?.positionX ?? DEFAULT_IMAGE_OVERLAY.positionX),
+    positionY: getClipKeyframedValue(selectedClip, "positionY", selectedClipElapsed, selectedClip.overlay?.positionY ?? DEFAULT_IMAGE_OVERLAY.positionY),
+  } : DEFAULT_IMAGE_OVERLAY;
   const [frameSizeInput, setFrameSizeInput] = useState(String(Math.round(crop.zoom * 100)));
   const selectedEffectTargetIds = selectedClipIds.length ? selectedClipIds : selectedClipId ? [selectedClipId] : [];
   const selectedEffectTargets = clips.filter((clip) => {
@@ -963,8 +987,10 @@ export default function App() {
 
   useEffect(() => {
     for (const clip of clips) {
-      const fadeGain = getClipAudioFadeGain(clip, playhead - clip.timelineStart);
-      const volume = Math.max(0, Math.min(1, (clip.audioVolume ?? 100) / 100)) * fadeGain;
+      const elapsed = Math.max(0, Math.min(getClipDuration(clip), playhead - clip.timelineStart));
+      const animatedVolume = getClipKeyframedValue(clip, "volume", elapsed, clip.audioVolume ?? 100);
+      const fadeGain = getClipAudioFadeGain(clip, elapsed);
+      const volume = Math.max(0, Math.min(1, animatedVolume / 100)) * fadeGain;
       const video = videoRefs.current.get(clip.id);
       const audio = audioRefs.current.get(clip.id);
       if (video) video.volume = volume;
@@ -1008,12 +1034,28 @@ export default function App() {
       activeVisualClips.some((item) => item.id === clip.id) &&
       tracks.find((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID))?.visible !== false) ?? null
     : null;
-  const selectedPreviewCrop = selectedPreviewClip
+  const selectedPreviewElapsed = selectedPreviewClip
+    ? Math.max(0, Math.min(getClipDuration(selectedPreviewClip), playhead - selectedPreviewClip.timelineStart))
+    : 0;
+  const selectedPreviewBaseCrop = selectedPreviewClip
     ? (previewTransformDraft?.clipId === selectedPreviewClip.id ? previewTransformDraft.crop : selectedPreviewClip.crop ?? DEFAULT_CROP_TRANSFORM)
     : DEFAULT_CROP_TRANSFORM;
-  const selectedPreviewOverlay = selectedPreviewClip
+  const selectedPreviewCrop = selectedPreviewClip ? {
+    ...selectedPreviewBaseCrop,
+    zoom: getClipKeyframedValue(selectedPreviewClip, "scale", selectedPreviewElapsed, selectedPreviewBaseCrop.zoom),
+    positionX: getClipKeyframedValue(selectedPreviewClip, "positionX", selectedPreviewElapsed, selectedPreviewBaseCrop.positionX),
+    positionY: getClipKeyframedValue(selectedPreviewClip, "positionY", selectedPreviewElapsed, selectedPreviewBaseCrop.positionY),
+    rotation: getClipKeyframedValue(selectedPreviewClip, "rotation", selectedPreviewElapsed, selectedPreviewBaseCrop.rotation ?? 0),
+  } : DEFAULT_CROP_TRANSFORM;
+  const selectedPreviewBaseOverlay = selectedPreviewClip
     ? (previewTransformDraft?.clipId === selectedPreviewClip.id ? previewTransformDraft.overlay : selectedPreviewClip.overlay ?? DEFAULT_IMAGE_OVERLAY)
     : DEFAULT_IMAGE_OVERLAY;
+  const selectedPreviewOverlay = selectedPreviewClip ? {
+    ...selectedPreviewBaseOverlay,
+    scale: getClipKeyframedValue(selectedPreviewClip, "scale", selectedPreviewElapsed, selectedPreviewBaseOverlay.scale),
+    positionX: getClipKeyframedValue(selectedPreviewClip, "positionX", selectedPreviewElapsed, selectedPreviewBaseOverlay.positionX),
+    positionY: getClipKeyframedValue(selectedPreviewClip, "positionY", selectedPreviewElapsed, selectedPreviewBaseOverlay.positionY),
+  } : DEFAULT_IMAGE_OVERLAY;
   const selectedImagePosition = getImageOverlayPositionPercent(selectedPreviewOverlay);
 
   useEffect(() => {
@@ -1618,11 +1660,98 @@ export default function App() {
     }
   }
 
+  function updateClipAnimatedProperty(clipId: string, property: KeyframeProperty, value: number) {
+    const clip = clipsRef.current.find((item) => item.id === clipId);
+    if (!clip) return;
+    const source = mediaRef.current.find((item) => item.id === clip.mediaId);
+    const kind = source ? getTimelineClipKind(clip, source) : "video";
+    const elapsed = Math.max(0, Math.min(getClipDuration(clip), playhead - clip.timelineStart));
+    const hasAnimation = clip.keyframes?.some((item) => item.property === property) ?? false;
+    let next = clip;
+    if (hasAnimation) {
+      next = upsertClipKeyframe(clip, property, elapsed, value, makeId());
+    } else if (property === "opacity") {
+      next = { ...clip, opacity: Math.max(0, Math.min(1, value)) };
+    } else if (property === "volume") {
+      next = { ...clip, audioVolume: Math.max(0, Math.min(200, value)) };
+    } else if (kind === "image" && (property === "positionX" || property === "positionY" || property === "scale")) {
+      const overlay = { ...(clip.overlay ?? DEFAULT_IMAGE_OVERLAY) };
+      if (property === "positionX") overlay.positionX = Math.max(0, Math.min(100, value));
+      else if (property === "positionY") overlay.positionY = Math.max(0, Math.min(100, value));
+      else overlay.scale = Math.max(MIN_IMAGE_OVERLAY_SCALE, Math.min(MAX_IMAGE_OVERLAY_SCALE, value));
+      next = { ...clip, overlay };
+    } else if (property === "scale" || property === "positionX" || property === "positionY" || property === "rotation") {
+      const cropValue = normalizeCropTransform(clip.crop ?? DEFAULT_CROP_TRANSFORM);
+      const patch: Partial<CropTransform> = property === "scale"
+        ? { zoom: Math.max(0.25, Math.min(10, value)), fitMode: value > 1 ? "fill" : "fit" }
+        : property === "positionX" ? { positionX: Math.max(0, Math.min(100, value)) }
+          : property === "positionY" ? { positionY: Math.max(0, Math.min(100, value)) }
+            : { rotation: ((value % 360) + 360) % 360 };
+      next = { ...clip, crop: normalizeCropTransform({ ...cropValue, ...patch }) };
+    }
+    commitClips(clipsRef.current.map((item) => item.id === clipId ? next : item));
+  }
+
+  function toggleClipKeyframe(property: KeyframeProperty) {
+    if (!selectedClip) return;
+    const time = selectedClipElapsed;
+    const existing = selectedClip.keyframes?.find((item) =>
+      item.property === property && Math.abs(item.time - time) < 0.02
+    );
+    const currentValue = property === "scale"
+      ? (selectedClipKind === "image" ? selectedOverlay.scale : crop.zoom)
+      : property === "positionX"
+        ? (selectedClipKind === "image" ? selectedOverlay.positionX : crop.positionX)
+        : property === "positionY"
+          ? (selectedClipKind === "image" ? selectedOverlay.positionY : crop.positionY)
+          : property === "rotation"
+            ? crop.rotation ?? 0
+            : property === "opacity" ? selectedOpacity : selectedVolume;
+    const next = existing
+      ? removeClipKeyframe(selectedClip, property, existing.time)
+      : upsertClipKeyframe(
+          selectedClip,
+          property,
+          time,
+          getClipKeyframedValue(selectedClip, property, time, currentValue),
+          makeId(),
+        );
+    commitClips(clipsRef.current.map((item) => item.id === selectedClip.id ? next : item));
+  }
+
+  function renderKeyframeButton(property: KeyframeProperty, label: string) {
+    if (!selectedClip) return null;
+    const atCurrentTime = selectedClip.keyframes?.some((item) =>
+      item.property === property && Math.abs(item.time - selectedClipElapsed) < 0.02
+    ) ?? false;
+    return <button
+      type="button"
+      className={`keyframe-diamond ${atCurrentTime ? "active" : ""}`}
+      onClick={() => toggleClipKeyframe(property)}
+      title={atCurrentTime ? `Remove ${label} keyframe at ${formatTime(selectedClipElapsed)}` : `Add ${label} keyframe at ${formatTime(selectedClipElapsed)}`}
+      aria-label={atCurrentTime ? `Remove keyframe for ${label}` : `Add keyframe for ${label}`}
+      aria-pressed={atCurrentTime}
+    >◇</button>;
+  }
+
   function updateCrop(patch: Partial<CropTransform>) {
     if (!selectedClip) return;
-    commitClips(clipsRef.current.map((item) => item.id === selectedClip.id
-      ? { ...item, crop: normalizeCropTransform({ ...(item.crop ?? DEFAULT_CROP_TRANSFORM), ...patch }) }
-      : item));
+    if (patch.zoom !== undefined) updateClipAnimatedProperty(selectedClip.id, "scale", patch.zoom);
+    if (patch.positionX !== undefined) updateClipAnimatedProperty(selectedClip.id, "positionX", patch.positionX);
+    if (patch.positionY !== undefined) updateClipAnimatedProperty(selectedClip.id, "positionY", patch.positionY);
+    if (patch.rotation !== undefined) updateClipAnimatedProperty(selectedClip.id, "rotation", patch.rotation);
+    if (patch.fitMode !== undefined || patch.mirrorHorizontal !== undefined) {
+      const current = clipsRef.current.find((item) => item.id === selectedClip.id) ?? selectedClip;
+      const staticPatch: Partial<CropTransform> = {
+        ...(patch.fitMode !== undefined ? { fitMode: patch.fitMode } : {}),
+        ...(patch.mirrorHorizontal !== undefined ? { mirrorHorizontal: patch.mirrorHorizontal } : {}),
+      };
+      const next = {
+        ...current,
+        crop: normalizeCropTransform({ ...(current.crop ?? DEFAULT_CROP_TRANSFORM), ...staticPatch }),
+      };
+      commitClips(clipsRef.current.map((item) => item.id === selectedClip.id ? next : item));
+    }
   }
 
   function applyCropSelection() {
@@ -1728,17 +1857,18 @@ export default function App() {
 
   function updateImageOverlay(patch: Partial<ImageOverlayTransform>) {
     if (!selectedClip || selectedClipKind !== "image") return;
-    commitClips(clipsRef.current.map((item) => {
-      if (item.id !== selectedClip.id) return item;
-      const overlay = { ...(item.overlay ?? DEFAULT_IMAGE_OVERLAY), ...patch };
-      return {
-        ...item,
-        overlay: {
-          ...overlay,
-          scale: Math.min(MAX_IMAGE_OVERLAY_SCALE, Math.max(MIN_IMAGE_OVERLAY_SCALE, overlay.scale)),
-        },
+    if (patch.scale !== undefined) updateClipAnimatedProperty(selectedClip.id, "scale", patch.scale);
+    if (patch.positionX !== undefined) updateClipAnimatedProperty(selectedClip.id, "positionX", patch.positionX);
+    if (patch.positionY !== undefined) updateClipAnimatedProperty(selectedClip.id, "positionY", patch.positionY);
+    if (patch.offsetX !== undefined || patch.offsetY !== undefined) {
+      const current = clipsRef.current.find((item) => item.id === selectedClip.id) ?? selectedClip;
+      const overlay = {
+        ...(current.overlay ?? DEFAULT_IMAGE_OVERLAY),
+        ...(patch.offsetX !== undefined ? { offsetX: patch.offsetX } : {}),
+        ...(patch.offsetY !== undefined ? { offsetY: patch.offsetY } : {}),
       };
-    }));
+      commitClips(clipsRef.current.map((item) => item.id === selectedClip.id ? { ...item, overlay } : item));
+    }
   }
 
   function applyClipEffect(type: ClipEffectType) {
@@ -1811,7 +1941,12 @@ export default function App() {
       if (!ids.has(clip.id)) return clip;
       const source = mediaRef.current.find((item) => item.id === clip.mediaId);
       const kind = source ? getTimelineClipKind(clip, source) : "video";
-      return kind === "video" || kind === "audio" ? { ...clip, audioVolume: safeVolume } : clip;
+      if (kind !== "video" && kind !== "audio") return clip;
+      if (clip.keyframes?.some((item) => item.property === "volume")) {
+        const elapsed = Math.max(0, Math.min(getClipDuration(clip), playhead - clip.timelineStart));
+        return upsertClipKeyframe(clip, "volume", elapsed, safeVolume, makeId());
+      }
+      return { ...clip, audioVolume: safeVolume };
     }));
   }
 
@@ -4659,6 +4794,8 @@ export default function App() {
               videoEnabled: track?.visible !== false,
               audioEnabled: clip.audioEnabled !== false && clip.audioMuted !== true && track?.audioEnabled !== false,
               audioVolume: clip.audioVolume ?? 100,
+              opacity: clip.opacity ?? 1,
+              keyframes: clip.keyframes ?? [],
               audioFadeInSeconds: clip.audioFadeInSeconds ?? 0,
               audioFadeOutSeconds: clip.audioFadeOutSeconds ?? 0,
               sourceStart: clip.sourceStart,
@@ -5136,7 +5273,15 @@ export default function App() {
                 const storedClipCrop = previewTransformDraft?.clipId === clip.id
                   ? previewTransformDraft.crop
                   : clip.crop ?? DEFAULT_CROP_TRANSFORM;
-                const clipCrop = storedClipCrop;
+                const clipElapsed = Math.max(0, Math.min(getClipDuration(clip), playhead - clip.timelineStart));
+                const clipCrop = {
+                  ...storedClipCrop,
+                  zoom: getClipKeyframedValue(clip, "scale", clipElapsed, storedClipCrop.zoom),
+                  positionX: getClipKeyframedValue(clip, "positionX", clipElapsed, storedClipCrop.positionX),
+                  positionY: getClipKeyframedValue(clip, "positionY", clipElapsed, storedClipCrop.positionY),
+                  rotation: getClipKeyframedValue(clip, "rotation", clipElapsed, storedClipCrop.rotation ?? 0),
+                };
+                const clipOpacity = getClipKeyframedValue(clip, "opacity", clipElapsed, clip.opacity ?? 1);
                 const trackOrder = orderedTracks.findIndex((track) => track.id === (clip.trackId ?? DEFAULT_VIDEO_TRACK_ID));
                 const activeTransitions = transitionTimelinePreview ?? transitions;
                 const transitionPreview = getTimelineTransitionPreviewState(activeTransitions, clip.id, playhead);
@@ -5148,9 +5293,15 @@ export default function App() {
                   readyVisualClipIds.has(clip.id),
                 );
                 if (clipKind === "image") {
-                  const overlay = previewTransformDraft?.clipId === clip.id
+                  const storedOverlay = previewTransformDraft?.clipId === clip.id
                     ? previewTransformDraft.overlay
                     : clip.overlay ?? DEFAULT_IMAGE_OVERLAY;
+                  const overlay = {
+                    ...storedOverlay,
+                    scale: getClipKeyframedValue(clip, "scale", clipElapsed, storedOverlay.scale),
+                    positionX: getClipKeyframedValue(clip, "positionX", clipElapsed, storedOverlay.positionX),
+                    positionY: getClipKeyframedValue(clip, "positionY", clipElapsed, storedOverlay.positionY),
+                  };
                   const overlayPosition = getImageOverlayPositionPercent(overlay);
                   return <img
                     key={clip.id}
@@ -5179,7 +5330,7 @@ export default function App() {
                       clipPath: transitionLayerStyle.clipPath,
                       maskImage: transitionLayerStyle.maskImage,
                       WebkitMaskImage: transitionLayerStyle.WebkitMaskImage,
-                      opacity: isUpcomingPreviewClip || dipBlackHold === "incoming" ? 0 : transitionLayerStyle.opacity,
+                      opacity: isUpcomingPreviewClip || dipBlackHold === "incoming" ? 0 : (transitionLayerStyle.opacity ?? 1) * clipOpacity,
                       pointerEvents: isUpcomingPreviewClip ? "none" : undefined,
                     }}
                   />;
@@ -5221,7 +5372,7 @@ export default function App() {
                       clipPath: transitionLayerStyle.clipPath,
                       maskImage: transitionLayerStyle.maskImage,
                       WebkitMaskImage: transitionLayerStyle.WebkitMaskImage,
-                      opacity: isUpcomingPreviewClip || dipBlackHold === "incoming" ? 0 : transitionLayerStyle.opacity,
+                      opacity: isUpcomingPreviewClip || dipBlackHold === "incoming" ? 0 : (transitionLayerStyle.opacity ?? 1) * clipOpacity,
                       pointerEvents: isUpcomingPreviewClip ? "none" : undefined,
                     }}
                     onPointerDown={(event) => beginPreviewTransform(event, clip, "move")}
@@ -5234,8 +5385,10 @@ export default function App() {
                     onLoadedData={() => markVisualClipReady(clip.id, true)}
                     onError={() => markVisualClipReady(clip.id, false)}
                     onLoadedMetadata={(event) => {
-                      event.currentTarget.volume = Math.max(0, Math.min(1, (clip.audioVolume ?? 100) / 100)) *
-                        getClipAudioFadeGain(clip, playhead - clip.timelineStart);
+                      const elapsed = Math.max(0, Math.min(getClipDuration(clip), playhead - clip.timelineStart));
+                      const animatedVolume = getClipKeyframedValue(clip, "volume", elapsed, clip.audioVolume ?? 100);
+                      event.currentTarget.volume = Math.max(0, Math.min(1, animatedVolume / 100)) *
+                        getClipAudioFadeGain(clip, elapsed);
                       const activeTransitions = transitionTimelinePreview ?? transitionsRef.current;
                       const activeTransition = getTimelineTransitionPreviewState(activeTransitions, clip.id, playhead);
                       const isUpcoming = playhead < clip.timelineStart - 0.001 && activeTransition === null;
@@ -5598,32 +5751,44 @@ export default function App() {
             </div>
             {selectedClipKind === "image" && <div className="inspector-section">
               <div className="inspector-label">IMAGE OVERLAY</div>
-              <label className="range-control"><span>Size <strong>{Math.round((selectedClip.overlay?.scale ?? DEFAULT_IMAGE_OVERLAY.scale) * 100)}%</strong></span><input type="range" min="10" max="1000" step="1" value={Math.round((selectedClip.overlay?.scale ?? DEFAULT_IMAGE_OVERLAY.scale) * 100)} onChange={(event) => updateImageOverlay({ scale: Number(event.target.value) / 100 })} /></label>
-              <label className="range-control"><span>Horizontal position <strong>{Math.round(selectedClip.overlay?.positionX ?? 50)}%</strong></span><input type="range" min="0" max="100" value={selectedClip.overlay?.positionX ?? 50} onChange={(event) => updateImageOverlay({ positionX: Number(event.target.value) })} /></label>
-              <label className="range-control"><span>Vertical position <strong>{Math.round(selectedClip.overlay?.positionY ?? 50)}%</strong></span><input type="range" min="0" max="100" value={selectedClip.overlay?.positionY ?? 50} onChange={(event) => updateImageOverlay({ positionY: Number(event.target.value) })} /></label>
+              <div className="keyframe-control-row">
+                <label className="range-control"><span>Scale <strong>{Math.round(selectedOverlay.scale * 100)}%</strong></span><input type="range" min="10" max="1000" step="1" value={Math.round(selectedOverlay.scale * 100)} onChange={(event) => updateImageOverlay({ scale: Number(event.target.value) / 100 })} /></label>
+                {renderKeyframeButton("scale", "Scale")}
+              </div>
+              <div className="keyframe-control-row">
+                <label className="range-control"><span>Position X <strong>{Math.round(selectedOverlay.positionX)}%</strong></span><input type="range" min="0" max="100" value={selectedOverlay.positionX} onChange={(event) => updateImageOverlay({ positionX: Number(event.target.value) })} /></label>
+                {renderKeyframeButton("positionX", "Position X")}
+              </div>
+              <div className="keyframe-control-row">
+                <label className="range-control"><span>Position Y <strong>{Math.round(selectedOverlay.positionY)}%</strong></span><input type="range" min="0" max="100" value={selectedOverlay.positionY} onChange={(event) => updateImageOverlay({ positionY: Number(event.target.value) })} /></label>
+                {renderKeyframeButton("positionY", "Position Y")}
+              </div>
             </div>}
             {(selectedClipKind === "video" || selectedClipKind === "audio") && <div className="inspector-section clip-audio-inspector">
               <div className="inspector-label">AUDIO</div>
               {selectedClipKind === "video" && selectedClip.audioEnabled === false
                 ? <p className="control-hint">Original audio is on a separate audio clip. Select that audio clip to adjust its volume.</p>
                 : <>
-                  <label className="range-control">
-                    <span>Volume <strong>{Math.round(selectedClip.audioVolume ?? 100)}%</strong></span>
-                    <input
-                      type="range"
-                      min="0"
-                      max="200"
-                      step="1"
-                      value={selectedClip.audioVolume ?? 100}
-                      onPointerDown={beginAudioVolumeAdjustment}
-                      onPointerUp={finishAudioVolumeAdjustment}
-                      onPointerCancel={finishAudioVolumeAdjustment}
-                      onKeyUp={finishAudioVolumeAdjustment}
-                      onBlur={finishAudioVolumeAdjustment}
-                      onChange={(event) => updateSelectedClipAudioVolume(Number(event.target.value))}
-                      aria-label="Selected clip volume"
-                    />
-                  </label>
+                  <div className="keyframe-control-row">
+                    <label className="range-control">
+                      <span>Volume <strong>{Math.round(selectedVolume)}%</strong></span>
+                      <input
+                        type="range"
+                        min="0"
+                        max="200"
+                        step="1"
+                        value={selectedVolume}
+                        onPointerDown={beginAudioVolumeAdjustment}
+                        onPointerUp={finishAudioVolumeAdjustment}
+                        onPointerCancel={finishAudioVolumeAdjustment}
+                        onKeyUp={finishAudioVolumeAdjustment}
+                        onBlur={finishAudioVolumeAdjustment}
+                        onChange={(event) => updateSelectedClipAudioVolume(Number(event.target.value))}
+                        aria-label="Selected clip volume"
+                      />
+                    </label>
+                    {renderKeyframeButton("volume", "Volume")}
+                  </div>
                   <div className="clip-audio-fade-controls">
                     <label className="range-control">
                       <span>Fade In <strong>{(selectedClip.audioFadeInSeconds ?? 0).toFixed(2)}s</strong></span>
@@ -5678,7 +5843,8 @@ export default function App() {
               {transformTab !== "crop" ? <>
                 <div className="range-control frame-size-control">
                   <div className="frame-size-heading">
-                    <span>Frame size</span>
+                    <span>Scale <strong>{Math.round(crop.zoom * 100)}%</strong></span>
+                    {renderKeyframeButton("scale", "Scale")}
                     <label className="frame-size-number">
                       <input
                         type="number"
@@ -5713,6 +5879,18 @@ export default function App() {
                     aria-label="Adjust frame size"
                   />
                 </div>
+                <div className="keyframe-control-row">
+                  <label className="range-control"><span>Position X <strong>{Math.round(crop.positionX)}%</strong></span><input type="range" min="0" max="100" value={crop.positionX} onChange={(event) => updateCrop({ positionX: Number(event.target.value) })} /></label>
+                  {renderKeyframeButton("positionX", "Position X")}
+                </div>
+                <div className="keyframe-control-row">
+                  <label className="range-control"><span>Position Y <strong>{Math.round(crop.positionY)}%</strong></span><input type="range" min="0" max="100" value={crop.positionY} onChange={(event) => updateCrop({ positionY: Number(event.target.value) })} /></label>
+                  {renderKeyframeButton("positionY", "Position Y")}
+                </div>
+                <div className="keyframe-control-row">
+                  <label className="range-control"><span>Opacity <strong>{Math.round(selectedOpacity * 100)}%</strong></span><input type="range" min="0" max="100" value={Math.round(selectedOpacity * 100)} onChange={(event) => updateClipAnimatedProperty(selectedClip.id, "opacity", Number(event.target.value) / 100)} /></label>
+                  {renderKeyframeButton("opacity", "Opacity")}
+                </div>
                 <p className="control-hint">100% snaps back to Fit. Below 100% makes the frame smaller; above 100% enlarges and crops it, up to 1000%.</p>
               </> : <>
                 <div className="crop-tool-instructions">
@@ -5731,9 +5909,17 @@ export default function App() {
               <div className="inspector-label">ROTATION</div>
               <div className="rotation-controls">
                 <button type="button" onClick={() => rotateSelected(-90)} title="Rotate counterclockwise">↶ 90°</button>
-                <strong>{crop.rotation ?? 0}°</strong>
+                <strong>{Math.round(crop.rotation ?? 0)}°</strong>
                 <button type="button" onClick={() => rotateSelected(90)} title="Rotate clockwise">↷ 90°</button>
               </div>
+              <div className="keyframe-control-row">
+                <label className="range-control"><span>Rotation <strong>{(crop.rotation ?? 0).toFixed(1)}°</strong></span><input type="range" min="0" max="360" step="0.5" value={crop.rotation ?? 0} onChange={(event) => updateCrop({ rotation: Number(event.target.value) })} /></label>
+                {renderKeyframeButton("rotation", "Rotation")}
+              </div>
+              {selectedClipKind === "image" && <div className="keyframe-control-row">
+                <label className="range-control"><span>Opacity <strong>{Math.round(selectedOpacity * 100)}%</strong></span><input type="range" min="0" max="100" value={Math.round(selectedOpacity * 100)} onChange={(event) => updateClipAnimatedProperty(selectedClip.id, "opacity", Number(event.target.value) / 100)} /></label>
+                {renderKeyframeButton("opacity", "Opacity")}
+              </div>}
             </div>}
             <div className="inspector-section">
               <div className="inspector-label">CANVAS RATIO</div>

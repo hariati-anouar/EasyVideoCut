@@ -73,6 +73,189 @@ export interface TimelineClip {
   overlay?: ImageOverlayTransform;
   /** Visual effects applied to this clip in preview and video export. */
   effects?: ClipEffect[];
+  /** Base layer opacity, from 0 (transparent) to 1 (opaque). */
+  opacity?: number;
+  /** Clip-local animation keyframes. Times are seconds from this clip's timeline start. */
+  keyframes?: ClipKeyframe[];
+}
+
+export type KeyframeProperty = "positionX" | "positionY" | "scale" | "rotation" | "opacity" | "volume";
+export type KeyframeInterpolation = "linear" | "ease-in" | "ease-out" | "ease-in-out";
+
+export interface ClipKeyframe {
+  id: string;
+  property: KeyframeProperty;
+  time: number;
+  value: number;
+  interpolation?: KeyframeInterpolation;
+}
+
+const KEYFRAME_EPSILON = 0.0001;
+
+export function isKeyframeProperty(value: unknown): value is KeyframeProperty {
+  return value === "positionX" || value === "positionY" || value === "scale" ||
+    value === "rotation" || value === "opacity" || value === "volume";
+}
+
+export function isKeyframeInterpolation(value: unknown): value is KeyframeInterpolation {
+  return value === undefined || value === "linear" || value === "ease-in" ||
+    value === "ease-out" || value === "ease-in-out";
+}
+
+export function isClipKeyframe(value: unknown): value is ClipKeyframe {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const keyframe = value as Record<string, unknown>;
+  if (
+    typeof keyframe.id !== "string" || !keyframe.id.trim() ||
+    !isKeyframeProperty(keyframe.property) ||
+    typeof keyframe.time !== "number" || !Number.isFinite(keyframe.time) || keyframe.time < 0 ||
+    typeof keyframe.value !== "number" || !Number.isFinite(keyframe.value) ||
+    !isKeyframeInterpolation(keyframe.interpolation)
+  ) return false;
+  const value = keyframe.value;
+  switch (keyframe.property) {
+    case "positionX":
+    case "positionY": return value >= 0 && value <= 100;
+    case "scale": return value >= 0.1 && value <= 10;
+    case "rotation": return value >= 0 && value <= 360;
+    case "opacity": return value >= 0 && value <= 1;
+    case "volume": return value >= 0 && value <= 200;
+  }
+}
+
+function clipKeyframeBaseValue(clip: TimelineClip, property: KeyframeProperty): number {
+  switch (property) {
+    case "positionX": return clip.crop?.positionX ?? clip.overlay?.positionX ?? 50;
+    case "positionY": return clip.crop?.positionY ?? clip.overlay?.positionY ?? 50;
+    case "scale": return clip.crop?.zoom ?? clip.overlay?.scale ?? 1;
+    case "rotation": return clip.crop?.rotation ?? 0;
+    case "opacity": return clip.opacity ?? 1;
+    case "volume": return clip.audioVolume ?? 100;
+  }
+}
+
+function applyKeyframeEase(progress: number, interpolation: KeyframeInterpolation | undefined): number {
+  const t = Math.max(0, Math.min(1, progress));
+  switch (interpolation) {
+    case "ease-in": return t * t;
+    case "ease-out": return 1 - (1 - t) * (1 - t);
+    case "ease-in-out": return t * t * (3 - 2 * t);
+    default: return t;
+  }
+}
+
+/** Evaluate one animated clip property at clip-local time. */
+export function getClipKeyframedValue(
+  clip: TimelineClip,
+  property: KeyframeProperty,
+  time: number,
+  baseValue = clipKeyframeBaseValue(clip, property),
+): number {
+  const keyframes = (clip.keyframes ?? [])
+    .filter((item) => item.property === property)
+    .sort((a, b) => a.time - b.time);
+  if (!keyframes.length || !Number.isFinite(time)) return baseValue;
+  const first = keyframes[0]!;
+  if (time < first.time - KEYFRAME_EPSILON) return baseValue;
+  if (time <= first.time + KEYFRAME_EPSILON) return first.value;
+  for (let index = 0; index < keyframes.length - 1; index += 1) {
+    const left = keyframes[index]!;
+    const right = keyframes[index + 1]!;
+    if (time <= right.time + KEYFRAME_EPSILON) {
+      const span = right.time - left.time;
+      if (span <= KEYFRAME_EPSILON) return right.value;
+      const progress = applyKeyframeEase((time - left.time) / span, left.interpolation);
+      return left.value + (right.value - left.value) * progress;
+    }
+  }
+  return keyframes[keyframes.length - 1]!.value;
+}
+
+/** Add or replace a property keyframe at a clip-local time. */
+export function upsertClipKeyframe(
+  clip: TimelineClip,
+  property: KeyframeProperty,
+  time: number,
+  value: number,
+  id: string,
+  interpolation: KeyframeInterpolation = "linear",
+): TimelineClip {
+  if (!Number.isFinite(time) || time < 0 || time > getClipDuration(clip) + KEYFRAME_EPSILON) {
+    throw new RangeError("A keyframe must be placed inside the selected clip.");
+  }
+  if (!Number.isFinite(value) || !id.trim()) throw new RangeError("A keyframe needs a valid value and id.");
+  const existing = (clip.keyframes ?? []).filter((item) =>
+    item.property !== property || Math.abs(item.time - time) > KEYFRAME_EPSILON
+  );
+  return {
+    ...clip,
+    keyframes: [...existing, { id, property, time: Math.max(0, Math.min(getClipDuration(clip), time)), value, interpolation }]
+      .sort((a, b) => a.time - b.time || a.property.localeCompare(b.property)),
+  };
+}
+
+/** Remove a property keyframe at a clip-local time, if one exists. */
+export function removeClipKeyframe(
+  clip: TimelineClip,
+  property: KeyframeProperty,
+  time: number,
+): TimelineClip {
+  const keyframes = (clip.keyframes ?? []).filter((item) =>
+    item.property !== property || Math.abs(item.time - time) > KEYFRAME_EPSILON
+  );
+  if (keyframes.length) return { ...clip, keyframes };
+  const next = { ...clip };
+  delete next.keyframes;
+  return next;
+}
+
+function getSplitKeyframes(clip: TimelineClip, offset: number, side: "left" | "right"): ClipKeyframe[] | undefined {
+  if (!clip.keyframes?.length) return undefined;
+  const properties = [...new Set(clip.keyframes.map((item) => item.property))];
+  const result: ClipKeyframe[] = [];
+  for (const property of properties) {
+    const frames = clip.keyframes.filter((item) => item.property === property);
+    const boundaryValue = getClipKeyframedValue(clip, property, offset);
+    if (side === "left") {
+      result.push(...frames.filter((item) => item.time < offset - KEYFRAME_EPSILON));
+      result.push({ id: `kf-${clip.id}-split-left-${property}-${offset.toFixed(4)}`, property, time: offset, value: boundaryValue });
+    } else {
+      result.push({ id: `kf-${clip.id}-split-right-${property}-0`, property, time: 0, value: boundaryValue });
+      result.push(...frames.filter((item) => item.time > offset + KEYFRAME_EPSILON)
+        .map((item) => ({ ...item, time: item.time - offset })));
+    }
+  }
+  return result.sort((a, b) => a.time - b.time || a.property.localeCompare(b.property));
+}
+
+function trimClipKeyframesStart(clip: TimelineClip, offset: number): ClipKeyframe[] | undefined {
+  if (!clip.keyframes?.length) return undefined;
+  const properties = [...new Set(clip.keyframes.map((item) => item.property))];
+  const result: ClipKeyframe[] = [];
+  for (const property of properties) {
+    result.push({
+      id: `kf-${clip.id}-trim-start-${property}-${offset.toFixed(4)}`,
+      property, time: 0, value: getClipKeyframedValue(clip, property, offset),
+    });
+    result.push(...clip.keyframes.filter((item) =>
+      item.property === property && item.time > offset + KEYFRAME_EPSILON
+    ).map((item) => ({ ...item, time: item.time - offset })));
+  }
+  return result.sort((a, b) => a.time - b.time || a.property.localeCompare(b.property));
+}
+
+function trimClipKeyframesEnd(clip: TimelineClip, offset: number): ClipKeyframe[] | undefined {
+  if (!clip.keyframes?.length) return undefined;
+  const properties = [...new Set(clip.keyframes.map((item) => item.property))];
+  const result: ClipKeyframe[] = [];
+  for (const property of properties) {
+    result.push(...clip.keyframes.filter((item) => item.property === property && item.time < offset - KEYFRAME_EPSILON));
+    result.push({
+      id: `kf-${clip.id}-trim-end-${property}-${offset.toFixed(4)}`,
+      property, time: offset, value: getClipKeyframedValue(clip, property, offset),
+    });
+  }
+  return result.sort((a, b) => a.time - b.time || a.property.localeCompare(b.property));
 }
 
 /**
@@ -919,15 +1102,15 @@ export function splitClip(
   ) return null;
 
   const sourceSplit = clip.sourceStart + offset;
-  return [
-    { ...clip, id: `${clip.id}-left`, sourceEnd: sourceSplit },
-    {
-      ...clip,
-      id: `${clip.id}-right`,
-      sourceStart: sourceSplit,
-      timelineStart: timelineTime,
-    },
-  ];
+  const left: TimelineClip = { ...clip, id: `${clip.id}-left`, sourceEnd: sourceSplit };
+  const right: TimelineClip = { ...clip, id: `${clip.id}-right`, sourceStart: sourceSplit, timelineStart: timelineTime };
+  const leftKeyframes = getSplitKeyframes(clip, offset, "left");
+  const rightKeyframes = getSplitKeyframes(clip, offset, "right");
+  if (leftKeyframes) left.keyframes = leftKeyframes;
+  else delete left.keyframes;
+  if (rightKeyframes) right.keyframes = rightKeyframes;
+  else delete right.keyframes;
+  return [left, right];
 }
 
 export function trimClipStartAtTime(
@@ -940,7 +1123,11 @@ export function trimClipStartAtTime(
   if (clip.sourceEnd - sourceStart < MIN_CLIP_DURATION_SECONDS) {
     throw new RangeError("A clip must retain at least 0.04 seconds.");
   }
-  return { ...clip, sourceStart, timelineStart: clip.timelineStart + offset };
+  const next = { ...clip, sourceStart, timelineStart: clip.timelineStart + offset };
+  const keyframes = trimClipKeyframesStart(clip, offset);
+  if (keyframes) next.keyframes = keyframes;
+  else delete next.keyframes;
+  return next;
 }
 
 export function trimClipEndAtTime(
@@ -953,7 +1140,11 @@ export function trimClipEndAtTime(
   if (sourceEnd - clip.sourceStart < MIN_CLIP_DURATION_SECONDS) {
     throw new RangeError("A clip must retain at least 0.04 seconds.");
   }
-  return { ...clip, sourceEnd };
+  const next = { ...clip, sourceEnd };
+  const keyframes = trimClipKeyframesEnd(clip, offset);
+  if (keyframes) next.keyframes = keyframes;
+  else delete next.keyframes;
+  return next;
 }
 
 /** The edge of selected timeline items to trim at the playhead. */

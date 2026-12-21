@@ -58,6 +58,10 @@ pub struct SegmentExport {
     pub audio_enabled: bool,
     #[serde(default = "default_audio_volume")]
     pub audio_volume: f64,
+    #[serde(default = "default_clip_opacity")]
+    pub opacity: f64,
+    #[serde(default)]
+    pub keyframes: Vec<KeyframeExport>,
     #[serde(default = "default_audio_fade_seconds")]
     pub audio_fade_in_seconds: f64,
     #[serde(default = "default_audio_fade_seconds")]
@@ -83,6 +87,16 @@ pub struct SegmentExport {
     pub overlay_offset_y: f64,
     #[serde(default)]
     pub effects: Vec<EffectExport>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyframeExport {
+    pub property: String,
+    pub time: f64,
+    pub value: f64,
+    #[serde(default = "default_keyframe_interpolation")]
+    pub interpolation: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -158,6 +172,12 @@ fn default_audio_volume() -> f64 {
 }
 fn default_audio_fade_seconds() -> f64 {
     0.0
+}
+fn default_clip_opacity() -> f64 {
+    1.0
+}
+fn default_keyframe_interpolation() -> String {
+    "linear".to_string()
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -985,6 +1005,35 @@ fn validate_request(request: &ExportRequest) -> Result<(), String> {
         {
             return Err("Audio fade durations must be between 0 and 5 seconds.".to_string());
         }
+        if !clip.opacity.is_finite() || !(0.0..=1.0).contains(&clip.opacity) {
+            return Err("Clip opacity must be between 0 and 100 percent.".to_string());
+        }
+        if clip.keyframes.len() > 500 {
+            return Err("A clip cannot contain more than 500 keyframes.".to_string());
+        }
+        let clip_duration = clip.source_end - clip.source_start;
+        for keyframe in &clip.keyframes {
+            if !keyframe.time.is_finite()
+                || keyframe.time < 0.0
+                || keyframe.time > clip_duration + 0.0001
+                || !keyframe.value.is_finite()
+                || !matches!(keyframe.property.as_str(), "positionX" | "positionY" | "scale" | "rotation" | "opacity" | "volume")
+                || !matches!(keyframe.interpolation.as_str(), "linear" | "ease-in" | "ease-out" | "ease-in-out")
+            {
+                return Err("A clip contains an invalid keyframe.".to_string());
+            }
+            let valid_value = match keyframe.property.as_str() {
+                "positionX" | "positionY" => (0.0..=100.0).contains(&keyframe.value),
+                "scale" => (0.1..=10.0).contains(&keyframe.value),
+                "rotation" => (0.0..=360.0).contains(&keyframe.value),
+                "opacity" => (0.0..=1.0).contains(&keyframe.value),
+                "volume" => (0.0..=200.0).contains(&keyframe.value),
+                _ => false,
+            };
+            if !valid_value {
+                return Err("A keyframe value is outside the supported range for its property.".to_string());
+            }
+        }
         if !clip.zoom.is_finite() || !(0.25..=10.0).contains(&clip.zoom) {
             return Err("Frame resize must be between 25% and 1000%.".to_string());
         }
@@ -1319,11 +1368,12 @@ fn append_xfade_clip_overlay(
         "[{input_index}:v:0]trim=start={trim_start:.6}:end={trim_end:.6},{padding}setpts=PTS-STARTPTS+{overlay_start:.6}/TB,{transform},format=rgba{layer}"
     ));
     if source.kind == "image" {
+        let time_expression = format!("(t-{:.6})", clip.timeline_start);
+        let position_x = keyframe_value_or_base(clip, "positionX", clip.overlay_position_x, &time_expression);
+        let position_y = keyframe_value_or_base(clip, "positionY", clip.overlay_position_y, &time_expression);
         filters.push(format!(
-            "{base_label}{layer}overlay=x=(main_w-overlay_w)*{:.4}+main_w*{:.4}:y=(main_h-overlay_h)*{:.4}+main_h*{:.4}:format=auto:eof_action=pass:shortest=0:enable='between(t,{overlay_start:.6},{overlay_end:.6})'{output}",
-            clip.overlay_position_x / 100.0,
+            "{base_label}{layer}overlay=x='(main_w-overlay_w)*({position_x})/100+main_w*{:.4}':y='(main_h-overlay_h)*({position_y})/100+main_h*{:.4}':eval=frame:format=auto:eof_action=pass:shortest=0:enable='between(t,{overlay_start:.6},{overlay_end:.6})'{output}",
             clip.overlay_offset_x / 100.0,
-            clip.overlay_position_y / 100.0,
             clip.overlay_offset_y / 100.0
         ));
     } else {
@@ -1502,11 +1552,12 @@ fn build_filter_graph(
                 filters.push(format!(
                     "[{input_index}:v:0]trim=start={source_trim_start:.6}:end={source_trim_end:.6},{padding}setpts=PTS-STARTPTS+{overlay_start:.6}/TB,{image_filter},format=rgba{alpha_fade}[v{index}]"
                 ));
+                let time_expression = format!("(t-{:.6})", clip.timeline_start);
+                let position_x = keyframe_value_or_base(clip, "positionX", clip.overlay_position_x, &time_expression);
+                let position_y = keyframe_value_or_base(clip, "positionY", clip.overlay_position_y, &time_expression);
                 filters.push(format!(
-                    "{current}[v{index}]overlay=x=(main_w-overlay_w)*{:.4}+main_w*{:.4}:y=(main_h-overlay_h)*{:.4}+main_h*{:.4}:format=auto:eof_action=pass:shortest=0:enable='between(t,{overlay_start:.6},{overlay_end:.6})'{next}",
-                    clip.overlay_position_x / 100.0,
+                    "{current}[v{index}]overlay=x='(main_w-overlay_w)*({position_x})/100+main_w*{:.4}':y='(main_h-overlay_h)*({position_y})/100+main_h*{:.4}':eval=frame:format=auto:eof_action=pass:shortest=0:enable='between(t,{overlay_start:.6},{overlay_end:.6})'{next}",
                     clip.overlay_offset_x / 100.0,
-                    clip.overlay_position_y / 100.0,
                     clip.overlay_offset_y / 100.0
                 ));
             } else {
@@ -1581,10 +1632,19 @@ fn build_filter_graph(
         let clip_duration = clip.source_end - clip.source_start;
         let fade_in = clip.audio_fade_in_seconds.min(clip_duration);
         let fade_out = clip.audio_fade_out_seconds.min(clip_duration);
-        let mut audio_filter = format!(
-            "[{source_index}:a:0]atrim=start={:.6}:end={:.6},asetpts=PTS-STARTPTS,volume={:.4}",
-            clip.source_start, clip.source_end, clip.audio_volume / 100.0
-        );
+        let time_expression = "t";
+        let volume_expression = keyframe_expression(clip, "volume", clip.audio_volume, time_expression);
+        let mut audio_filter = if let Some(expression) = volume_expression {
+            format!(
+                "[{source_index}:a:0]atrim=start={:.6}:end={:.6},asetpts=PTS-STARTPTS,volume='({expression})/100':eval=frame",
+                clip.source_start, clip.source_end
+            )
+        } else {
+            format!(
+                "[{source_index}:a:0]atrim=start={:.6}:end={:.6},asetpts=PTS-STARTPTS,volume={:.4}",
+                clip.source_start, clip.source_end, clip.audio_volume / 100.0
+            )
+        };
         if fade_in > 0.0 {
             audio_filter.push_str(&format!(",afade=t=in:st=0:d={fade_in:.6}"));
         }
@@ -1667,42 +1727,143 @@ fn build_clip_effect_filters(effects: &[EffectExport]) -> Vec<String> {
     filters
 }
 
-fn build_video_filter(segment: &SegmentExport, width: u32, height: u32) -> String {
-    let zoom = match segment.fit_mode {
-        CropFitMode::Fit => segment.zoom.min(1.0),
-        CropFitMode::Fill => segment.zoom.max(1.0),
-    };
-    let mut filters = Vec::new();
-    push_rotation_filter(&mut filters, segment.rotation_degrees);
+fn keyframe_expression(
+    segment: &SegmentExport,
+    property: &str,
+    base_value: f64,
+    time_expression: &str,
+) -> Option<String> {
+    let mut frames: Vec<&KeyframeExport> = segment.keyframes.iter()
+        .filter(|frame| frame.property == property)
+        .collect();
+    frames.sort_by(|left, right| left.time.total_cmp(&right.time));
+    if frames.is_empty() {
+        return None;
+    }
 
-    if matches!(segment.fit_mode, CropFitMode::Fill) {
-        // Crop the requested viewport in source pixels before scaling it to the
-        // canvas. This keeps 1000% zoom from allocating a 10x output-sized frame.
-        let aspect = f64::from(width) / f64::from(height);
-        let crop_width = format!("trunc(min(iw,ih*{aspect:.6})/{zoom:.6}/2)*2");
-        let crop_height = format!("trunc(min(ih,iw/{aspect:.6})/{zoom:.6}/2)*2");
+    let mut expression = format!("{:.6}", frames.last()?.value);
+    for pair in frames.windows(2).rev() {
+        let left = pair[0];
+        let right = pair[1];
+        let duration = (right.time - left.time).max(0.000001);
+        let progress = format!("((({time_expression})-{:.6})/{duration:.6})", left.time);
+        let eased = match left.interpolation.as_str() {
+            "ease-in" => format!("pow({progress},2)"),
+            "ease-out" => format!("(1-pow(1-{progress},2))"),
+            "ease-in-out" => format!("if(lt({progress},0.5),2*pow({progress},2),1-pow(-2*{progress}+2,2)/2)"),
+            _ => progress,
+        };
+        let interpolated = format!(
+            "({:.6}+({:.6})*({eased}))",
+            left.value,
+            right.value - left.value,
+        );
+        expression = format!(
+            "if(lt(({time_expression}),{:.6}),{interpolated},{expression})",
+            right.time,
+        );
+    }
+    expression = format!(
+        "if(lt(({time_expression}),{:.6}),{:.6},{expression})",
+        frames[0].time, base_value,
+    );
+    Some(expression)
+}
+
+fn keyframe_value_or_base(
+    segment: &SegmentExport,
+    property: &str,
+    base_value: f64,
+    time_expression: &str,
+) -> String {
+    keyframe_expression(segment, property, base_value, time_expression)
+        .unwrap_or_else(|| format!("{base_value:.6}"))
+}
+
+fn has_keyframe(segment: &SegmentExport, property: &str) -> bool {
+    segment.keyframes.iter().any(|frame| frame.property == property)
+}
+
+fn append_opacity_filter(filters: &mut Vec<String>, segment: &SegmentExport, time_expression: &str) {
+    if has_keyframe(segment, "opacity") {
+        // geq uses uppercase T for the current frame timestamp.
+        let opacity_time = time_expression.replace('t', "T");
+        let expression = keyframe_value_or_base(segment, "opacity", segment.opacity, &opacity_time);
         filters.push(format!(
-            "crop=w='{crop_width}':h='{crop_height}':x=(iw-ow)*{:.4}:y=(ih-oh)*{:.4}",
-            segment.position_x / 100.0,
-            segment.position_y / 100.0
+            "format=rgba,geq=a='alpha(X,Y)*({expression})'"
         ));
-        filters.push(format!("scale={width}:{height}"));
+    } else if segment.opacity < 0.999999 {
+        filters.push(format!("format=rgba,colorchannelmixer=aa={:.6}", segment.opacity));
+    }
+}
+
+fn build_video_filter(segment: &SegmentExport, width: u32, height: u32) -> String {
+    let time_expression = format!("(t-{:.6})", segment.timeline_start);
+    let has_transform_keyframes = ["scale", "positionX", "positionY", "rotation"]
+        .iter()
+        .any(|property| has_keyframe(segment, property));
+    let mut filters = Vec::new();
+
+    if has_transform_keyframes {
+        let zoom = keyframe_value_or_base(segment, "scale", segment.zoom, &time_expression);
+        let position_x = keyframe_value_or_base(segment, "positionX", segment.position_x, &time_expression);
+        let position_y = keyframe_value_or_base(segment, "positionY", segment.position_y, &time_expression);
+        let rotation = keyframe_value_or_base(segment, "rotation", segment.rotation_degrees, &time_expression);
+        let diagonal = ((f64::from(width).powi(2) + f64::from(height).powi(2)).sqrt().ceil()) as u32;
+        filters.push(format!(
+            "format=rgba,scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black@0"
+        ));
+        filters.push(format!(
+            "crop=w='if(({zoom})>1,trunc({width}/({zoom})/2)*2,{width})':h='if(({zoom})>1,trunc({height}/({zoom})/2)*2,{height})':x='if(({zoom})>1,(iw-ow)*({position_x})/100,0)':y='if(({zoom})>1,(ih-oh)*({position_y})/100,0)':eval=frame"
+        ));
+        filters.push(format!(
+            "scale=w='if(({zoom})<1,{width}*({zoom}),{width})':h='if(({zoom})<1,{height}*({zoom}),{height})':force_original_aspect_ratio=decrease:eval=frame"
+        ));
+        filters.push(format!(
+            "pad={width}:{height}:x='if(({zoom})<1,(ow-iw)*(1-({position_x})/100),0)':y='if(({zoom})<1,(oh-ih)*(1-({position_y})/100),0)':color=black@0:eval=frame"
+        ));
+        filters.push(format!(
+            "rotate=angle='({rotation})*PI/180':ow={diagonal}:oh={diagonal}:c=black@0"
+        ));
+        filters.push(format!(
+            "crop={width}:{height}:x=(in_w-out_w)/2:y=(in_h-out_h)/2"
+        ));
     } else {
-        let scaled_width = even_scaled_dimension(width, zoom);
-        let scaled_height = even_scaled_dimension(height, zoom);
-        let padded_width = width.saturating_mul(2);
-        let padded_height = height.saturating_mul(2);
-        filters.push(format!(
-            "scale=w={scaled_width}:h={scaled_height}:force_original_aspect_ratio=decrease"
-        ));
-        filters.push(format!(
-            "pad=w='max(iw,{padded_width})':h='max(ih,{padded_height})':x=(ow-iw)/2:y=(oh-ih)/2:color=black"
-        ));
-        filters.push(format!(
-            "crop={width}:{height}:x=(in_w-out_w)*{:.4}:y=(in_h-out_h)*{:.4}",
-            segment.position_x / 100.0,
-            segment.position_y / 100.0
-        ));
+        let zoom = match segment.fit_mode {
+            CropFitMode::Fit => segment.zoom.min(1.0),
+            CropFitMode::Fill => segment.zoom.max(1.0),
+        };
+        push_rotation_filter(&mut filters, segment.rotation_degrees);
+
+        if matches!(segment.fit_mode, CropFitMode::Fill) {
+            // Crop the requested viewport in source pixels before scaling it to the
+            // canvas. This keeps 1000% zoom from allocating a 10x output-sized frame.
+            let aspect = f64::from(width) / f64::from(height);
+            let crop_width = format!("trunc(min(iw,ih*{aspect:.6})/{zoom:.6}/2)*2");
+            let crop_height = format!("trunc(min(ih,iw/{aspect:.6})/{zoom:.6}/2)*2");
+            filters.push(format!(
+                "crop=w='{crop_width}':h='{crop_height}':x=(iw-ow)*{:.4}:y=(ih-oh)*{:.4}",
+                segment.position_x / 100.0,
+                segment.position_y / 100.0
+            ));
+            filters.push(format!("scale={width}:{height}"));
+        } else {
+            let scaled_width = even_scaled_dimension(width, zoom);
+            let scaled_height = even_scaled_dimension(height, zoom);
+            let padded_width = width.saturating_mul(2);
+            let padded_height = height.saturating_mul(2);
+            filters.push(format!(
+                "scale=w={scaled_width}:h={scaled_height}:force_original_aspect_ratio=decrease"
+            ));
+            filters.push(format!(
+                "pad=w='max(iw,{padded_width})':h='max(ih,{padded_height})':x=(ow-iw)/2:y=(oh-ih)/2:color=black"
+            ));
+            filters.push(format!(
+                "crop={width}:{height}:x=(in_w-out_w)*{:.4}:y=(in_h-out_h)*{:.4}",
+                segment.position_x / 100.0,
+                segment.position_y / 100.0
+            ));
+        }
     }
 
     if segment.mirror_horizontal {
@@ -1713,6 +1874,7 @@ fn build_video_filter(segment: &SegmentExport, width: u32, height: u32) -> Strin
     if let Some(mask) = &segment.crop_mask {
         filters.push(build_crop_mask_filter(mask, width, height));
     }
+    append_opacity_filter(&mut filters, segment, &time_expression);
     filters.join(",")
 }
 
@@ -1740,18 +1902,32 @@ fn build_crop_mask_filter(mask: &CropMaskExport, width: u32, height: u32) -> Str
 }
 
 fn build_image_overlay_filter(segment: &SegmentExport, width: u32, height: u32) -> String {
-    let box_width = even_scaled_dimension(width, segment.overlay_scale);
-    let box_height = even_scaled_dimension(height, segment.overlay_scale);
+    let time_expression = format!("(t-{:.6})", segment.timeline_start);
+    let animated_transform = ["scale", "rotation"].iter().any(|property| has_keyframe(segment, property));
     let mut filters = Vec::new();
-    push_rotation_filter(&mut filters, segment.rotation_degrees);
-    filters.push(format!(
-        "scale=w={box_width}:h={box_height}:force_original_aspect_ratio=decrease,pad={box_width}:{box_height}:(ow-iw)/2:(oh-ih)/2:color=black@0"
-    ));
+    if animated_transform {
+        let scale = keyframe_value_or_base(segment, "scale", segment.overlay_scale, &time_expression);
+        let rotation = keyframe_value_or_base(segment, "rotation", segment.rotation_degrees, &time_expression);
+        filters.push(format!(
+            "scale=w='max(2,trunc({width}*({scale})/2)*2)':h='max(2,trunc({height}*({scale})/2)*2)':force_original_aspect_ratio=decrease:eval=frame"
+        ));
+        filters.push(format!(
+            "rotate=angle='({rotation})*PI/180':ow=iw:oh=ih:c=black@0"
+        ));
+    } else {
+        let box_width = even_scaled_dimension(width, segment.overlay_scale);
+        let box_height = even_scaled_dimension(height, segment.overlay_scale);
+        push_rotation_filter(&mut filters, segment.rotation_degrees);
+        filters.push(format!(
+            "scale=w={box_width}:h={box_height}:force_original_aspect_ratio=decrease,pad={box_width}:{box_height}:(ow-iw)/2:(oh-ih)/2:color=black@0"
+        ));
+    }
     if segment.mirror_horizontal {
         filters.push("hflip".to_string());
     }
     filters.extend(build_clip_effect_filters(&segment.effects));
     filters.push("format=rgba".to_string());
+    append_opacity_filter(&mut filters, segment, &time_expression);
     filters.join(",")
 }
 
@@ -1820,6 +1996,8 @@ mod tests {
             video_enabled: true,
             audio_enabled: true,
             audio_volume: 100.0,
+            opacity: 1.0,
+            keyframes: Vec::new(),
             audio_fade_in_seconds: 0.0,
             audio_fade_out_seconds: 0.0,
             source_start: 0.0,
@@ -2324,6 +2502,8 @@ mod rotation_filter_tests {
             video_enabled: true,
             audio_enabled: true,
             audio_volume: 100.0,
+            opacity: 1.0,
+            keyframes: Vec::new(),
             audio_fade_in_seconds: 0.0,
             audio_fade_out_seconds: 0.0,
             source_start: 0.0,
@@ -2422,6 +2602,8 @@ mod rotation_filter_tests {
             video_enabled: true,
             audio_enabled: true,
             audio_volume: 100.0,
+            opacity: 1.0,
+            keyframes: Vec::new(),
             audio_fade_in_seconds: 0.0,
             audio_fade_out_seconds: 0.0,
             source_start: 0.0,
@@ -2463,6 +2645,8 @@ mod rotation_filter_tests {
             video_enabled: true,
             audio_enabled: true,
             audio_volume: 100.0,
+            opacity: 1.0,
+            keyframes: Vec::new(),
             audio_fade_in_seconds: 0.0,
             audio_fade_out_seconds: 0.0,
             source_start: 0.0,
@@ -2527,6 +2711,8 @@ mod rotation_filter_tests {
             video_enabled: true,
             audio_enabled: true,
             audio_volume: 100.0,
+            opacity: 1.0,
+            keyframes: Vec::new(),
             audio_fade_in_seconds: 0.0,
             audio_fade_out_seconds: 0.0,
             source_start: 0.0,
@@ -2579,6 +2765,8 @@ mod xfade_transition_tests {
             video_enabled: true,
             audio_enabled: true,
             audio_volume: 100.0,
+            opacity: 1.0,
+            keyframes: Vec::new(),
             audio_fade_in_seconds: 0.0,
             audio_fade_out_seconds: 0.0,
             source_start,
@@ -2683,5 +2871,147 @@ mod xfade_transition_tests {
         assert!(graph.graph.contains("xfade=transition=wipeleft:duration=0.800000:offset=4.600000"));
         assert!(graph.graph.contains("split=2"));
         assert!(graph.graph.contains("xfade-layer"));
+    }
+}
+
+
+#[cfg(test)]
+mod keyframe_export_tests {
+    use super::*;
+
+    fn segment() -> SegmentExport {
+        SegmentExport {
+            id: "keyframed-clip".to_string(),
+            transition_to_clip_id: None,
+            transition_type: None,
+            transition_duration_seconds: None,
+            transition_warmth: None,
+            media_id: "source".to_string(),
+            track_id: "video-1".to_string(),
+            track_kind: "video".to_string(),
+            track_order: 0,
+            video_enabled: true,
+            audio_enabled: true,
+            audio_volume: 100.0,
+            opacity: 1.0,
+            keyframes: Vec::new(),
+            audio_fade_in_seconds: 0.0,
+            audio_fade_out_seconds: 0.0,
+            source_start: 0.0,
+            source_end: 8.0,
+            timeline_start: 2.0,
+            fit_mode: CropFitMode::Fit,
+            zoom: 1.0,
+            rotation_degrees: 0.0,
+            mirror_horizontal: false,
+            position_x: 50.0,
+            position_y: 50.0,
+            crop_mask: None,
+            overlay_scale: 0.35,
+            overlay_position_x: 50.0,
+            overlay_position_y: 50.0,
+            overlay_offset_x: 0.0,
+            overlay_offset_y: 0.0,
+            effects: Vec::new(),
+        }
+    }
+
+    fn keyframe(property: &str, time: f64, value: f64, interpolation: &str) -> KeyframeExport {
+        KeyframeExport {
+            property: property.to_string(),
+            time,
+            value,
+            interpolation: interpolation.to_string(),
+        }
+    }
+
+    #[test]
+    fn keyframe_expressions_support_linear_and_eased_interpolation() {
+        let mut clip = segment();
+        clip.keyframes = vec![
+            keyframe("scale", 0.0, 1.0, "ease-in"),
+            keyframe("scale", 4.0, 2.0, "linear"),
+        ];
+        let expression = keyframe_expression(&clip, "scale", 1.0, "t-2").unwrap();
+        assert!(expression.contains("pow("));
+        assert!(expression.contains("if(lt("));
+        assert!(expression.contains("2.000000"));
+
+        clip.keyframes = vec![
+            keyframe("positionX", 0.0, 0.0, "linear"),
+            keyframe("positionX", 4.0, 100.0, "linear"),
+        ];
+        let linear = keyframe_expression(&clip, "positionX", 50.0, "t-2").unwrap();
+        assert!(linear.contains("(100.000000)"));
+    }
+
+    #[test]
+    fn video_keyframes_generate_frame_evaluated_transform_and_opacity_filters() {
+        let mut clip = segment();
+        clip.keyframes = vec![
+            keyframe("scale", 0.0, 1.0, "linear"),
+            keyframe("scale", 6.0, 1.8, "ease-in-out"),
+            keyframe("positionX", 0.0, 50.0, "linear"),
+            keyframe("positionX", 6.0, 80.0, "linear"),
+            keyframe("rotation", 0.0, 0.0, "linear"),
+            keyframe("rotation", 6.0, 45.0, "linear"),
+            keyframe("opacity", 0.0, 1.0, "linear"),
+            keyframe("opacity", 6.0, 0.4, "linear"),
+        ];
+        let filter = build_video_filter(&clip, 1920, 1080);
+        assert!(filter.contains("crop=w='if("));
+        assert!(filter.contains("eval=frame"));
+        assert!(filter.contains("rotate=angle="));
+        assert!(filter.contains("geq=a='alpha(X,Y)*("));
+    }
+
+    #[test]
+    fn image_overlay_keyframes_generate_dynamic_size_rotation_and_opacity() {
+        let mut clip = segment();
+        clip.keyframes = vec![
+            keyframe("scale", 0.0, 0.35, "linear"),
+            keyframe("scale", 6.0, 0.8, "linear"),
+            keyframe("rotation", 0.0, 0.0, "linear"),
+            keyframe("rotation", 6.0, 45.0, "ease-out"),
+            keyframe("opacity", 0.0, 1.0, "linear"),
+            keyframe("opacity", 6.0, 0.5, "linear"),
+        ];
+        let filter = build_image_overlay_filter(&clip, 1920, 1080);
+        assert!(filter.contains("scale=w='max(2,trunc("));
+        assert!(filter.contains("eval=frame"));
+        assert!(filter.contains("rotate=angle="));
+        assert!(filter.contains("geq=a='alpha(X,Y)*("));
+    }
+
+    #[test]
+    fn audio_volume_keyframes_are_exported_as_per_frame_volume_automation() {
+        let mut clip = segment();
+        clip.track_kind = "audio".to_string();
+        clip.keyframes = vec![
+            keyframe("volume", 0.0, 100.0, "linear"),
+            keyframe("volume", 8.0, 25.0, "ease-in-out"),
+        ];
+        let source = MediaInput {
+            id: "source".to_string(),
+            path: "source.wav".to_string(),
+            kind: "audio".to_string(),
+            duration_seconds: Some(8.0),
+        };
+        let mut audio_media_ids = HashSet::new();
+        audio_media_ids.insert("source".to_string());
+        let graph = build_filter_graph(
+            &[source],
+            &[clip],
+            1920,
+            1080,
+            30.0,
+            10.0,
+            &audio_media_ids,
+            false,
+        ).expect("audio filter graph");
+        assert!(graph.graph.contains("volume='("));
+        assert!(graph.graph.contains("eval=frame"));
+        assert!(graph.graph.contains("100.000000"));
+        assert!(graph.graph.contains("25.000000"));
     }
 }
