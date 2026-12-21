@@ -1810,17 +1810,19 @@ fn build_video_filter(segment: &SegmentExport, width: u32, height: u32) -> Strin
         let position_y = keyframe_value_or_base(segment, "positionY", segment.position_y, &time_expression);
         let rotation = keyframe_value_or_base(segment, "rotation", segment.rotation_degrees, &time_expression);
         let diagonal = ((f64::from(width).powi(2) + f64::from(height).powi(2)).sqrt().ceil()) as u32;
+
+        // Scale the layer for every frame, then pad it to at least the canvas size.
+        // The crop dimensions stay fixed; only x/y move per frame, which is supported
+        // by FFmpeg's crop filter and avoids trying to animate crop w/h.
+        let aspect_mode = if matches!(segment.fit_mode, CropFitMode::Fill) { "increase" } else { "decrease" };
         filters.push(format!(
-            "format=rgba,scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black@0"
+            "format=rgba,scale=w='max(2,trunc({width}*({zoom})/2)*2)':h='max(2,trunc({height}*({zoom})/2)*2)':force_original_aspect_ratio={aspect_mode}:eval=frame"
         ));
         filters.push(format!(
-            "crop=w='if(({zoom})>1,trunc({width}/({zoom})/2)*2,{width})':h='if(({zoom})>1,trunc({height}/({zoom})/2)*2,{height})':x='if(({zoom})>1,(iw-ow)*({position_x})/100,0)':y='if(({zoom})>1,(ih-oh)*({position_y})/100,0)':eval=frame"
+            "pad=w='max(iw,{width})':h='max(ih,{height})':x='if(lt(iw,{width}),(ow-iw)*({position_x})/100,0)':y='if(lt(ih,{height}),(oh-ih)*({position_y})/100,0)':color=black@0:eval=frame"
         ));
         filters.push(format!(
-            "scale=w='if(({zoom})<1,{width}*({zoom}),{width})':h='if(({zoom})<1,{height}*({zoom}),{height})':force_original_aspect_ratio=decrease:eval=frame"
-        ));
-        filters.push(format!(
-            "pad={width}:{height}:x='if(({zoom})<1,(ow-iw)*(1-({position_x})/100),0)':y='if(({zoom})<1,(oh-ih)*(1-({position_y})/100),0)':color=black@0:eval=frame"
+            "crop={width}:{height}:x='(in_w-out_w)*({position_x})/100':y='(in_h-out_h)*({position_y})/100'"
         ));
         filters.push(format!(
             "rotate=angle='({rotation})*PI/180':ow={diagonal}:oh={diagonal}:c=black@0"
@@ -2959,8 +2961,10 @@ mod keyframe_export_tests {
             keyframe("opacity", 6.0, 0.4, "linear"),
         ];
         let filter = build_video_filter(&clip, 1920, 1080);
-        assert!(filter.contains("crop=w='if("));
+        assert!(filter.contains("pad=w='max(iw,1920)'"));
+        assert!(filter.contains("crop=1920:1080:x='(in_w-out_w)*("));
         assert!(filter.contains("eval=frame"));
+        assert!(!filter.contains("crop=w='if("));
         assert!(filter.contains("rotate=angle="));
         assert!(filter.contains("geq=a='alpha(X,Y)*("));
     }
