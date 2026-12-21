@@ -1827,7 +1827,7 @@ mod tests {
             timeline_start: 0.0,
             fit_mode: CropFitMode::Fill,
             zoom: 1.0,
-            rotation_degrees: 0,
+            rotation_degrees: 0.0,
             mirror_horizontal: false,
             position_x: 50.0,
             position_y: 50.0,
@@ -2331,7 +2331,7 @@ mod rotation_filter_tests {
             timeline_start: 0.0,
             fit_mode: CropFitMode::Fill,
             zoom: 1.0,
-            rotation_degrees: 0,
+            rotation_degrees: 0.0,
             mirror_horizontal: false,
             position_x: 50.0,
             position_y: 50.0,
@@ -2429,7 +2429,7 @@ mod rotation_filter_tests {
             timeline_start: 0.0,
             fit_mode: CropFitMode::Fit,
             zoom: 1.0,
-            rotation_degrees: 90,
+            rotation_degrees: 90.0,
             mirror_horizontal: false,
             position_x: 50.0,
             position_y: 50.0,
@@ -2444,7 +2444,7 @@ mod rotation_filter_tests {
         };
         let filter = build_video_filter(&value, 1920, 1080);
         assert!(filter.starts_with("transpose=clock,scale="));
-        value.rotation_degrees = 270;
+        value.rotation_degrees = 270.0;
         assert!(build_video_filter(&value, 1920, 1080).starts_with("transpose=cclock,scale="));
     }
 
@@ -2470,7 +2470,7 @@ mod rotation_filter_tests {
             timeline_start: 0.0,
             fit_mode: CropFitMode::Fit,
             zoom: 0.5,
-            rotation_degrees: 0,
+            rotation_degrees: 0.0,
             mirror_horizontal: false,
             position_x: 25.0,
             position_y: 75.0,
@@ -2534,7 +2534,7 @@ mod rotation_filter_tests {
             timeline_start: 0.0,
             fit_mode: CropFitMode::Fit,
             zoom: 1.0,
-            rotation_degrees: 180,
+            rotation_degrees: 180.0,
             mirror_horizontal: false,
             position_x: 50.0,
             position_y: 50.0,
@@ -2586,7 +2586,7 @@ mod xfade_transition_tests {
             timeline_start,
             fit_mode: CropFitMode::Fill,
             zoom: 1.0,
-            rotation_degrees: 0,
+            rotation_degrees: 0.0,
             mirror_horizontal: false,
             position_x: 50.0,
             position_y: 50.0,

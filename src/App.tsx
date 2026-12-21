@@ -5904,8 +5904,7 @@ export default function App() {
               className="ruler-track"
               style={{ width: `${timelineCanvasWidth}px` }}
               onClick={(event) => {
-                clearTimelineSelection();
-                setMessage("Selection cleared.");
+                // Seeking from the time ruler should not deselect the active clip.
                 updatePlayheadFromTrackPointer(event.clientX, event.currentTarget.getBoundingClientRect().left);
               }}
             >

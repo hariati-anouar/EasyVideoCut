@@ -274,12 +274,14 @@ test("the timeline supports real pointer splitting, trimming, and clip movement"
   expect(rulerBounds).not.toBeNull();
   const pixelsPerSecond = initialBounds.width / 8;
 
-  // Move the playhead to the middle of the first clip and use the visible Split tool.
+  // Seeking from the ruler must preserve the selected clip so Split stays enabled.
   await page.mouse.click(
     rulerBounds.x + pixelsPerSecond * 3,
     rulerBounds.y + rulerBounds.height / 2,
   );
-  await page.getByRole("button", { name: "Split", exact: true }).click();
+  const splitButton = page.getByRole("button", { name: "Split", exact: true });
+  await expect(splitButton).toBeEnabled();
+  await splitButton.click();
   await expect(page.locator(".clip-block")).toHaveCount(3);
 
   // Trim the right edge of the new second segment.
