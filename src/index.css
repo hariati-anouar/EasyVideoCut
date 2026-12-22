@@ -2432,3 +2432,14 @@
   color: #b9adff;
   font-size: 12px;
 }
+
+/* Keep the aspect-ratio selector inside the video preview frame. */
+.canvas-ratio-control-in-frame {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 1205;
+  display: flex;
+  align-items: center;
+  gap: 0;
+}
