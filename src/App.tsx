@@ -5373,46 +5373,6 @@ export default function App() {
           >
             <div className="preview-stage">
               <div ref={previewFrameRef} className={`video-frame ratio-${ratio.replace(":", "-")}`}>
-                <div className="canvas-ratio-control canvas-ratio-control-in-frame">
-                  <div className="canvas-ratio-picker">
-                    <button
-                      type="button"
-                      className={`canvas-ratio-trigger${ratioMenuOpen ? " open" : ""}`}
-                      aria-haspopup="listbox"
-                      aria-expanded={ratioMenuOpen}
-                      aria-label={`Video aspect ratio: ${ratio}`}
-                      title="Change video aspect ratio"
-                      onClick={() => setRatioMenuOpen((open) => !open)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Escape") setRatioMenuOpen(false);
-                      }}
-                    >
-                      <span>{ratio}</span>
-                      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
-                    </button>
-                    {ratioMenuOpen && (
-                      <div className="canvas-ratio-menu" role="listbox" aria-label="Video aspect ratio">
-                        {ratios.map((item) => (
-                          <button
-                            type="button"
-                            key={item}
-                            role="option"
-                            aria-selected={ratio === item}
-                            className={`canvas-ratio-option${ratio === item ? " selected" : ""}`}
-                            onClick={() => {
-                              setRatio(item);
-                              setRatioMenuOpen(false);
-                            }}
-                          >
-                            <span className={`canvas-ratio-icon ratio-icon-${item.replace(":", "-")}`} aria-hidden="true" />
-                            <span>{item}</span>
-                            {ratio === item && <span className="canvas-ratio-check" aria-hidden="true">✓</span>}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
               {previewVisualClips.length ? previewVisualClips.map((clip) => {
                 const item = media.find((source) => source.id === clip.mediaId);
                 if (!item) return null;
@@ -5778,7 +5738,47 @@ export default function App() {
               <button className="icon-button" onClick={() => updatePlayhead(duration)} title="Go to end" aria-label="Go to end">▶|</button>
             </div>
             <div className="transport-right">
-              <span>Canvas</span><strong>{ratio}</strong>
+                              <div className="canvas-ratio-control transport-ratio-control">
+                                <div className="canvas-ratio-picker">
+                                  <button
+                                    type="button"
+                                    className={`canvas-ratio-trigger${ratioMenuOpen ? " open" : ""}`}
+                                    aria-haspopup="listbox"
+                                    aria-expanded={ratioMenuOpen}
+                                    aria-label={`Video aspect ratio: ${ratio}`}
+                                    title="Change video aspect ratio"
+                                    onClick={() => setRatioMenuOpen((open) => !open)}
+                                    onKeyDown={(event) => {
+                                      if (event.key === "Escape") setRatioMenuOpen(false);
+                                    }}
+                                  >
+                                    <span>{ratio}</span>
+                                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
+                                  </button>
+                                  {ratioMenuOpen && (
+                                    <div className="canvas-ratio-menu" role="listbox" aria-label="Video aspect ratio">
+                                      {ratios.map((item) => (
+                                        <button
+                                          type="button"
+                                          key={item}
+                                          role="option"
+                                          aria-selected={ratio === item}
+                                          className={`canvas-ratio-option${ratio === item ? " selected" : ""}`}
+                                          onClick={() => {
+                                            setRatio(item);
+                                            setRatioMenuOpen(false);
+                                          }}
+                                        >
+                                          <span className={`canvas-ratio-icon ratio-icon-${item.replace(":", "-")}`} aria-hidden="true" />
+                                          <span>{item}</span>
+                                          {ratio === item && <span className="canvas-ratio-check" aria-hidden="true">✓</span>}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+
               <button
                 type="button"
                 className="fullscreen-button"

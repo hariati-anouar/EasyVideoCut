@@ -2443,3 +2443,25 @@
   align-items: center;
   gap: 0;
 }
+
+/* Put the ratio selector beside fullscreen in the lower transport bar. */
+.transport-right {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.transport-ratio-control {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.transport-ratio-control .canvas-ratio-menu {
+  top: auto;
+  bottom: calc(100% + 7px);
+  right: 0;
+}
+/* Bring the preview frame closer to the playback controls below it. */
+.preview-stage {
+  align-items: flex-end;
+  padding: 10px 26px 5px;
+}
