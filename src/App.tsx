@@ -670,6 +670,10 @@ export default function App() {
   const [captionFontSizeInput, setCaptionFontSizeInput] = useState("30");
   const [styleEditingScope, setStyleEditingScope] = useState<"all" | "selected">("all");
   const [workspaceTab, setWorkspaceTab] = useState<"media" | "captions" | "transitions" | "effects">("media");
+  const [runtimePlatform, setRuntimePlatform] = useState("unknown");
+  const [mobilePanelOpen, setMobilePanelOpen] = useState(false);
+  const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
+  const isAndroid = runtimePlatform.startsWith("android");
   const [libraryViewMode, setLibraryViewMode] = useState<LibraryViewMode>(readLibraryViewMode);
   const [transitionDuration, setTransitionDuration] = useState(DEFAULT_TRANSITION_DURATION_SECONDS);
   const [transitionWarmth, setTransitionWarmth] = useState(70);
@@ -744,6 +748,18 @@ export default function App() {
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null);
+
+  useEffect(() => {
+    if (!isTauri()) {
+      setRuntimePlatform("web");
+      return;
+    }
+    let active = true;
+    void invoke<string>("get_runtime_platform")
+      .then((platform) => { if (active) setRuntimePlatform(platform.toLowerCase()); })
+      .catch(() => { if (active) setRuntimePlatform("desktop-unknown"); });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -1029,7 +1045,7 @@ export default function App() {
   }, [clips, playhead]);
 
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isTauri() || isAndroid) return;
     for (const source of media) {
       if (
         !source.path ||
@@ -1054,7 +1070,7 @@ export default function App() {
           ));
         });
     }
-  }, [media]);
+  }, [media, isAndroid]);
 
   const masterVideoClip = activeVisualClips.find((clip) =>
     getTimelineClipKind(clip, media.find((item) => item.id === clip.mediaId)) === "video",
@@ -1640,7 +1656,7 @@ export default function App() {
   async function createMediaProxy(mediaId: string, scale: 0.5 | 0.25): Promise<boolean> {
     const source = mediaRef.current.find((item) => item.id === mediaId);
     if (!source || source.kind !== "video" || source.proxyUrl || !source.path) return false;
-    if (!isTauri()) return false;
+    if (!isTauri() || isAndroid) return false;
 
     try {
       const proxyPath = await invoke<string>("generate_media_proxy", {
@@ -1660,7 +1676,7 @@ export default function App() {
   }
 
   function enqueueAutomaticMediaProxy(mediaId: string) {
-    if (!isTauri()) return;
+    if (!isTauri() || isAndroid) return;
     const source = mediaRef.current.find((item) => item.id === mediaId);
     if (!source || source.kind !== "video" || !source.path || source.proxyUrl) return;
 
@@ -1678,7 +1694,7 @@ export default function App() {
   }
 
   async function processAutomaticProxyQueue() {
-    if (!isTauri() || exportingRef.current || automaticProxyQueueRunningRef.current) return;
+    if (!isTauri() || isAndroid || exportingRef.current || automaticProxyQueueRunningRef.current) return;
     automaticProxyQueueRunningRef.current = true;
     try {
       while (!exportingRef.current && automaticProxyQueueRef.current.length > 0) {
@@ -1731,9 +1747,14 @@ export default function App() {
       await addMediaSource(file.name, URL.createObjectURL(file), null, kind);
     }
     if (fileInputRef.current) fileInputRef.current.value = "";
+    if (isAndroid) setMobilePanelOpen(false);
   }
 
   async function chooseMedia() {
+    if (isAndroid) {
+      fileInputRef.current?.click();
+      return;
+    }
     if (!isTauri()) {
       fileInputRef.current?.click();
       return;
@@ -4292,12 +4313,16 @@ export default function App() {
       setMediaTools({ ready: false, message: "Desktop app required for export" });
       return;
     }
+    if (isAndroid) {
+      setMediaTools({ ready: false, message: "Android export engine is not ready yet" });
+      return;
+    }
     let active = true;
     invoke<MediaToolsStatus>("get_media_tools_status")
       .then(() => { if (active) setMediaTools({ ready: true, message: "FFmpeg ready" }); })
       .catch(() => { if (active) setMediaTools({ ready: false, message: "Install FFmpeg + FFprobe for export" }); });
     return () => { active = false; };
-  }, []);
+  }, [isAndroid]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -4993,6 +5018,12 @@ export default function App() {
     if (previewFullscreen) revealFullscreenControls();
   }
 
+  function selectWorkspaceTab(tab: "media" | "captions" | "transitions" | "effects") {
+    setWorkspaceTab(tab);
+    setMobileInspectorOpen(false);
+    setMobilePanelOpen(isAndroid);
+  }
+
   async function togglePreviewFullscreen() {
     const player = previewPlayerRef.current;
     if (!player) return;
@@ -5009,7 +5040,7 @@ export default function App() {
   }
 
   return (
-    <main className="app-shell">
+    <main className={isAndroid ? "app-shell mobile-app" : "app-shell"}>
       {timelineContextMenu && (() => {
         const contextClip = clips.find((clip) => clip.id === timelineContextMenu.clipId);
         const contextMedia = contextClip
@@ -5104,7 +5135,7 @@ export default function App() {
         <section className="welcome-screen">
           <header className="welcome-topbar">
             <div className="brand"><span className="brand-mark"><span /></span>EasyVideoCut</div>
-            <div className="welcome-topbar-meta"><span>DESKTOP VIDEO EDITOR</span><span>0.1.0</span></div>
+            <div className="welcome-topbar-meta"><span>{isAndroid ? "MOBILE VIDEO EDITOR" : "DESKTOP VIDEO EDITOR"}</span><span>0.1.0</span></div>
           </header>
           <div className="welcome-content">
             <div className="welcome-hero">
@@ -5119,12 +5150,12 @@ export default function App() {
                   <span className="welcome-action-copy"><strong>New Project</strong><small>Start with an empty timeline</small></span>
                   <span className="welcome-action-arrow">↗</span>
                 </button>
-                <button type="button" className="welcome-action-card" onClick={() => void openProject()} disabled={!isTauri()}>
+                {!isAndroid && <button type="button" className="welcome-action-card" onClick={() => void openProject()} disabled={!isTauri()}>
                   <span className="welcome-action-icon folder"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H10l2 2h6.5A2.5 2.5 0 0 1 21 9.5v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z" /><path d="M3.5 10h17" /></svg></span>
                   <span className="welcome-action-copy"><strong>Open Project</strong><small>Open an existing .evc file</small></span>
                   <span className="welcome-action-arrow">↗</span>
-                </button>
-                {hasActiveProject && <button type="button" className="welcome-continue" onClick={() => setShowHome(false)}>
+                </button>}
+                {!isAndroid && hasActiveProject && <button type="button" className="welcome-continue" onClick={() => setShowHome(false)}>
                   <span>Continue editing</span><strong>{projectName}</strong><span className="welcome-action-arrow">→</span>
                 </button>}
               </div>
@@ -5175,26 +5206,26 @@ export default function App() {
               <input aria-label="Project name" value={projectName} onChange={(event) => setProjectName(event.target.value)} />
               <span className="save-state">{projectPath ? "Saved project" : "Unsaved project"}</span>
             </div>
-            <button className="project-action" onClick={() => void openProject()} disabled={!isTauri()} title="Open project (Ctrl+O)">Open</button>
-            <button className="project-action" onClick={() => void saveProject()} disabled={!isTauri()} title="Save project (Ctrl+S)">Save</button>
-            <button className="export-button" onClick={() => setExportDialogOpen(true)} disabled={!clips.length || !mediaTools.ready || exporting}>
+            <button className="project-action" onClick={() => void openProject()} disabled={!isTauri() || isAndroid} title="Open project (Ctrl+O)">Open</button>
+            <button className="project-action" onClick={() => void saveProject()} disabled={!isTauri() || isAndroid} title="Save project (Ctrl+S)">Save</button>
+            <button className="export-button" onClick={() => setExportDialogOpen(true)} disabled={isAndroid || !clips.length || !mediaTools.ready || exporting} title={isAndroid ? "Android export is being prepared" : "Export video"}>
               {exporting ? "Exporting…" : "Export"}
             </button>
           </div>
         </div>
         <div className="topbar-menu-row">
           <nav className="workspace-nav" aria-label="Workspace tools">
-            <button type="button" className={workspaceTab === "media" ? "workspace-tab active" : "workspace-tab"} aria-current={workspaceTab === "media" ? "page" : undefined} onClick={() => setWorkspaceTab("media")}>
+            <button type="button" className={workspaceTab === "media" ? "workspace-tab active" : "workspace-tab"} aria-current={workspaceTab === "media" ? "page" : undefined} onClick={() => selectWorkspaceTab("media")}>
               <span className="workspace-tab-icon" aria-hidden="true">▧</span> Media
             </button>
-            <button type="button" className={workspaceTab === "captions" ? "workspace-tab active" : "workspace-tab"} aria-current={workspaceTab === "captions" ? "page" : undefined} onClick={() => setWorkspaceTab("captions")}>
+            <button type="button" className={workspaceTab === "captions" ? "workspace-tab active" : "workspace-tab"} aria-current={workspaceTab === "captions" ? "page" : undefined} onClick={() => selectWorkspaceTab("captions")}>
               <span className="workspace-tab-icon" aria-hidden="true">◷</span> Captions
             </button>
             <button
               type="button"
               className={workspaceTab === "transitions" ? "workspace-tab active" : "workspace-tab"}
               aria-current={workspaceTab === "transitions" ? "page" : undefined}
-              onClick={() => setWorkspaceTab("transitions")}
+              onClick={() => selectWorkspaceTab("transitions")}
             >
               <span className="workspace-tab-icon" aria-hidden="true">⇄</span> Transitions
             </button>
@@ -5202,20 +5233,23 @@ export default function App() {
               type="button"
               className={workspaceTab === "effects" ? "workspace-tab active" : "workspace-tab"}
               aria-current={workspaceTab === "effects" ? "page" : undefined}
-              onClick={() => setWorkspaceTab("effects")}
+              onClick={() => selectWorkspaceTab("effects")}
             >
               <span className="workspace-tab-icon" aria-hidden="true">✧</span> Effects
             </button>
           </nav>
+          <button type="button" className="mobile-properties-button" aria-expanded={mobileInspectorOpen} onClick={() => { setMobilePanelOpen(false); setMobileInspectorOpen((open) => !open); }}>Properties</button>
           <span className="topbar-menu-caption">EDITING WORKSPACE</span>
         </div>
       </header>
 
       <div
         ref={workspaceRef}
-        className="workspace"
-        style={{ gridTemplateColumns: `minmax(155px, min(${mediaPanelWidth}px, 36vw)) 7px minmax(230px, 1fr) 7px minmax(170px, min(${inspectorPanelWidth}px, 28vw))` }}
+        className={`workspace${mobilePanelOpen ? " mobile-panel-open" : ""}${mobileInspectorOpen ? " mobile-inspector-open" : ""}`}
+        style={isAndroid ? undefined : { gridTemplateColumns: `minmax(155px, min(${mediaPanelWidth}px, 36vw)) 7px minmax(230px, 1fr) 7px minmax(170px, min(${inspectorPanelWidth}px, 28vw))` }}
       >
+        {isAndroid && (mobilePanelOpen || mobileInspectorOpen) && <button type="button" className="mobile-workspace-backdrop" aria-label="Close mobile panel" onClick={() => { setMobilePanelOpen(false); setMobileInspectorOpen(false); }} />}
+        {isAndroid && (mobilePanelOpen || mobileInspectorOpen) && <button type="button" className="mobile-panel-close" onClick={() => { setMobilePanelOpen(false); setMobileInspectorOpen(false); }}>Done</button>}
         {workspaceTab === "media" ? (
         <aside className="sidebar">
           <div className="media-library-heading">
@@ -5234,7 +5268,7 @@ export default function App() {
                 <button
                   type="button"
                   className={`media-card-open ${libraryViewMode}`}
-                  onClick={() => addExistingMediaToTimeline(item)}
+                  onClick={() => { addExistingMediaToTimeline(item); if (isAndroid) setMobilePanelOpen(false); }}
                   title={`Click to add another ${item.kind} clip to the timeline`}
                 >
                   <span className={`media-thumb media-thumb-${item.kind} ${libraryViewMode}`}>
@@ -5300,7 +5334,7 @@ export default function App() {
                 return Boolean(clip && source && (source.kind === "video" || source.kind === "audio") && source.path);
               })
             )}
-            isDesktop={isTauri()}
+            isDesktop={isTauri() && !isAndroid}
             isDownloading={isDownloadingModel}
             isTranscribing={isTranscribing}
             downloadProgress={modelDownloadProgress}

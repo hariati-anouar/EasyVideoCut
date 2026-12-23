@@ -2465,3 +2465,171 @@
   align-items: flex-end;
   padding: 10px 26px 5px;
 }
+
+
+/* Android mobile workspace: a touch-first layout, separate from the desktop panels. */
+body:has(.app-shell.mobile-app) {
+  min-width: 0; min-height: 0; width: 100%; overflow: hidden; overscroll-behavior: none;
+}
+.app-shell.mobile-app {
+  width: 100vw; height: 100dvh; min-width: 0; min-height: 0; overflow: hidden;
+  padding-bottom: env(safe-area-inset-bottom, 0px); background: #111318;
+}
+.app-shell.mobile-app .topbar.topbar-layered {
+  display: flex; flex: 0 0 auto; flex-direction: column; min-height: 0; height: auto; padding: 0; gap: 0;
+}
+.app-shell.mobile-app .topbar-brand-row { height: 48px; min-height: 48px; padding: 0 12px; gap: 8px; }
+.app-shell.mobile-app .brand-rail-label,
+.app-shell.mobile-app .topbar-menu-caption,
+.app-shell.mobile-app .project-name,
+.app-shell.mobile-app .topbar-project-actions .project-action,
+.app-shell.mobile-app .topbar-project-actions .export-button { display: none; }
+.app-shell.mobile-app .topbar-project-actions { display: flex; gap: 0; margin-left: auto; }
+.app-shell.mobile-app .topbar-menu-row {
+  width: 100%; min-height: 46px; height: 46px; padding: 0 8px; overflow: hidden; border-top: 1px solid #292c35;
+}
+.app-shell.mobile-app .workspace-nav {
+  flex: 1 1 auto; min-width: 0; width: 100%; margin: 0; gap: 2px;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+}
+.app-shell.mobile-app .workspace-nav::-webkit-scrollbar { display: none; }
+.app-shell.mobile-app .workspace-tab {
+  flex: 0 0 auto; min-height: 42px; padding: 0 10px; gap: 6px; font-size: 11px;
+}
+.app-shell.mobile-app .workspace-tab:nth-child(n) { display: inline-flex; }
+.app-shell.mobile-app .workspace-tab-icon { font-size: 15px; }
+.app-shell.mobile-app .mobile-properties-button {
+  display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center;
+  min-height: 34px; margin-left: 5px; padding: 0 10px; border: 1px solid #514a80;
+  border-radius: 8px; background: #292640; color: #d0caff; font-size: 10px; font-weight: 700;
+}
+.mobile-properties-button { display: none; }
+.app-shell.mobile-app .workspace {
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) !important;
+  grid-template-rows: minmax(0, 1fr); flex: 1 1 auto; min-width: 0; min-height: 0; width: 100%; overflow: hidden;
+}
+.app-shell.mobile-app .workspace > .panel-resize-handle,
+.app-shell.mobile-app .workspace > .inspector { display: none; }
+.app-shell.mobile-app .workspace > .editor {
+  grid-column: 1; grid-row: 1; display: flex; width: 100%; min-width: 0; min-height: 0; overflow: hidden;
+}
+.app-shell.mobile-app .workspace > .sidebar { display: none; min-width: 0; min-height: 0; }
+.app-shell.mobile-app .workspace.mobile-panel-open > .sidebar {
+  position: absolute; z-index: 42; inset: 7px; display: flex; width: auto; max-width: none;
+  padding: 16px 14px calc(16px + env(safe-area-inset-bottom, 0px));
+  border: 1px solid #45415f; border-radius: 14px; background: #171920; box-shadow: 0 16px 48px #000b;
+}
+.app-shell.mobile-app .workspace > .inspector { display: none; }
+.app-shell.mobile-app .workspace.mobile-inspector-open > .inspector {
+  position: absolute; z-index: 43; inset: auto 0 0; display: flex; width: 100%; max-width: none;
+  height: min(72dvh, 620px); min-height: 230px; padding: 16px 16px calc(18px + env(safe-area-inset-bottom, 0px));
+  border: 1px solid #484362; border-bottom: 0; border-radius: 16px 16px 0 0;
+  background: #171920; box-shadow: 0 -16px 48px #000b; overflow-y: auto; overscroll-behavior: contain;
+}
+.mobile-workspace-backdrop { display: none; }
+.app-shell.mobile-app .mobile-workspace-backdrop {
+  position: absolute; z-index: 40; inset: 0; display: block; width: 100%; height: 100%;
+  padding: 0; border: 0; border-radius: 0; background: #05060bc7; cursor: default;
+}
+.app-shell.mobile-app .mobile-panel-close {
+  position: absolute; z-index: 60; top: 17px; right: 17px; display: inline-flex;
+  align-items: center; justify-content: center; min-width: 62px; height: 32px; padding: 0 12px;
+  border: 1px solid #635a93; border-radius: 8px; background: #302b4b; color: #f2efff;
+  font-size: 11px; font-weight: 700;
+}
+.app-shell.mobile-app .preview-player {
+  display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden;
+}
+.app-shell.mobile-app .preview-stage {
+  flex: 1 1 auto; min-width: 0; min-height: 0; padding: 8px;
+  background: radial-gradient(ellipse at center, #1c1e28 0, #111318 78%);
+}
+.app-shell.mobile-app .video-frame {
+  width: min(100%, 760px); max-width: 100%; max-height: 100%; border-radius: 7px;
+}
+.app-shell.mobile-app .video-frame.ratio-9-16,
+.app-shell.mobile-app .video-frame.ratio-1-1,
+.app-shell.mobile-app .video-frame.ratio-4-5 { width: auto; height: min(100%, 100%); max-width: 100%; }
+.app-shell.mobile-app .preview-empty { padding: 18px; text-align: center; }
+.app-shell.mobile-app .preview-empty span { max-width: 280px; line-height: 1.5; }
+.app-shell.mobile-app .transport {
+  display: grid; grid-template-columns: minmax(54px, auto) minmax(0, 1fr) auto;
+  grid-template-rows: 38px 12px; align-items: center; column-gap: 7px; row-gap: 5px;
+  flex: 0 0 61px; height: 61px; min-width: 0; padding: 4px 10px 6px;
+  background: #151821; border-top: 1px solid #292c35;
+}
+.app-shell.mobile-app .transport-time { font-size: 10px; white-space: nowrap; }
+.app-shell.mobile-app .transport-center { justify-content: center; gap: 18px; min-width: 0; }
+.app-shell.mobile-app .transport-center button { width: 34px; height: 34px; min-width: 34px; }
+.app-shell.mobile-app .transport-center .play-button { width: 40px; height: 40px; min-width: 40px; }
+.app-shell.mobile-app .transport-right { gap: 5px; align-items: center; }
+.app-shell.mobile-app .transport-right .canvas-ratio-trigger { min-width: 50px; height: 30px; }
+.app-shell.mobile-app .transport-right .fullscreen-button { width: 31px; height: 31px; }
+.app-shell.mobile-app .transport-seek {
+  grid-column: 1 / -1; width: 100%; margin: 0; accent-color: #9b8cff; touch-action: pan-x;
+}
+.app-shell.mobile-app .workspace-resize-handle { display: none; }
+.app-shell.mobile-app .timeline-panel {
+  flex: 0 0 auto; width: 100%; height: 34dvh !important; min-height: 170px; max-height: 42dvh;
+  padding: 8px 8px calc(8px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid #3a3d4a; overflow: hidden;
+}
+.app-shell.mobile-app .timeline-header {
+  display: flex; flex: 0 0 auto; flex-direction: column; align-items: stretch; gap: 7px; margin-bottom: 8px;
+}
+.app-shell.mobile-app .timeline-heading { display: flex; align-items: baseline; gap: 7px; }
+.app-shell.mobile-app .timeline-heading strong { font-size: 12px; }
+.app-shell.mobile-app .timeline-subtitle { margin-left: 0; font-size: 8px; }
+.app-shell.mobile-app .timeline-edit-actions {
+  display: flex; flex-wrap: nowrap; gap: 5px; width: 100%; padding-bottom: 2px;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+}
+.app-shell.mobile-app .timeline-edit-actions::-webkit-scrollbar { display: none; }
+.app-shell.mobile-app .timeline-edit-actions button {
+  flex: 0 0 auto; min-width: 34px; min-height: 34px; height: 34px; padding: 5px 8px;
+  font-size: 15px; touch-action: manipulation;
+}
+.app-shell.mobile-app .timeline-edit-actions .toolbar-separator { display: none; }
+.app-shell.mobile-app .timeline-zoom-controls input { width: 62px; }
+.app-shell.mobile-app .timeline-scroll {
+  flex: 1 1 auto; min-height: 0; width: 100%; overflow: auto; touch-action: pan-x pan-y;
+  overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+}
+.app-shell.mobile-app .timeline-ruler { height: 25px; }
+.app-shell.mobile-app .ruler-label-spacer,
+.app-shell.mobile-app .track-label { flex-basis: 88px; width: 88px; }
+.app-shell.mobile-app .track-label { min-width: 88px; font-size: 8px; }
+.app-shell.mobile-app .track-content { height: 46px; }
+.app-shell.mobile-app .track-area { min-height: 46px; }
+.app-shell.mobile-app .track-list { touch-action: pan-x pan-y; cursor: default; }
+.app-shell.mobile-app .clip-block,
+.app-shell.mobile-app .clip-resize-handle,
+.app-shell.mobile-app .timeline-playhead-handle,
+.app-shell.mobile-app .timeline-transition-block { touch-action: none; }
+.app-shell.mobile-app .timeline-playhead-handle { width: 22px; height: 22px; min-width: 22px; left: -11px; }
+.app-shell.mobile-app .status-message { margin: 5px 0 0 88px; min-height: 11px; font-size: 8px; }
+.app-shell.mobile-app .app-footer { display: none; }
+.app-shell.mobile-app .welcome-screen {
+  width: 100%; min-width: 0; min-height: 0; padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.app-shell.mobile-app .welcome-topbar { min-height: 54px; padding: 0 16px; }
+.app-shell.mobile-app .welcome-topbar-meta { font-size: 8px; }
+.app-shell.mobile-app .welcome-content { width: calc(100% - 28px); max-width: 620px; padding: 28px 0 26px; }
+.app-shell.mobile-app .welcome-hero { display: flex; flex-direction: column; gap: 20px; }
+.app-shell.mobile-app .welcome-intro h1 { font-size: clamp(30px, 8vw, 40px); }
+.app-shell.mobile-app .welcome-intro p { max-width: 340px; }
+.app-shell.mobile-app .welcome-actions { grid-template-columns: 1fr; gap: 9px; }
+.app-shell.mobile-app .welcome-action-card { min-height: 64px; }
+.app-shell.mobile-app .welcome-recent { margin-top: 28px; }
+.app-shell.mobile-app button,
+.app-shell.mobile-app input,
+.app-shell.mobile-app select,
+.app-shell.mobile-app textarea { font-size: max(11px, 1em); }
+.app-shell.mobile-app button { touch-action: manipulation; }
+.app-shell.mobile-app input[type="range"] { min-height: 26px; }
+@media (orientation: landscape) and (max-height: 520px) {
+  .app-shell.mobile-app .topbar-brand-row { height: 40px; min-height: 40px; }
+  .app-shell.mobile-app .topbar-menu-row { min-height: 40px; height: 40px; }
+  .app-shell.mobile-app .timeline-panel { height: 42dvh !important; max-height: 46dvh; }
+  .app-shell.mobile-app .transport { flex-basis: 54px; height: 54px; }
+}
