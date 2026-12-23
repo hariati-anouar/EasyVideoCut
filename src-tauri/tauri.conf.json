@@ -17,7 +17,8 @@
         "height": 860,
         "minWidth": 980,
         "minHeight": 680,
-        "resizable": true
+        "resizable": true,
+        "maximized": true
       }
     ],
     "security": {
@@ -33,6 +34,9 @@
     "targets": [
       "nsis"
     ],
+    "resources": {
+      "resources/media-tools/": "media-tools/"
+    },
     "icon": [
       "icons/icon.png",
       "icons/icon.ico"

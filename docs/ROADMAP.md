@@ -1,6 +1,6 @@
 # Roadmap
 
-This roadmap separates the essential first editor from later creative features. A feature is not considered complete until it works end-to-end, including save/reopen and export where applicable.
+A feature is not considered complete until it works end-to-end, including save/reopen and export where applicable.
 
 ## Milestone 0 — Foundation
 - [x] Establish a beginner-first, local-first, cross-platform product direction.
@@ -10,29 +10,24 @@ This roadmap separates the essential first editor from later creative features. 
 - [x] Verify frontend checks and production build.
 - [x] Verify native Tauri Rust checks on Windows, Linux, and macOS.
 
-## Milestone 1 — Essential editing (Windows first)
-- [x] Import and preview one local video through the native file picker.
-- [x] Add non-destructive trim-start and trim-end logic.
-- [x] Add non-destructive split logic and connect it to a multi-segment timeline UI.
-- [x] Add segment selection and deletion with ripple reflow.
-- [ ] Import and manage multiple source files (video, audio, and images).
-- [x] Reorder timeline segments by drag and drop (single source).
-- [x] Add ripple deletion and basic undo/redo for timeline edits.
-- [ ] Add explicit gaps between clips.
-- [x] Save and reopen single-source project files (.evc).
-- [ ] Add media relinking when source files are moved or renamed.
-- [x] Add project and undo/redo keyboard shortcuts (Ctrl+S, Ctrl+O, Ctrl+Z, Ctrl+Y).
+## Milestone 1 — Essential editing
+- [x] Import multiple local video, image, and audio files.
+- [x] Keep all imported media in the library rather than replacing the previous source.
+- [x] Create independent video, overlay, and audio timeline layers.
+- [x] Split, trim, select, and delete individual clips.
+- [x] Drag clips along the timeline and between layers.
+- [x] Save and reopen multi-source `.evc` projects while preserving media references.
+- [ ] Relink media when source files are moved or renamed.
 - [ ] Add frame-accurate timecode controls.
+- [ ] Add undo/redo for track creation and media-library changes (clip edits already support history).
 
 ## Milestone 2 — Crop, resize, and transform
 - [x] Add preview canvas ratios: 16:9, 9:16, 1:1, and 4:5.
 - [x] Add Fit and Fill/Crop preview modes.
-- [x] Add per-segment crop controls for zoom and horizontal/vertical positioning.
-- [ ] Add a draggable crop viewport.
+- [x] Add per-clip zoom and horizontal/vertical crop positioning.
 - [x] Save and restore crop settings with project files.
-- [x] Add native FFmpeg crop/resize export for every segment in a single-source timeline.
-- [x] Add 720p and 1080p export dimension presets for the selected aspect ratio.
-- [ ] Add original and custom export dimensions, plus quality controls.
+- [x] Preserve aspect ratio when exporting to different resolutions.
+- [ ] Add a draggable crop viewport.
 - [ ] Add rotate 90°/180°/270° and horizontal/vertical flip.
 
 ## Milestone 3 — Captions and text
@@ -44,15 +39,19 @@ This roadmap separates the essential first editor from later creative features. 
 - [ ] Add simple text overlays.
 
 ## Milestone 4 — Export and finishing
-- [x] Connect timeline MP4 export to native file pickers and the Export button.
+- [x] Export video to MP4/H.264, WebM/VP9, MKV/FFV1, and MOV/ProRes 422.
+- [x] Add Original, 480p, 720p, 1080p, 2K, 4K, and 8K resolution settings.
+- [x] Preserve the source FPS by default and allow common/custom frame rates.
+- [x] Add audio-only MP3, WAV, and AAC export.
+- [x] Mix audio from timeline audio clips and source-video audio during export.
 - [ ] Bundle or provision FFmpeg/FFprobe automatically for supported desktop targets.
 - [ ] Show export progress, allow cancellation, and report failures clearly.
-- [ ] Add frame-rate, quality, and audio export settings.
-- [ ] Add basic audio volume, mute, fade-in/fade-out, and music tracks.
-- [ ] Add a small set of simple transitions and fade effects.
+- [ ] Add audio volume, mute, fade-in/fade-out, and waveform display.
+- [x] Add Fade Through Black transitions between adjacent clips, including project save/reopen, preview, and export.
+- [ ] Add more transition types and standalone fade effects.
 
 ## Milestone 5 — Desktop and mobile delivery
-- [ ] Complete and package Windows first.
+- [ ] Complete manual Windows testing of all media types, layers, project save/reopen, and export codecs.
 - [ ] Verify and package Linux.
 - [ ] Verify and package macOS on Apple Silicon and Intel where feasible.
 - [ ] Validate the shared core and media pipeline on Android.
